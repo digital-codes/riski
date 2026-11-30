@@ -42,9 +42,9 @@ def env(monkeypatch, tmp_path):
     # mock every phase adapter; build_registry resolves them at call time
     for name in ("_phase_sync", "_phase_ocr", "_phase_summaries",
                  "_phase_content", "_phase_teasers", "_phase_geo",
-                 "_phase_tags"):
+                 "_phase_tags", "_phase_pii_masks"):
         monkeypatch.setattr(ru, name,
-                            lambda *a, _n=name.split("_")[-1], **k:
+                            lambda *a, _n=name.removeprefix("_phase_"), **k:
                             rec.calls.append(_n) or {})
     monkeypatch.setattr(ru, "PHASE_TIMEOUT", 10.0)
     return rec, tmp_path
@@ -58,11 +58,13 @@ def test_registry_default_order_and_criticality():
     registry = ru.build_registry(ru.RunContext(), ru.StageLedger(
         engine=create_engine("sqlite://")))
     assert registry.names() == ["snapshot", "sync", "ocr", "summaries",
-                                "content", "teasers", "geo", "tags"]
+                                "content", "teasers", "geo", "tags",
+                                "pii_masks"]
     crit = {p["name"]: p["criticality"] for p in registry._phases}
     assert crit["snapshot"] == ru.CRITICAL
     assert crit["sync"] == ru.CRITICAL
     assert crit["tags"] == ru.BEST_EFFORT
+    assert crit["pii_masks"] == ru.BEST_EFFORT
 
 
 def test_select_subset_and_unknown_phase(monkeypatch):
@@ -87,7 +89,7 @@ def test_default_run_executes_all_phases(env):
     code = ru.run_update(report_dir=str(tmp))
     # snapshot runs via create_snapshot_phase (mocked), sync via _phase_sync
     assert rec.calls == ["sync", "ocr", "summaries", "content",
-                         "teasers", "geo", "tags"]
+                         "teasers", "geo", "tags", "pii_masks"]
     assert code == ru.EXIT_OK
 
 
@@ -125,8 +127,10 @@ def test_best_effort_failure_continues(env, monkeypatch):
     monkeypatch.setattr(ru, "_phase_teasers", failing_teasers)
     code = ru.run_update(report_dir=str(tmp))
     assert code == ru.EXIT_PARTIAL
-    # geo and tags still ran after the teaser failure
-    assert rec.calls == ["sync", "ocr", "summaries", "content", "geo", "tags"]
+    # geo and tags still ran after the teaser failure (pii_masks is
+    # mock-stubbed only in the env fixture, so it ran here too)
+    assert rec.calls == ["sync", "ocr", "summaries", "content", "geo",
+                         "tags", "pii_masks"]
     report = next((tmp / f).name for f in tmp.iterdir()
                   if f.name.startswith("update_report_"))
     assert "llm 500" in (tmp / report).read_text()
@@ -170,7 +174,7 @@ def test_phase_timeout_recorded_and_run_continues(env, monkeypatch):
     monkeypatch.setattr(ru, "_phase_teasers", hung_teasers)
     code = ru.run_update(report_dir=str(tmp))
     assert code == ru.EXIT_PARTIAL
-    assert rec.calls[-2:] == ["geo", "tags"]  # run continued past the hang
+    assert rec.calls[-3:] == ["geo", "tags", "pii_masks"]  # run continued
 
 
 # ----------------------------------------------------------------------
@@ -265,3 +269,41 @@ def test_row_deltas_includes_chunk_store():
     deltas = ru._row_deltas(before, after)
     assert "File_chunks" in deltas
     assert deltas["File_chunks"] == {"before": 10, "after": 12, "delta": 2}
+
+
+# ----------------------------------------------------------------------
+# pii_masks phase (change: mask-pii-text)
+# ----------------------------------------------------------------------
+
+def test_pii_masks_phase_runs_backfill_when_enabled(monkeypatch):
+    # note: NOT the env fixture — it stubs _phase_pii_masks itself
+    monkeypatch.setattr("src.instanceConfig.section",
+                        lambda name: {"use_pii_text": True})
+    seen = {}
+
+    def fake_backfill(conn, **kwargs):
+        seen["conn"] = conn
+        return 5, 2
+
+    monkeypatch.setattr("src.update.pgPiiMask.run_backfill", fake_backfill)
+    monkeypatch.setattr(ru, "get_engine",
+                        lambda *a, **k: create_engine("sqlite://"))
+    counters = ru._phase_pii_masks(ru.RunContext(), None)
+    assert counters == {"chunk_mirrors": 5, "teaser_mirrors": 2}
+    assert seen["conn"] is not None
+
+
+def test_pii_masks_phase_runs_regardless_of_flag(monkeypatch):
+    """User amendment: mirror maintenance is UNCONDITIONAL — every update
+    run ensures columns and refreshes mirrors. ``pii.use_pii_text`` gates
+    only the summarizer's consumption, never this phase."""
+    monkeypatch.setattr("src.instanceConfig.section",
+                        lambda name: {"use_pii_text": False})
+    ran = []
+    monkeypatch.setattr("src.update.pgPiiMask.run_backfill",
+                        lambda conn, **k: ran.append(conn) or (3, 1))
+    monkeypatch.setattr(ru, "get_engine",
+                        lambda *a, **k: create_engine("sqlite://"))
+    counters = ru._phase_pii_masks(ru.RunContext(), None)
+    assert counters == {"chunk_mirrors": 3, "teaser_mirrors": 1}
+    assert len(ran) == 1

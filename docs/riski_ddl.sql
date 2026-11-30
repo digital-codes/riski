@@ -210,10 +210,16 @@ CREATE TABLE public."District" ( id serial4 NOT NULL, "name" varchar(255) NOT NU
 
 -- DROP TABLE public."File";
 
-CREATE TABLE public."File" ( sid bigserial NOT NULL, id int8 NULL, "oparlKey" varchar(255) NOT NULL, "oparlId" varchar(512) NOT NULL, "type" varchar(255) NOT NULL, created timestamp NULL, modified timestamp NULL, "data" jsonb NOT NULL, accessurl varchar(256) NULL, "date" timestamp NULL, downloadurl varchar(256) NULL, filename varchar(256) NULL, mimetype varchar(256) NULL, "name" varchar(256) NULL, "content" text NULL, CONSTRAINT "File_pkey" PRIMARY KEY (sid));
+CREATE TABLE public."File" ( sid bigserial NOT NULL, id int8 NULL, "oparlKey" varchar(255) NOT NULL, "oparlId" varchar(512) NOT NULL, "type" varchar(255) NOT NULL, created timestamp NULL, modified timestamp NULL, "data" jsonb NOT NULL, accessurl varchar(256) NULL, "date" timestamp NULL, downloadurl varchar(256) NULL, filename varchar(256) NULL, mimetype varchar(256) NULL, "name" varchar(256) NULL, "content" text NULL, teaser text NULL, teaser_pii text NULL, CONSTRAINT "File_pkey" PRIMARY KEY (sid));
 CREATE INDEX "ix_File_id" ON public."File" USING btree (id);
 CREATE UNIQUE INDEX "ix_File_oparlId" ON public."File" USING btree ("oparlId");
 CREATE INDEX "ix_File_oparlKey" ON public."File" USING btree ("oparlKey");
+
+-- public."File_chunks" definition (runtime-created by src/update/pgChunks.py;
+-- teaser added by src/update/pgTeasers.py, text_pii by src/update/pgPiiMask.py
+-- — change: mask-pii-text, person names replaced by same-length "X" runs)
+
+CREATE TABLE public."File_chunks" ( file_sid int4 NOT NULL, chunk_index int4 NOT NULL, char_start int4 NOT NULL, char_end int4 NOT NULL, text text NOT NULL, text_pii text NULL, CONSTRAINT "File_chunks_pkey" PRIMARY KEY (file_sid, chunk_index));
 
 
 -- public."Location" definition

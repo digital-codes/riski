@@ -85,7 +85,8 @@ class TestEnsureTables:
         insp = __import__("sqlalchemy").inspect(eng)
         assert "File_chunks" in insp.get_table_names()
         cols = {c["name"] for c in insp.get_columns("File_chunks")}
-        assert {"file_sid", "chunk_index", "char_start", "char_end", "text"} <= cols
+        assert {"file_sid", "chunk_index", "char_start", "char_end",
+                "text", "text_pii"} <= cols
         emb_cols = {c["name"] for c in insp.get_columns("contentEmbeddings")}
         assert "chunk_index" in emb_cols
 
@@ -108,3 +109,55 @@ class TestEnsureTables:
             assert pc.chunk_text(conn, "K1", 1) == chunks[0]["text"]
             assert pc.chunk_text(conn, "K1", None) is None
             assert pc.chunk_text(conn, "UNKNOWN", 1) is None
+
+
+class TestWriteTimePiiMirror:
+    """change: mask-pii-text — store_chunks writes the masked mirror at
+    write time (text_pii alongside text, same length)."""
+
+    def setup_method(self):
+        pc._PII_VOCAB = None  # reset the per-process vocabulary cache
+
+    def _mk_chunks(self):
+        return [{"chunk_index": 1, "char_start": 0, "char_end": 20,
+                 "text": "Antrag von Hans Müller"},
+                {"chunk_index": 2, "char_start": 20, "char_end": 27,
+                 "text": " und Ute"}]
+
+    def test_mirror_written_masked_with_person_vocabulary(self):
+        eng = create_engine("sqlite:///:memory:")
+        pc.ensure_tables(eng)  # OUTSIDE any transaction (SQLite in-memory
+        # shares the DBAPI connection — a nested engine.begin() would
+        # clobber the outer transaction's inserts)
+        with eng.begin() as conn:
+            conn.execute(text('CREATE TABLE "File" (sid INTEGER PRIMARY KEY, '
+                              '"oparlKey" VARCHAR)'))
+            conn.execute(text('CREATE TABLE "Person" ('
+                              '"name" VARCHAR, givenname VARCHAR, '
+                              'familyname VARCHAR)'))
+            conn.execute(text('INSERT INTO "Person" VALUES '
+                              '(\'Hans Müller\', \'Hans\', \'Müller\')'))
+            conn.execute(text('INSERT INTO "File" VALUES (1, \'K1\')'))
+            pc.store_chunks(conn, 1, self._mk_chunks())
+            rows = conn.execute(text(
+                'SELECT text, text_pii, char_start, char_end '
+                'FROM "File_chunks" ORDER BY chunk_index')).all()
+        assert len(rows[0].text_pii) == len(rows[0].text)        # same length
+        assert "Hans" not in rows[0].text_pii
+        assert rows[0].text_pii.startswith("Antrag von XXXXX")
+        assert rows[1].text_pii == " und Ute"                    # no name → verbatim
+        assert (rows[0].char_start, rows[0].char_end) == (0, 20)  # offsets intact
+
+    def test_mirror_verbatim_without_person_table(self):
+        eng = create_engine("sqlite:///:memory:")
+        pc.ensure_tables(eng)
+        with eng.begin() as conn:
+            conn.execute(text('CREATE TABLE "File" (sid INTEGER PRIMARY KEY, '
+                              '"oparlKey" VARCHAR)'))
+            conn.execute(text('INSERT INTO "File" VALUES (1, \'K1\')'))
+            pc.store_chunks(conn, 1, self._mk_chunks())
+            row = conn.execute(text(
+                'SELECT text, text_pii FROM "File_chunks" '
+                'WHERE chunk_index = 1')).first()
+        # fail open: no Person table → verbatim mirror, never a crash
+        assert row.text_pii == row.text

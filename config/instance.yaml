@@ -70,6 +70,15 @@ search:
   listwise_rerank: true           # listwise chat rerank (only when no cross-encoder reranker)
   listwise_window: 50             # fused-first candidates shown to the model (one call)
 
+pii:
+  # Storage-level PII masking (change: mask-pii-text). The mirrors
+  # (File.teaser_pii / File_chunks.text_pii — person names replaced by
+  # same-length "X" runs) are maintained on EVERY update run by the
+  # trailing pii_masks phase. This flag controls only CONSUMPTION: true
+  # (default) = the result summarizer reads the masked mirrors; false =
+  # raw text everywhere (kill switch — mirrors stay maintained).
+  use_pii_text: true
+
 rules:
   address_regex_city: "Karlsruhe"   # address-block heuristic: "<PLZ> <city>"
   venue_noise:                      # venue-boilerplate regexes (geo matching)

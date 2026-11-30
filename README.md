@@ -125,7 +125,7 @@ python -m src.pgVecSearch
 complete update as a cron-safe phase sequence:
 
 ```
-snapshot → sync → ocr → summaries → content → teasers → geo → tags
+snapshot → sync → ocr → summaries → content → teasers → geo → tags → pii_masks
 ```
 
 - **Criticality**: `snapshot` and `sync` are critical — on failure the run
@@ -161,7 +161,11 @@ inference reads raw street/district names (e.g. "Marie-Alexandra-Straße").
 PII redaction is a request-path control only
 (`src.search.pgResultSummarizer`),
 and even there street/district compounds derived from person names are
-exempt — bare person mentions stay protected.
+exempt — bare person mentions stay protected. The one exception is the
+trailing `pii_masks` phase (change `mask-pii-text`): it runs on every
+update and writes *derived* mirror columns (`File_chunks.text_pii`,
+`File.teaser_pii`), leaving the raw columns untouched — see "PII-masked
+text mirrors" under Summaries.
 
 **Snapshot/restore:** the snapshot phase dumps with `pg_dump -Fc` into
 `/mnt_ai/data/riski/snapshots/` and verifies the dump before anything is
@@ -723,6 +727,24 @@ redacted deterministically (`[PERSON_n]` / `(Name entfernt)`, no repair
 LLM); (3) the prompts are positive-rule only. Ingest-level scrubbing of
 the stored documents (incl. third-party names via NER) is a planned
 follow-up change.
+
+**PII-masked text mirrors (change `mask-pii-text`)**: storage-level
+protection in front of the guard. The mirrors `File_chunks.text_pii` and
+`File.teaser_pii` are written AT WRITE TIME by the pipeline (`pgChunks`
+stores the masked chunk mirror with every INSERT, `pgTeasers` the masked
+teaser mirror with every write) and maintained on every update run by the
+trailing `pii_masks` phase (unconditional catch-up + `--force` rebuild) —
+verbatim mirrors of `text`/`teaser` in which every word-boundary occurrence
+of a `Person` name is replaced by a same-length run of "X" (chunk offsets
+`char_start`/`char_end` stay valid; generic address forms like
+"Herr"/"Frau" are not masked). The result summarizer reads the mirrors
+instead of the raw columns when `pii.use_pii_text` is enabled (default
+`true`; config file or env kill switch `RISKI_PII__USE_PII_TEXT=false` —
+maintenance continues regardless, so re-enabling is instantly safe), with
+per-row fallback to the raw column when a mirror is not yet backfilled.
+The scrub/redact layers above stay active as defense-in-depth. Run
+`python -m src.update.pgPiiMask --force` after Person imports changed
+names (length checks cannot detect those).
 
 The refusal verdict is machine-parseable (`result["summary_refused"]`):
 refused documents are listed by their `Datei <Nummer>` identifier from

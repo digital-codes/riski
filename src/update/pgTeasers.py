@@ -76,6 +76,27 @@ def _cap_teaser(teaser):
     return (teaser or "")[:TEASER_CEILING]
 
 
+# change: mask-pii-text — write-time PII masking of the mirror column.
+# Process-level cache: the vocabulary is loaded once per run; tests reset
+# it via monkeypatch. Fail-open: missing Person table → [].
+_PII_VOCAB = None
+
+
+def _pii_vocabulary(conn):
+    global _PII_VOCAB
+    if _PII_VOCAB is None:
+        from src.update.pgPiiMask import safe_vocabulary
+        _PII_VOCAB = safe_vocabulary(conn)
+    return _PII_VOCAB
+
+
+def _mask_teaser(conn, teaser):
+    """Masked mirror of the (capped) teaser — same length as the stored
+    value so `LENGTH(teaser_pii) = LENGTH(teaser)` holds."""
+    from src.update.pgPiiMask import mask_text
+    return mask_text(_cap_teaser(teaser), _pii_vocabulary(conn))
+
+
 def make_request(text, lang="de", maxlen=DEFAULT_MAX_LEN, model=None):
     """One LLM call via the shared remote client (change: teasers-cli-parity).
 
@@ -174,11 +195,15 @@ def main():
     try:
         engine = get_engine()
         with engine.connect() as conn:
-            # schema guard: ensure the teaser column exists
-            if "teaser" not in {c["name"] for c in inspect(engine).get_columns("File")}:
+            # schema guard: ensure the teaser columns exist (teaser_pii is
+            # the PII-masked mirror, change: mask-pii-text)
+            cols = {c["name"] for c in inspect(engine).get_columns("File")}
+            if "teaser" not in cols:
                 print("  Attempting to add teaser column...")
                 conn.execute(text('ALTER TABLE "File" ADD COLUMN IF NOT EXISTS teaser TEXT'))
-                conn.commit()
+            if "teaser_pii" not in cols:
+                conn.execute(text('ALTER TABLE "File" ADD COLUMN IF NOT EXISTS teaser_pii TEXT'))
+            conn.commit()
 
             # change: unify-file-content-in-chunks — File_chunks is the single
             # text store: select files that HAVE chunk text (chunk 0 = the
@@ -262,8 +287,13 @@ def main():
                 print(f"  Preview: {preview}")
 
                 try:
-                    conn.execute(text('UPDATE "File" SET teaser = :t WHERE id = :i'),
-                                 {"t": _cap_teaser(teaser), "i": file_id})
+                    # change: mask-pii-text — write-time masking: the mirror
+                    # column is written alongside the raw teaser
+                    conn.execute(
+                        text('UPDATE "File" SET teaser = :t, '
+                             'teaser_pii = :tp WHERE id = :i'),
+                        {"t": _cap_teaser(teaser),
+                         "tp": _mask_teaser(conn, teaser), "i": file_id})
                     updated += 1
 
                     conn.commit()

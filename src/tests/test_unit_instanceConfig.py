@@ -48,6 +48,10 @@ class TestDefaults:
         assert section("geo")["map_zoom"] == 12
         assert section("does_not_exist") == {}
 
+    def test_pii_flag_defaults_on(self):
+        # change: mask-pii-text — masked mirrors are consumed by default
+        assert section("pii")["use_pii_text"] is True
+
     def test_shipped_example_file_equals_defaults(self):
         """config/instance.yaml documents the defaults — it must parse to
         exactly them (parity guard against drift)."""
@@ -115,6 +119,11 @@ class TestConfigFile:
         monkeypatch.setenv("RISKI_GEO__CITY", "Hamburg")
         clear_cache()
         assert get_instance_config()["geo"]["city"] == "Hamburg"
+
+    def test_env_disables_pii_flag(self, monkeypatch):
+        # change: mask-pii-text — env kill switch beats the default `true`
+        monkeypatch.setenv("RISKI_PII__USE_PII_TEXT", "false")
+        assert section("pii")["use_pii_text"] is False
 
     def test_malformed_file_raises(self, tmp_path):
         p = tmp_path / "instance.yaml"

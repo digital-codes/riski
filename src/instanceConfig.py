@@ -146,6 +146,16 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
         "listwise_rerank": True,
         "listwise_window": 50,
     },
+    "pii": {
+        # Storage-level PII masking (change: mask-pii-text): the mirrors
+        # (File.teaser_pii / File_chunks.text_pii, person names replaced by
+        # same-length "X" runs) are maintained on EVERY update run by the
+        # trailing pii_masks phase. This flag controls only CONSUMPTION:
+        # when true (default) the result summarizer reads the masked
+        # mirrors; false = raw text everywhere (kill switch — mirrors stay
+        # maintained, re-enabling is instantly safe).
+        "use_pii_text": True,
+    },
     "web": {
         "cors_origins": [
             "http://localhost:5173", "http://localhost:4173",

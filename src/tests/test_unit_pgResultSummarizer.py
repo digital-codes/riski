@@ -11,39 +11,67 @@ from src.search.pgResultSummarizer import ResultSummarizer
 class FakeSession:
     """Minimal stand-in: File (teaser, content, downloadurl) by oparlKey,
     plus File_chunks rows (oparlKey -> {chunk_index: text}) — the single
-    text store (change: unify-file-content-in-chunks)."""
+    text store (change: unify-file-content-in-chunks).
+
+    change: mask-pii-text — the queries now carry column hints the fake
+    dispatches on: ``teaser_pii`` / ``text_pii`` in the statement selects
+    the masked mirror (raw fallback per row), and the document-text query
+    fetches offset rows (``char_start``) served via ``.all()``; chunk
+    values may be ``(char_start, char_end, text[, text_pii])`` tuples —
+    plain ints/strs get synthesized contiguous offsets."""
 
     def __init__(self, contents: dict, chunks: dict | None = None):
         self._contents = contents  # oparlKey -> (teaser, content[, downloadurl])
-        self._chunks = chunks or {}  # oparlKey -> {chunk_index: text}
+        self._chunks = chunks or {}  # oparlKey -> {chunk_index: text|tuple}
+
+    @staticmethod
+    def _chunk_row(value, prev_end):
+        """Normalize a chunk value to (char_start, char_end, text, text_pii)."""
+        if isinstance(value, tuple):
+            if len(value) == 4:
+                return value[0], value[1], value[2], value[3]
+            return value[0], value[1], value[2], None
+        start = prev_end
+        return start, start + len(value), value, None
 
     def execute(self, stmt, params=None):
         key = params["k"]
+        stmt_str = str(stmt)
 
         class R:
-            def __init__(self, value):
-                self._value = value
+            def __init__(self, rows):
+                self._rows = rows
 
             def first(self):
-                v = self._value
-                if v is None:
-                    return None
-                if isinstance(v, list):
-                    return v  # chunk text row
-                if v is None or (v[0] is None and v[1] is None and len(v) < 3):
-                    return None if v is None else [v[0], v[1], None]
-                if len(v) < 3:
-                    return [v[0], v[1], None]
-                return list(v)
+                return self._rows[0] if self._rows else None
 
-        if "File_chunks" in str(stmt):
+            def all(self):
+                return self._rows
+
+        if "File_chunks" in stmt_str:
             chunks = self._chunks.get(key, {})
-            if "string_agg" in str(stmt):  # document_text: all chunks joined
-                joined = "\n".join(t for _, t in sorted(chunks.items())) if chunks else None
-                return R([joined])
-            return R([chunks.get(params["i"])])
-        r = R(self._contents.get(key, (None, None)))
-        return r
+            if "char_start" in stmt_str:  # document_text: offset rows
+                rows, prev_end = [], 0
+                for idx in sorted(chunks):
+                    cs, ce, t, tp = self._chunk_row(chunks[idx], prev_end)
+                    rows.append((cs, ce, (tp if "text_pii" in stmt_str
+                                          and tp is not None else t)))
+                    prev_end = ce
+                return R(rows)
+            raw = chunks.get(params["i"])
+            if raw is None:
+                return R([])
+            _, _, t, tp = self._chunk_row(raw, 0)
+            val = tp if ("text_pii" in stmt_str and tp is not None) else t
+            return R([(val,)])
+        # File row: (teaser, content[, downloadurl[, teaser_pii]])
+        file_row = self._contents.get(key)
+        if file_row is None:
+            return R([])
+        row = list(file_row) + [None] * (4 - len(file_row))
+        if "teaser_pii" in stmt_str and row[3] is not None:
+            return R([(row[3], row[1], row[2])])
+        return R([(row[0], row[1], row[2])])
 
 
 def make_result(n: int = 2, query: str = "Was macht die Digitalstrategie?") -> dict:
@@ -807,3 +835,166 @@ class TestTemporalContext:
         assert "CHRONOLOGISCH" in sys_text
         assert "nach Relevanz sortiert" not in sys_text
         assert "JETZT gültigen Stand" in sys_text
+
+
+class PiiSession:
+    """change: mask-pii-text — serves the masked-mirror query shapes:
+    File with teaser/teaser_pii columns, File_chunks as offset rows
+    ``(chunk_index, char_start, char_end, text, text_pii)`` for both the
+    single-chunk and the stitch query, raw and masked per row."""
+
+    def __init__(self, files: dict, chunks: dict):
+        self._files = files    # oparlKey -> {teaser, teaser_pii, downloadurl}
+        self._chunks = chunks  # oparlKey -> [(idx, cs, ce, text, text_pii)]
+
+    def execute(self, stmt, params=None):
+        s = str(stmt)
+        key = params["k"]
+
+        class R:
+            def __init__(self, rows):
+                self._rows = rows
+
+            def first(self):
+                return self._rows[0] if self._rows else None
+
+            def all(self):
+                return self._rows
+
+        if "File_chunks" in s:
+            rows = sorted(self._chunks.get(key, []), key=lambda r: r[0])
+            if "char_start" in s:  # document_text stitch query
+                return R([(cs, ce, (tp if ("text_pii" in s and tp is not None)
+                                    else t))
+                          for _, cs, ce, t, tp in rows])
+            for idx, cs, ce, t, tp in rows:
+                if idx == params["i"]:
+                    val = tp if ("text_pii" in s and tp is not None) else t
+                    return R([(val,)])
+            return R([])
+        f = self._files.get(key)
+        if f is None:
+            return R([])
+        if "teaser_pii" in s and f.get("teaser_pii") is not None:
+            return R([(f["teaser_pii"], None, f.get("downloadurl"))])
+        return R([(f.get("teaser"), None, f.get("downloadurl"))])
+
+
+def _pii_session(teaser_pii=True, text_pii=True):
+    """File 100 with mirrors, file 101 without (NULL mirrors). Chunk 2 of
+    file 100 overlaps chunk 1's tail (chars 10..12)."""
+    files = {
+        "100": {"teaser": "Teaser RAW", "downloadurl": "https://dl/0",
+                "teaser_pii": "Teaser MASKIERT" if teaser_pii else None},
+        "101": {"teaser": "Teaser roh", "downloadurl": "https://dl/1",
+                "teaser_pii": None},
+    }
+    chunks = {
+        "100": [(1, 0, 12, "RAW12345XXXX",
+                 "MASKED12XXXX" if text_pii else None),
+                (2, 10, 20, "XXRAW98765",
+                 "XXMASKED65" if text_pii else None)],
+        "101": [(1, 0, 11, "Rohtext 101", None)],
+    }
+    return PiiSession(files, chunks)
+
+
+def _raw_summarizer(session, monkeypatch):
+    """Summarizer with the switch forced to a deterministic value."""
+    monkeypatch.setattr(pc, "_use_pii_text", lambda: True)
+    s = ResultSummarizer(session)
+    s.full_content_chars = 20000
+    return s
+
+
+class TestPiiMirrorSwitch:
+    """change: mask-pii-text — the context switch happens at the correct
+    layer: teaser mode reads teaser_pii, full mode reads text_pii at the
+    chunk layer (document assembly inherits it), NULL mirrors fall back
+    per row."""
+
+    def test_teaser_layer_reads_masked_teaser(self, monkeypatch):
+        s = _raw_summarizer(_pii_session(), monkeypatch)
+        text_, _ = s._file_text("100", full=False)
+        assert text_ == "Teaser MASKIERT"
+
+    def test_teaser_layer_flag_off_reads_raw(self, monkeypatch):
+        monkeypatch.setattr(pc, "_use_pii_text", lambda: False)
+        s = ResultSummarizer(_pii_session())
+        s.full_content_chars = 20000
+        text_, _ = s._file_text("100", full=False)
+        assert text_ == "Teaser RAW"
+
+    def test_chunk_layer_reads_masked_text(self, monkeypatch):
+        s = _raw_summarizer(_pii_session(), monkeypatch)
+        text_, _ = s._file_text("100", full=True, chunk_index=1)
+        assert text_ == "MASKED12XXXX"
+
+    def test_chunk_layer_flag_off_reads_raw(self, monkeypatch):
+        monkeypatch.setattr(pc, "_use_pii_text", lambda: False)
+        s = ResultSummarizer(_pii_session())
+        s.full_content_chars = 20000
+        text_, _ = s._file_text("100", full=True, chunk_index=1)
+        assert text_ == "RAW12345XXXX"
+
+    def test_null_teaser_mirror_falls_back_raw(self, monkeypatch):
+        s = _raw_summarizer(_pii_session(teaser_pii=False), monkeypatch)
+        text_, _ = s._file_text("101", full=False)
+        assert text_ == "Teaser roh"
+
+    def test_null_chunk_mirror_falls_back_raw(self, monkeypatch):
+        s = _raw_summarizer(_pii_session(text_pii=False), monkeypatch)
+        text_, _ = s._file_text("101", full=True, chunk_index=1)
+        assert text_ == "Rohtext 101"
+
+    def test_switch_resolved_once_per_summarize(self, monkeypatch):
+        calls = []
+        monkeypatch.setattr(pc, "_use_pii_text",
+                            lambda: calls.append(1) or True)
+        monkeypatch.setattr(pc.remote, "CHAT_BASE_URL", "http://llm")
+        monkeypatch.setattr(pc.remote, "chat",
+                            lambda *a, **k: {"content": "Z."})
+        s = ResultSummarizer(_pii_session())
+        s.summarize(make_result(3))
+        # __init__ default + once per summarize() call — NOT per file
+        assert len(calls) == 2
+
+
+class TestDocumentTextStitching:
+    """change: mask-pii-text — _document_text stitches by char_start/
+    char_end and never repeats overlapping segments."""
+
+    def test_overlap_included_once(self, monkeypatch):
+        monkeypatch.setattr(pc, "_use_pii_text", lambda: False)
+        s = ResultSummarizer(_pii_session())
+        s.full_content_chars = 20000
+        # chunk 2 [10, 20) overlaps chunk 1 [0, 12) in chars 10..12: the
+        # first 2 chars of chunk 2's text are dropped
+        assert s._document_text("100") == "RAW12345XXXX\nRAW98765"
+
+    def test_contiguous_chunks_full_document(self, monkeypatch):
+        monkeypatch.setattr(pc, "_use_pii_text", lambda: False)
+        session = PiiSession({}, {"100": [(1, 0, 5, "AAAAA", None),
+                                          (2, 5, 10, "BBBBB", None)]})
+        s = ResultSummarizer(session)
+        s.full_content_chars = 20000
+        assert s._document_text("100") == "AAAAA\nBBBBB"
+
+    def test_fully_covered_chunk_skipped(self, monkeypatch):
+        monkeypatch.setattr(pc, "_use_pii_text", lambda: False)
+        session = PiiSession({}, {"100": [(1, 0, 20, "A" * 20, None),
+                                          (2, 5, 10, "BBBBB", None)]})
+        s = ResultSummarizer(session)
+        s.full_content_chars = 20000
+        assert s._document_text("100") == "A" * 20
+
+    def test_stitch_over_masked_mirror(self, monkeypatch):
+        s = _raw_summarizer(_pii_session(), monkeypatch)
+        # same offsets, masked mirror text (length-preserving)
+        assert s._document_text("100") == "MASKED12XXXX\nMASKED65"
+
+    def test_no_chunks_returns_none(self, monkeypatch):
+        monkeypatch.setattr(pc, "_use_pii_text", lambda: False)
+        s = ResultSummarizer(PiiSession({}, {}))
+        s.full_content_chars = 20000
+        assert s._document_text("100") is None

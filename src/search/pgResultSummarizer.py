@@ -359,6 +359,22 @@ TITLED_REFERENCE = re.compile(
     r"(?P<name>[A-Za-zÄÖÜäöüß\- ]{3,60})")
 
 
+def _use_pii_text() -> bool:
+    """Instance config for the PII-masked context switch (change:
+    mask-pii-text): when true (default), the summarizer reads the masked
+    mirrors (``File.teaser_pii`` teaser layer / ``File_chunks.text_pii``
+    chunk layer — person names replaced by same-length "X" runs, built by
+    ``src/update/pgPiiMask.py``); ``pii.use_pii_text: false`` /
+    ``RISKI_PII__USE_PII_TEXT=false`` is the kill switch back to raw
+    columns. Config failure keeps the default (masked mirrors, per-row
+    raw fallback)."""
+    try:
+        from src.instanceConfig import section as _sec
+        return bool(_sec("pii").get("use_pii_text", True))
+    except Exception:  # noqa: BLE001 - config failure keeps default
+        return True
+
+
 class ResultSummarizer:
     """Add a query-guided German summary to a search result.
 
@@ -374,6 +390,9 @@ class ResultSummarizer:
         self.model = model or remote.CHAT_MODEL
         self.temperature = temperature
         self.content_chars = content_chars
+        # change: mask-pii-text — masked-mirror switch (refreshed per
+        # summarize() call; tests may override the module accessor)
+        self._use_pii_text = _use_pii_text()
 
     def _file_text(self, oparl_key: str, full: bool = False,
                    chunk_index: int | None = None) -> tuple[str | None, str | None]:
@@ -382,13 +401,22 @@ class ResultSummarizer:
         Context layer: with ``full=True`` the refinement reads the file's
         content layer — the MATCHED chunk when the search phase determined
         one (``chunk_index`` from the file's match metadata), otherwise the
-        legacy ``content`` column, falling back to the teaser (change:
+        stitched chunk text, falling back to the teaser (change:
         fix-result-summarizer). With ``full=False`` the teaser layer is
-        preferred, falling back to content (change:
+        preferred, falling back to the chunk text (change:
         summary-refine-file-control).
+
+        change: mask-pii-text — with ``pii.use_pii_text`` enabled the teaser
+        layer reads ``teaser_pii`` and the chunk layer reads ``text_pii``
+        (per-row raw fallback via COALESCE for unbackfilled rows); the
+        switch is made at the chunk layer, so the whole-document assembly
+        inherits it.
         """
+        teaser_col = ('COALESCE("teaser_pii", teaser)'
+                      if self._use_pii_text else 'teaser')
         row = self._session.execute(
-            text('SELECT teaser, content, downloadurl FROM "File" WHERE "oparlKey" = :k'),
+            text(f'SELECT {teaser_col}, content, downloadurl '
+                 'FROM "File" WHERE "oparlKey" = :k'),
             {"k": oparl_key},
         ).first()
         if row is None:
@@ -409,9 +437,13 @@ class ResultSummarizer:
     def _chunk_text(self, oparl_key: str, chunk_index: int) -> str | None:
         """Text of the file's matched chunk (refinement context piece),
         capped by the full-content budget; ``None`` when the chunk row is
-        absent (callers fall back to the document text)."""
+        absent (callers fall back to the document text). change:
+        mask-pii-text — reads ``text_pii`` (raw fallback) when the masked
+        switch is on."""
+        chunk_col = ('COALESCE(fc.text_pii, fc.text)'
+                     if self._use_pii_text else 'fc.text')
         row = self._session.execute(
-            text('SELECT fc.text FROM "File_chunks" fc '
+            text(f'SELECT {chunk_col} FROM "File_chunks" fc '
                  'JOIN "File" f ON f.sid = fc.file_sid '
                  'WHERE f."oparlKey" = :k AND fc.chunk_index = :i'),
             {"k": oparl_key, "i": chunk_index},
@@ -421,18 +453,42 @@ class ResultSummarizer:
         return row[0][: self.full_content_chars]
 
     def _document_text(self, oparl_key: str) -> str | None:
-        """Complete document text from File_chunks (all chunks in order),
-        capped by the full-content budget; ``None`` when absent."""
-        row = self._session.execute(
-            text('SELECT string_agg(fc.text, chr(10) ORDER BY fc.chunk_index) '
+        """Complete document text stitched from File_chunks in
+        ``char_start`` order, respecting the recorded
+        ``char_start``/``char_end`` offsets: text already covered by an
+        earlier chunk's offset range is NOT repeated (overlapping ranges
+        occur with legacy rows / alternative chunk producers; change:
+        mask-pii-text — replaces the blind ``string_agg`` join). Offset
+        arithmetic stays valid on ``text_pii`` because masking preserves
+        text length. Capped by the full-content budget; ``None`` when
+        absent."""
+        chunk_col = ('COALESCE(fc.text_pii, fc.text)'
+                     if self._use_pii_text else 'fc.text')
+        rows = self._session.execute(
+            text(f'SELECT fc.char_start, fc.char_end, {chunk_col} '
                  'FROM "File_chunks" fc '
                  'JOIN "File" f ON f.sid = fc.file_sid '
-                 'WHERE f."oparlKey" = :k'),
+                 'WHERE f."oparlKey" = :k '
+                 'ORDER BY fc.char_start, fc.chunk_index'),
             {"k": oparl_key},
-        ).first()
-        if row is None or not row[0]:
+        ).all()
+        pieces: list[str] = []
+        covered = 0  # highest char_end stitched so far
+        for char_start, char_end, chunk_text in rows:
+            if not chunk_text:
+                continue
+            piece = chunk_text[max(0, covered - int(char_start or 0)):]
+            if not piece:
+                continue  # fully covered by an earlier chunk's range
+            if pieces:
+                pieces.append("\n")
+            pieces.append(piece)
+            covered = max(covered, int(char_end or 0),
+                          int(char_start or 0) + len(piece))
+        out = "".join(pieces)
+        if not out:
             return None
-        return row[0][: self.full_content_chars]
+        return out[: self.full_content_chars]
 
     def _model_available(self) -> bool:
         return bool(remote.CHAT_BASE_URL and self.model)
@@ -512,6 +568,8 @@ class ResultSummarizer:
         self._pii_pseudonyms: dict[str, str] = {}
         self._pii_counter = 0
         self._last_refused = []
+        # change: mask-pii-text — resolve the switch once per call
+        self._use_pii_text = _use_pii_text()
         all_files = list(result.get("top_files") or [])
         top_files = all_files
         if exclude:

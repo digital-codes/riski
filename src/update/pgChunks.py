@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS "File_chunks" (
     char_start  INTEGER NOT NULL,
     char_end    INTEGER NOT NULL,
     text        TEXT NOT NULL,
+    text_pii    TEXT,
     PRIMARY KEY (file_sid, chunk_index)
 )
 """
@@ -178,6 +179,10 @@ def ensure_tables(engine) -> None:
     emb_cols = {c["name"] for c in insp.get_columns("contentEmbeddings")}
     with engine.begin() as conn:
         conn.execute(text(FILE_CHUNKS_DDL))
+        # change: mask-pii-text — existing databases get the mirror column
+        # added (new installs create it via FILE_CHUNKS_DDL directly)
+        if "text_pii" not in {c["name"] for c in insp.get_columns("File_chunks")}:
+            conn.execute(text('ALTER TABLE "File_chunks" ADD COLUMN text_pii TEXT'))
         if "chunk_index" not in emb_cols:
             # SQLite (tests) lacks ADD COLUMN IF NOT EXISTS — check first
             conn.execute(text(
@@ -198,17 +203,42 @@ def ensure_tables(engine) -> None:
     logger.info("File_chunks / contentEmbeddings.chunk_index ensured")
 
 
+# change: mask-pii-text — write-time PII masking of the mirror column.
+# Process-level cache: the vocabulary is loaded once per run (single DB);
+# tests reset it via monkeypatch. Fail-open: missing Person table → [].
+_PII_VOCAB: Optional[List[str]] = None
+
+
+def _pii_vocabulary(conn) -> List[str]:
+    global _PII_VOCAB
+    if _PII_VOCAB is None:
+        from src.update.pgPiiMask import safe_vocabulary
+        _PII_VOCAB = safe_vocabulary(conn)
+    return _PII_VOCAB
+
+
+def _mask(source: str, vocabulary: List[str]) -> Optional[str]:
+    from src.update.pgPiiMask import mask_text
+    return mask_text(source, vocabulary)
+
+
 def store_chunks(conn, file_sid: int, chunks: List[Dict[str, Any]]) -> int:
-    """Replace a file's chunk rows with the given list (idempotent)."""
+    """Replace a file's chunk rows with the given list (idempotent).
+
+    change: mask-pii-text — every INSERT writes the PII-masked mirror
+    ``text_pii`` alongside ``text`` (same-length "X" replacement, offsets
+    stay valid), so mirrors are always current at write time."""
+    vocabulary = _pii_vocabulary(conn)
     conn.execute(text('DELETE FROM "File_chunks" WHERE file_sid = :s'),
                  {"s": file_sid})
     for c in chunks:
         conn.execute(text(
             'INSERT INTO "File_chunks" '
-            '(file_sid, chunk_index, char_start, char_end, text) '
-            'VALUES (:s, :i, :cs, :ce, :t)'),
+            '(file_sid, chunk_index, char_start, char_end, text, text_pii) '
+            'VALUES (:s, :i, :cs, :ce, :t, :tp)'),
             {"s": file_sid, "i": c["chunk_index"], "cs": c["char_start"],
-             "ce": c["char_end"], "t": c["text"]})
+             "ce": c["char_end"], "t": c["text"],
+             "tp": _mask(c["text"], vocabulary)})
     return len(chunks)
 
 
@@ -525,13 +555,18 @@ def fix_small_contents(directory: str, dry_run: bool = False,
                     with engine.begin() as conn2:
                         # change: unify-file-content-in-chunks — the text
                         # goes into File_chunks (chunk 0 = the complete
-                        # small document); File.content is retired
+                        # small document); File.content is retired.
+                        # change: mask-pii-text — the mirror column is
+                        # written alongside the raw text
+                        with engine.connect() as vconn:
+                            tp = _mask(fx["text"], _pii_vocabulary(vconn))
                         conn2.execute(text(
-                            'INSERT INTO "File_chunks" (file_sid, chunk_index, char_start, char_end, text) '
-                            'SELECT sid, 0, 0, :e, :t FROM "File" WHERE "oparlKey" = :k '
+                            'INSERT INTO "File_chunks" (file_sid, chunk_index, char_start, char_end, text, text_pii) '
+                            'SELECT sid, 0, 0, :e, :t, :tp FROM "File" WHERE "oparlKey" = :k '
                             'ON CONFLICT (file_sid, chunk_index) DO UPDATE '
-                            'SET text = :t, char_end = :e'),
-                            {"e": len(fx["text"]), "t": fx["text"], "k": fx["oparlKey"]})
+                            'SET text = :t, char_end = :e, text_pii = :tp'),
+                            {"e": len(fx["text"]), "t": fx["text"],
+                             "tp": tp, "k": fx["oparlKey"]})
                     vec = embed_batch([fx["text"]])[0]
                     with engine.begin() as conn2:
                         conn2.execute(text(

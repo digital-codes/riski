@@ -4,6 +4,7 @@ Composes the existing, individually idempotent pipeline steps into a
 cron-safe sequence:
 
     snapshot → sync → ocr → summaries → content → teasers → geo → tags
+    → pii_masks
 
 Failure philosophy (amended proposal, 2026-10-25 / 2026-11-26):
 
@@ -22,6 +23,12 @@ Failure philosophy (amended proposal, 2026-10-25 / 2026-11-26):
   only (``File_chunks`` / ``AgendaItem.name``); nothing in this pipeline
   applies the PII guard or writes masked text into stored fields — the
   PII guard is a request-path control in ``src.search.pgResultSummarizer``.
+  The trailing ``pii_masks`` phase (change: mask-pii-text) runs on
+  EVERY update and writes DERIVED mirror columns
+  (``File_chunks.text_pii`` / ``File.teaser_pii``, person names replaced by
+  same-length "X" runs) — raw columns stay untouched. The mirrors are
+  maintained unconditionally; ``pii.use_pii_text`` gates only the
+  summarizer's consumption of them.
 - **Cron contract.** An exclusive ``flock`` prevents overlapping runs; a
   per-phase timeout bounds hung LLM calls (timed-out phases are recorded
   failed and retried next run); exit codes: 0 = all executed stages
@@ -314,6 +321,23 @@ def _phase_tags(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     return {}
 
 
+def _phase_pii_masks(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
+    """Refresh the PII-masked text mirrors (change: mask-pii-text).
+    UNCONDITIONAL on every update run (user amendment): columns are ensured
+    and mirrors incrementally rebuilt, so they always exist and stay fresh —
+    ``pii.use_pii_text`` gates only the summarizer's CONSUMPTION of the
+    mirrors, never their maintenance (a kill switch that also stopped
+    maintenance would let mirrors go stale and re-enabling would serve
+    outdated masks). ``--force`` remains a manual maintenance run (Person
+    imports change names)."""
+    from src.update.pgPiiMask import run_backfill
+
+    engine = get_engine()
+    with engine.connect() as conn:
+        n_chunks, n_teasers = run_backfill(conn)
+    return {"chunk_mirrors": n_chunks, "teaser_mirrors": n_teasers}
+
+
 # stage definitions for ledger integration: stage -> (candidate universe,
 # done-check). The candidate universe is derived from reality; `pending()`
 # filters it by the ledger.
@@ -429,6 +453,8 @@ def build_registry(ctx: RunContext, ledger: StageLedger,
                  stage="geo", defs=stage_defs)
     registry.add("tags", BEST_EFFORT, lambda: _phase_tags(ctx, ledger),
                  stage="tags", defs=stage_defs)
+    registry.add("pii_masks", BEST_EFFORT,
+                 lambda: _phase_pii_masks(ctx, ledger))
     return registry
 
 
@@ -653,7 +679,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="One-command RISKI update pipeline (snapshot → sync → enrich → report)")
     parser.add_argument("--phases", default=None,
-                        help="comma-separated subset (snapshot,sync,ocr,summaries,content,teasers,geo,tags)")
+                        help="comma-separated subset (snapshot,sync,ocr,summaries,content,teasers,geo,tags,pii_masks)")
     parser.add_argument("--skip", default=None, help="comma-separated phases to skip")
     parser.add_argument("--last-date", default=None,
                         help="ISO timestamp overriding the tracked sync baseline")

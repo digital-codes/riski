@@ -1,0 +1,113 @@
+# pii-text-masking Specification
+
+## Purpose
+
+Provides storage-level PII masking of document text: masked mirrors of
+`File_chunks.text` and `File.teaser` in which person names are replaced by
+length-preserving runs of "X", maintained at write time by the text
+producers and idempotently backfilled on every update, and consumed by the
+result summarizer when the `use_pii_text` configuration flag is enabled.
+
+## Requirements
+
+### Requirement: Masked text mirror for file chunks
+The system SHALL maintain a column `text_pii` on `File_chunks` containing the
+content of `text` where every literal occurrence of a `Person` name is replaced
+by a run of "X" characters of the same length, so that each chunk's
+`char_start`/`char_end` offsets remain valid against `text_pii`. The raw `text`
+column SHALL remain unmodified. Every pipeline write of chunk text (chunk
+store, fix-small rewrite) SHALL write the mirror alongside it.
+
+#### Scenario: Written at chunk-store time
+- **WHEN** the chunking pipeline stores or rewrites chunks
+- **THEN** each stored row carries `text_pii` masked from its `text` in the
+  same write
+
+#### Scenario: Names replaced without shifting offsets
+- **WHEN** a chunk's `text` contains a person name of length N
+- **THEN** the corresponding position in `text_pii` holds N "X" characters and
+  `LENGTH(text_pii) = LENGTH(text)`
+
+#### Scenario: Raw text untouched
+- **WHEN** the masked mirror is (re)built for a chunk
+- **THEN** the chunk's `text` column is byte-identical to its previous value
+
+### Requirement: Masked teaser mirror
+The system SHALL maintain a column `teaser_pii` on `File` containing the
+content of `teaser` masked with the same rules as the chunk mirror (person
+names replaced by same-length runs of "X"). The raw `teaser` column SHALL
+remain unmodified. Every pipeline write of a teaser SHALL write the mirror
+alongside it.
+
+#### Scenario: Written at teaser-store time
+- **WHEN** the teaser pipeline stores a generated teaser
+- **THEN** the same write stores `teaser_pii` masked from the stored teaser
+
+#### Scenario: Teaser mirrored with same length
+- **WHEN** a file has a non-empty `teaser` and the mirror is built
+- **THEN** `teaser_pii` has the same length as `teaser` with every person-name
+  occurrence replaced by "X" characters
+
+#### Scenario: No teaser present
+- **WHEN** a file's `teaser` is NULL or empty
+- **THEN** `teaser_pii` stays NULL and the backfill does not fail
+
+### Requirement: Person name vocabulary from all name fields
+The masking vocabulary SHALL be derived ONLY from the `Person` name columns
+`name`, `givenname`, `familyname`; the columns `affix`, `formofaddress` and
+`gender` SHALL never be read (non-identifying columns). Full display names
+SHALL always be matched; individual name parts only when unambiguous
+(title-cased, at least 4 characters). Matching SHALL respect word boundaries
+(no replacement inside other words).
+
+#### Scenario: Name part inside another word is preserved
+- **WHEN** the vocabulary contains a name that appears only as a substring of a
+  longer word in the text
+- **THEN** that occurrence is not replaced in the masked mirror
+
+#### Scenario: Vocabulary unavailable
+- **WHEN** the `Person` table is empty or unreadable
+- **THEN** the mirrors are built as verbatim copies of the source text (fail
+  open, no names to mask) and the backfill does not crash
+
+### Requirement: Idempotent backfill on every update
+The system SHALL maintain the masked mirrors as part of EVERY update run: a
+trailing phase ensures both mirror columns exist and rebuilds mirrors for
+rows written without one or with a length mismatch (catch-up; producers
+write mirrors at write time). A force mode SHALL rebuild all mirrors
+(needed after `Person` imports change names). Maintenance SHALL run
+unconditionally, never gated by `use_pii_text`. Re-runs SHALL NOT duplicate
+or corrupt data; interrupted runs resume.
+
+#### Scenario: Columns exist after every update
+- **WHEN** an update run completes (on a fresh database or an existing one)
+- **THEN** both mirror columns exist and all mirrors are current, regardless
+  of the `use_pii_text` setting
+
+#### Scenario: Re-run after schema change
+- **WHEN** the backfill runs on a database where the columns do not exist yet
+- **THEN** both columns are created and mirrors are built; a second run
+  performs no changes without `force`
+
+#### Scenario: Re-chunked file picked up again
+- **WHEN** a file's chunks were regenerated (fresh rows with `text_pii IS NULL`)
+- **THEN** the next backfill run rebuilds the mirrors for exactly those rows
+
+### Requirement: use_pii_text configuration flag (consumption switch)
+The system SHALL expose the boolean instance-configuration setting
+`pii.use_pii_text` (default `true`; env override `RISKI_PII__USE_PII_TEXT`,
+environment > config file > code default). The flag SHALL gate only the
+summarizer's consumption of the mirrors — never their maintenance. When
+`false`, the summarizer SHALL read raw columns; mirrors stay maintained, so
+re-enabling serves current masks immediately.
+
+#### Scenario: Flag defaults to on
+- **WHEN** neither the config file nor the environment sets `use_pii_text`
+- **THEN** the summarizer reads the masked mirrors, falling back to raw
+  `teaser`/`text` columns only where a mirror is `NULL`
+
+#### Scenario: Environment override disables masking
+- **WHEN** `RISKI_PII__USE_PII_TEXT=false` is set and the config file says
+  `true`
+- **THEN** the summarizer reads raw columns while the update run still
+  maintains the mirrors
