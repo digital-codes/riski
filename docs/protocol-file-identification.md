@@ -194,12 +194,22 @@ Namen), Sprache der Marker/Familien/Begriffe, Chunk-Größenverteilung
 - Abschlusslauf (unbudgetiert, 2026-12-01): weitere 2.771 LLM-Extraktionen
   über alle NULL-Scope-Dateien, 0 Fehler, 0 Budgetabbrüche →
   Endstand **5.038 SingleResult / 1.912 MultiResult / 5.749 Unklar /
-  0 NULL** — kein Protokoll bleibt ohne Scope. 2.685 der LLM-Aufrufe
-  endeten `Unklar` (Verbatim-Validierung nicht erfüllt; Stichprobe:
-  ~12 % der Einzelscope-Fälle haben ihren Beschlusskopf jenseits des
-  12k-Promptfensters, im Übrigen reicht die Antwortform der Modelle
-  nicht bis zur wörtlichen Kopie — vorgesehene Verschärfung, siehe
-  Residual).
+  0 NULL** — kein Protokoll bleibt ohne Scope.
+- **Residual (bewusst belassen, Owner-Entscheidung 2026-12-01):** 2.685
+  der 2.771 LLM-Aufrufe endeten `Unklar`, weil die Antwort des Modells
+  die Verbatim-Validierung nicht erfüllt (Stichprobe: ~12 % der
+  betreffenden Dateien tragen den Beschlusskopf jenseits des
+  12k-Promptfensters; im Übrigen scheitert die wörtliche Kopie an der
+  Antwortform). **Später revisiten:** Kandidaten sind (a) Rohe-LLM-
+  Antwort Logging zur Diagnose der Antwortform, (b) Validierung
+  lockern (Beschluss-/Markdown-Header vor dem Substring-Vergleich
+  ablegen, Fuzzy-Toleranz), (c) Promptfenster zum Dateiende schieben.
+  Erwartung des Owners: eine Revision verwandelt diese Unklar-Ergebnisse
+  allenfalls in **MultiResult** (die Einzelscope-Dateien entstammen
+  überwiegend Sitzungsprotokoll-Kontext mit mehreren Beschlussstellen),
+  nicht in belastbare SingleResult-Werte — der Unklar-Zweig des
+  Summarizers (Dokumentverweis) ist daher der korrekte Endzustand für
+  diese Population.
 - Beispiele: sid 12815 → „Zugestimmt zu geändertem Beschlusstext“
   (SingleResult, über `Paper__auxiliaryFile__File`-Kette); sid 10889
   „Protokoll GR TOP 19“ → MultiResult; sid 40372 → „Kenntnisnahme“.
