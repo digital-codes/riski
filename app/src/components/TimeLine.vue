@@ -218,10 +218,10 @@ onUnmounted(() => {
 <style scoped>
 /* Container */
 .search-results-container {
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 20px;
-  font-family: system-ui, -apple-system, sans-serif;
+  /* change: ai-act-feedback-ui — the work page wrapper already owns
+       max-width + padding; a second container here made the timeline (and
+       files) cards 40px narrower than every other card on the page */
+  width: 100%;
 }
 
 /* Cards */
@@ -521,10 +521,6 @@ onUnmounted(() => {
 
 /* Mobile Responsive */
 @media (max-width: 768px) {
-  .search-results-container {
-    padding: 12px;
-  }
-
   .card {
     padding: 16px;
   }

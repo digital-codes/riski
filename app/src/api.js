@@ -93,3 +93,13 @@ export async function followup(question, { state, sessionId, topK = 10 } = {}) {
     top_k: topK,
   });
 }
+
+// change: ai-act-feedback-ui — one-click summary feedback. `state` /
+// `sessionId` are the OPAQUE state pair the backend provided with the
+// current conversation — stored and returned verbatim, never interpreted
+// by the frontend (session-bound seal, no database). `summary` is the
+// last summarizer output as displayed (logged verbatim). `privacy` is
+// the checkbox flag: potential privacy risk or incorrect citation.
+export async function sendFeedback(verdict, { privacy = false, summary = null, state = null, sessionId = null } = {}) {
+  return post('/feedback', { verdict, privacy, summary, state, session_id: sessionId });
+}

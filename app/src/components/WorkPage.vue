@@ -76,7 +76,7 @@
       :topics="topics"
       @select="onSelect"
     />
-    <SummaryCard v-else-if="summary || summaryLoading" :summary="summary" :loading="summaryLoading && !summary" :mapAvailable="hasGeo" :files="summaryFiles" :refining="refining" :refined="summaryRefined" @refine="onRefine" @toggle-file="onToggleFile" />
+    <SummaryCard v-else-if="summary || summaryLoading" :key="sessionId || 'snapshot'" :summary="summary" :loading="summaryLoading && !summary" :mapAvailable="hasGeo" :files="summaryFiles" :refining="refining" :refined="summaryRefined" :feedback-status="feedbackStatus" @refine="onRefine" @toggle-file="onToggleFile" @feedback="onFeedback" />
     <!-- change: fix-gremium-session-docs-thread — the card is HIDDEN when
          the themensuche delivered at least one file: a real hit list
          leaves no room for "Verfeinerung & verwandte Dokumente"; the card
@@ -128,7 +128,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, defineAsyncComponent } from 'vue';
+import { ref, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue';
 import TimeLine from './TimeLine.vue';
 import SummaryCard from './SummaryCard.vue';
 import RelatedHintsCard from './RelatedHintsCard.vue';
@@ -138,7 +138,7 @@ import FollowupChips from './FollowupChips.vue';
 import DetailPanel from './DetailPanel.vue';
 import RouteInfo from './RouteInfo.vue';
 import TopicList from './TopicList.vue';
-import { ask as apiAsk, search as apiSearch, summarize as apiSummarize, expand as apiExpand, followup as apiFollowup, geoUrl, timeline as apiTimeline, graph as apiGraph } from '../api.js';
+import { ask as apiAsk, search as apiSearch, summarize as apiSummarize, expand as apiExpand, followup as apiFollowup, geoUrl, timeline as apiTimeline, graph as apiGraph, sendFeedback } from '../api.js';
 import { instance } from '../instanceStore.js';
 // lazy: keeps echarts (large) out of the main bundle until the graph exists
 const NetworkView = defineAsyncComponent(() => import('./NetworkView.vue'));
@@ -202,6 +202,11 @@ const answerMode = ref(null);
 // change: sanitize-queries-and-initial-response — the landing view for the
 // default query is served from the bundled snapshot (no live session)
 const snapshotMode = ref(false);
+
+// change: ai-act-feedback-ui — summary feedback state; the SummaryCard is
+// keyed by sessionId so the card-local checkbox resets with every new
+// session, and feedbackStatus resets here on every search
+const feedbackStatus = ref('idle');
 
 // graph is mutable state: search replaces it, /expand merges into it
 const graph = ref(null);
@@ -271,7 +276,9 @@ async function onFollowupPick(question) {
       stateSession.value = result.state_session || result.sessionId;
     }
     _consumeThreadState(result);
-    _consumeThreadState(result);
+    // change: ai-act-feedback-ui — the followup response refreshes the
+    // opaque state pair like any other response (see _consumeState)
+    _consumeState(result);
     if (result.related_documents) relatedDocs.value = result.related_documents;
     if (result.summary) {
       summary.value = result.summary;
@@ -298,6 +305,14 @@ async function onKgChipPick(chipOrTopic) {
                               facet: chip?.facet || null } });
 }
 // kg-app-integration D7: thread plumbing -------------------------------------------------
+// change: ai-act-feedback-ui — the state pair is OPAQUE to the frontend:
+// store whatever the current response provides, return it verbatim with
+// feedback. Sealing/validating/decoding is backend policy (session-bound
+// seal; no database); the frontend never opens it.
+function _consumeState(result) {
+  stateToken.value = result.state ?? null;
+  stateSession.value = result.state_session || result.sessionId || null;
+}
 function _threadPayload() {
   // change: fix-gremium-session-docs-thread — follow-up vs fresh topic is
   // decided by INTENT ROUTING on the server (classify_thread_turn) for
@@ -408,6 +423,7 @@ async function runSearch({ option = null } = {}) {
   topics.value = [];
   answerMode.value = null;
   snapshotMode.value = false;
+  feedbackStatus.value = 'idle';  // change: ai-act-feedback-ui
   try {
     // stage 1: /ask routes the query (intent + filters) and runs recall —
     // the file list renders as soon as this returns, timeline and graph
@@ -432,17 +448,16 @@ async function runSearch({ option = null } = {}) {
       intent.value = result.intent || null;
       return;
     }
-    if (result.clarification) {
-      // clarification chips (kg-app-integration D4b): cluster-picker instead of blanked followups
+    if (result.clarification || result.followups) {
+      // clarification chips (kg-app-integration D4b) vs followup questions —
+      // both carry the opaque state pair (kg-app-integration D7)
       followups.value = result.followups;
-      stateToken.value = result.state;
-      stateSession.value = result.state_session || result.sessionId;
-    } else if (result.followups) {
-      followups.value = result.followups;
-      stateToken.value = result.state;
-      stateSession.value = result.state_session || result.sessionId;
+      _consumeState(result);
     }
     if (result.related_documents) relatedDocs.value = result.related_documents;
+    // change: ai-act-feedback-ui — the latest response's opaque state pair
+    // is what feedback returns (see _consumeState)
+    _consumeState(result);
     // change: fix-followup-deixis — HYDRATE the thread state after every
     // stage-1 /ask: the followup decision rides the sealed state; without
     // this the second request sends {fresh:true} and the routing never
@@ -645,6 +660,38 @@ const onToggleFile = ({ oparlKey, excluded }) => {
     f.oparlKey === oparlKey ? { ...f, excluded } : f);
   runSummarize({ refine: true, exclude: summaryExclude.value });
 };
+
+// change: ai-act-feedback-ui — forward the verdict, the privacy checkbox
+// flag, the displayed summary text and the conversation's opaque state
+// pair (see _consumeState) to the API. Strictly best-effort: a failure
+// surfaces only as a hint in the card footer, never as a page error. A
+// failed send stays retryable (only 'sending'/'sent' block a re-click).
+// The offline snapshot has no state pair — the request then carries
+// nulls (entry thread: null). Feedback is accepted once per SUMMARY
+// VERSION: every refine produces a fresh summary and re-enables the
+// buttons (initial and refined feedback are not distinguished in the
+// log — the timestamp separates them).
+async function onFeedback({ verdict, privacy }) {
+  if (feedbackStatus.value === 'sending' || feedbackStatus.value === 'sent') return;
+  feedbackStatus.value = 'sending';
+  try {
+    await sendFeedback(verdict, {
+      privacy,
+      summary: summary.value,
+      state: stateToken.value,
+      sessionId: stateSession.value || sessionId.value,
+    });
+    feedbackStatus.value = 'sent';
+  } catch {
+    feedbackStatus.value = 'error';
+  }
+}
+
+// change: ai-act-feedback-ui — a changed summary (initial → refined →
+// refined with different document set) is a fresh feedback opportunity
+watch(summary, () => {
+  if (feedbackStatus.value !== 'idle') feedbackStatus.value = 'idle';
+});
 
 // change: progressive-frontend-rendering — stage-1 applier: intent fields,
 // facets, file list. Timeline and graph fill in later (applyTimeline /

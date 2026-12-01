@@ -11,6 +11,28 @@ anonymisierenden Vorsichtsmaßnahme (Personennamen-Maskierung).
 
 ## 1. Klassifikation nach AI Act
 
+> **Einordnung: „Begrenztes Risiko“ (limited risk) — bestätigt
+> (Stand: 2026-12-01).** Die Bundesnetzagentur ordnet KI-Systeme zur
+> Erstellung von Text-, Bild- oder Audiomaterial der Stufe
+> „Begrenztes Risiko — Transparenzpflichten“ zu („Für bestimmte
+> KI-Systeme gelten weniger strenge Vorschriften. Hierzu gehören die
+> meisten kommerziellen Anwendungen von KI, wie etwa Chatbots,
+> Empfehlungsalgorithmen oder KI-Systeme zur Erstellung von Text-,
+> Bild- oder Audiomaterial.“). riski fällt darunter: KI-generierte
+> Zusammenfassungen öffentlicher Ratsdokumente, kein
+> Hochrisiko-Anwendfall (unten), keine verbotene Praxis. Operativ
+> verbleiben die Transparenzpflichten nach Art. 50; der
+> KI-Compliance-Kompass der BNetzA (Walk-through in
+> `docs/ai-act/ai-act-compliance.txt`) bestätigt: Art. 50(1), 50(2) und
+> 50(4) Satz 2 greifen; Art. 50(3) und Art. 50(4) Satz 1 nicht.
+> Vorbehalt: Die Namen-Maskierung ist best-effort — bei
+> unstrukturiertem Eingabematerial lässt sich das Auslassen einzelner
+> PII nicht ausschließen (Restrisiken: §2); an der Klassifikation ändert
+> das nichts (§6).
+>
+> - Risikostufen: <https://www.bundesnetzagentur.de/DE/Fachthemen/Digitales/KI/2_Risiko/start_risiko.html>
+> - Transparenzpflichten: <https://www.bundesnetzagentur.de/DE/Fachthemen/Digitales/KI/4_Transparenzpflichten/start.html>
+
 - **KI-System i. S. d. Art. 3 Abs. 1**: Ja. Die Pipeline (LLM-Zusammenfassungen,
   Embeddings/Reranking, KG-Statements aus LLM-Ausgaben, RAG-Antworten) trifft
   die Definition (maschinenbasiert, abgeleitete Ausgaben).
@@ -131,22 +153,50 @@ Bekannte Restrisiken (dokumentieren, nicht vertuschen):
 - OParL-Spezifikation (Ratsinformationssysteme):
   https://www.oparl.org/
 
-## 4. Öffentliche Kennzeichnung — Vorschläge (strenger als bisher)
+## 4. Öffentliche Kennzeichnung — umgesetzt (Stand: 2026-12-01)
 
-Sichtbarer Hinweis (Vorschlag, an RAG-Ausgaben und Zusammenfassungen):
+Die in der Erstfassung dieses Abschnitts vorgeschlagenen Maßnahmen sind
+implementiert:
 
-> **KI-generiert, nicht redaktionell geprüft.** Diese Zusammenfassung ist
-> maschinell erzeugt. Personennamen wurden zur Vermeidung falscher
-> Kontextualisierung algorithmisch geschwärzt (X). Aussagen können fehlerhaft
-> oder unvollständig sein — verbindlich sind ausschließlich die amtlichen
-> Originale (Verweis auf Dokument).
+- **Sichtbarer Hinweis** an jeder Zusammenfassung (Kopfzeile der
+  Ergebniskarte, roter Text):
+
+  > **KI-generierte Inhalte! Keine Gewähr für Richtigkeit.**
+  > (Instanz-Konfiguration `aiDisclaimer`)
+
+- **Icon-Kennzeichnung nach dem EU-Kennzeichen-Set** (`app/public/icons/
+  ai-act/`): „AI MODIFIED“ in der Kopfzeile der Zusammenfassungskarte,
+  „AI GENERATED“ im Karten-Fuß — beides mit deutschem Tooltip/Alt-Text
+  („KI-modifiziert“/„KI-generiert“). Trägt Art. 50(4) Satz 2 Rechnung:
+  die Offenlegung erfolgt sichtbar am publizierten Text, unabhängig vom
+  Provider-Marking (Kommissionsleitlinien C(2026) 5054, Ziff. 111–117).
+- **Startseite, Abschnitt „KI & Risikoeinstufung“** (über der
+  Datenschutz-Notiz): Leistungsbeschreibung, Einordnung „begrenztes
+  Risiko“ (§1), die beiden BNetzA-Zitate mit Link, PII-Vorbehalt
+  (best-effort-Maskierung) sowie der Hinweis, dass riski ein
+  öffentliches Forschungsprojekt ist, Feedback willkommen ist und
+  Beschwerden schnellstmöglich bearbeitet werden.
+- **Feedback-Kanal** an der Zusammenfassungskarte („Gut“/„Schlecht“):
+  verknüpft mit dem verschlossenen Sitzungsverlauf; das
+  Privacy-Häkchen signalisiert mögliches Datenschutzrisiko oder
+  fehlerhafte Zitierung. Feedback ist je Zusammenfassungsfassung möglich
+  (Erstfassung und jede Verfeinerung). Ablage: `log/feedback.json`
+  (max. 1000 Einträge, älteste fallen heraus; Dateimodus 0600,
+  Prozess-umask 077 in der Deployment-Konfiguration
+  `riski-api.supervisor.conf`). Jeder Eintrag enthält Zeitstempel,
+  Bewertung, Privacy-Flag, den zuletzt an das Frontend ausgelieferten
+  Zusammenfassungstext (unverändert), Session-Id und den entschlüsselten
+  Sitzungsverlauf (q0, Turns); das Frontend behandelt das State-Paar als
+  opak — Entsiegelung/Validierung ist Backend-Policy (kaputter oder
+  abgelaufener Seal → `thread: null`, niemals ein Fehler).
 
 Maschinenlesbar (Art. 50(2)/(4), Code of Practice):
 
 - HTML: `<meta name="ai-generated" content="true">` + ggf. C2PA-Manifest, sobald
   für Text praxistauglich; zusätzlich maschinenlesbares Feld in API-Antworten
-  (`"ai_generated": true, "pii_erased": true`).
-- Alternativ/ergänzend: einheitliche Antwort-header (`X-AI-Generated: true`).
+  (`"ai_generated": true, "pii_erased": true`) — **noch offen**.
+- Alternativ/ergänzend: einheitliche Antwort-header (`X-AI-Generated: true`) —
+  **noch offen**.
 
 ## 5. Verweise im Code
 

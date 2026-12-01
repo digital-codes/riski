@@ -45,7 +45,8 @@ import threading
 import time
 import unicodedata
 import uuid
-from typing import Any, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from fastapi import FastAPI, HTTPException, Request
 from sqlalchemy import text
@@ -56,6 +57,7 @@ from src.search.apiTrace import (
     new_request_id, set_request_id, trace, trace_enabled,
 )
 from src.db import get_engine
+from src.search.feedbackLog import append_feedback
 from src.search.pgHybridSearch import FilterError, facets
 from src.search.pgTimeline import get_db_session, search_stage
 
@@ -64,6 +66,13 @@ app = FastAPI(title="RISKI Search API", version="0.1.0")
 _kg_log = logging.getLogger("riski.kg.app")
 # kg-app-integration rollout flag (design D6 rollback path)
 app.state.kg_app_integration = os.getenv("KG_APP_INTEGRATION", "1") == "1"
+
+# change: ai-act-feedback-ui — file creation mode: the service's umask is
+# set in the DEPLOYMENT config (riski-api.supervisor.conf: umask=077), not
+# here — os.umask() is process-global and must not be a hidden import side
+# effect. The feedback log additionally enforces 0600 per file (see
+# feedbackLog.append_feedback); pre-existing protected files (.env,
+# src/private.py) are unaffected by umask in any case.
 
 
 # ----------------------------------------------------------------------
@@ -1088,6 +1097,57 @@ def _get_session(session_id: str) -> Dict[str, Any]:
     if sess is None or "result" not in sess:
         raise HTTPException(status_code=404, detail="unknown session")
     return sess
+
+
+class FeedbackRequest(BaseModel):
+    # change: ai-act-feedback-ui — one-click summary feedback;
+    # `privacy=True` signals the user's flag: potential privacy risk or
+    # incorrect citation in the summary. `summary` is the last summarizer
+    # output as sent to the frontend (change: ai-act-feedback-ui 6.7 —
+    # logged verbatim so the verdict is readable in context; initial and
+    # refined summaries are not distinguished, the timestamp separates
+    # them).
+    verdict: Literal["good", "bad"]
+    privacy: bool = False
+    summary: Optional[Union[str, List[str], Dict[str, Any]]] = None
+    state: Optional[str] = None
+    session_id: Optional[str] = None
+
+
+@app.post("/feedback")
+def feedback(req: FeedbackRequest) -> Dict[str, Any]:
+    """ai-act-feedback-ui: one-click summary feedback.
+
+    Stores verdict + privacy flag + the decoded sealed thread history
+    in log/feedback.json (JSON list, capped at 1000 entries — see
+    src.search.feedbackLog). No database access. A broken/expired seal
+    is logged as ``thread: null`` instead of failing the request —
+    feedback must not be lost to a stale token."""
+    thread = None
+    if req.state and req.session_id:
+        try:
+            from src.kg.kgFollowups import open_state
+            thread = open_state(req.state, req.session_id)
+        except Exception as exc:
+            _kg_log.warning("feedback open_state failed: %s", exc)
+            thread = None
+    entry = {
+        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "verdict": req.verdict,
+        "privacy": req.privacy,
+        "summary": req.summary,
+        "session_id": (req.session_id or "")[:64],
+        "thread": thread,
+    }
+    try:
+        append_feedback(entry)
+    except Exception as exc:
+        _kg_log.error("feedback log append failed: %s", exc)
+        raise HTTPException(
+            status_code=500,
+            detail="Feedback konnte nicht gespeichert werden.",
+        )
+    return {"ok": True}
 
 
 class FollowupRequest(BaseModel):

@@ -2,7 +2,11 @@
 	<section class="summary-card">
 		<header class="summary-header">
 			<h2>
-				Zusammenfassung. <span class="disclaimer">{{ instance.aiDisclaimer }}</span>
+				Zusammenfassung.
+				<!-- change: ai-act-feedback-ui — EU icon marking (Art. 50(4)) -->
+				<img class="ai-mark" :src="AI_MODIFIED_URL" alt="KI-modifiziert"
+					 title="KI-modifiziert — EU-Kennzeichnung nach Art. 50 KI-VO" />
+				<span class="disclaimer">{{ instance.aiDisclaimer }}</span>
 				<span v-if="loading" class="loading-note">
 					<span class="header-spinner"></span> Zusammenfassung wird erstellt…
 				</span>
@@ -48,11 +52,41 @@
 				</li>
 			</ul>
 		</div>
+
+		<!-- change: ai-act-feedback-ui — card footer: AI GENERATED marking +
+		     feedback strip (rendered for every summary; the offline snapshot
+		     sends no sealed history) -->
+		<footer v-if="!loading && summaryText" class="summary-footer">
+			<div class="footer-mark">
+				<img class="ai-mark" :src="AI_GENERATED_URL" alt="KI-generiert"
+					 title="KI-generiert — EU-Kennzeichnung nach Art. 50 KI-VO" />
+			</div>
+			<div class="feedback-row">
+				<span class="fb-label">Diese Zusammenfassung:</span>
+				<button type="button" class="fb-btn" :disabled="feedbackBusy"
+						@click="$emit('feedback', { verdict: 'good', privacy: privacyFlag })">Gut</button>
+				<button type="button" class="fb-btn fb-btn-bad" :disabled="feedbackBusy"
+						@click="$emit('feedback', { verdict: 'bad', privacy: privacyFlag })">Schlecht</button>
+				<label class="fb-privacy"
+					   title="Ankreuzen, wenn in der Zusammenfassung ein mögliches Datenschutzrisiko oder eine falsche Zitat-/Quellenangabe auffällt">
+					<input type="checkbox" v-model="privacyFlag" />
+					Privacy <span class="fb-warn" aria-hidden="true">!</span>
+				</label>
+			</div>
+			<p class="fb-explain">
+				Das Privacy-Häkchen ankreuzen, wenn hier ein mögliches Datenschutzrisiko
+				oder eine falsche Zitat-/Quellenangabe vorliegt. Ein Klick auf
+				„Gut“/„Schlecht“ übermittelt die Bewertung — zusammen mit dem Häkchen
+				und dem bisherigen Suchverlauf — an den Server.
+			</p>
+			<p v-if="feedbackStatus === 'sent'" class="fb-ack">Danke — Ihr Feedback wurde gespeichert.</p>
+			<p v-else-if="feedbackStatus === 'error'" class="fb-error">Feedback konnte nicht gesendet werden — bitte erneut versuchen.</p>
+		</footer>
 	</section>
 </template>
 
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import MarkdownIt from 'markdown-it';
 import { instance } from '../instanceStore.js';
 
@@ -82,10 +116,30 @@ const props = defineProps({
 	refined: {
 		type: Boolean,
 		default: false
+	},
+	// idle | sending | sent | error — owned by the work page (API call site)
+	feedbackStatus: {
+		type: String,
+		default: 'idle'
 	}
 });
 
-const emit = defineEmits(['refine', 'toggle-file']);
+const emit = defineEmits(['refine', 'toggle-file', 'feedback']);
+
+// change: ai-act-feedback-ui — official EU labelling icons (public assets;
+// spaces percent-encoded). Header: content is AI-reworked from council
+// documents; footer: the summary text itself is machine-written.
+const AI_MODIFIED_URL = '/icons/ai-act/LABEL_AI%20MODIFIED_black%20transparent.svg';
+const AI_GENERATED_URL = '/icons/ai-act/LABEL_AI%20GENERATED_black%20transparent.svg';
+
+const privacyFlag = ref(false);
+const feedbackBusy = computed(() =>
+	props.feedbackStatus === 'sending' || props.feedbackStatus === 'sent');
+
+// change: ai-act-feedback-ui — every summary version (initial, refine,
+// refine after document toggles) is its own feedback opportunity: a fresh
+// summary starts with an unchecked Privacy box
+watch(() => props.summary, () => { privacyFlag.value = false; });
 
 
 
@@ -121,6 +175,12 @@ const downloadPdf = () => {
 		      white-space: pre-wrap; }
 			li.doc-excluded { color: #9ca3af; }
 		li.doc-excluded a { color: #9ca3af; }
+		/* change: ai-act-feedback-ui — header AI marking in the export */
+		.pdf-head { display: flex; align-items: center; gap: 14px; }
+		.pdf-head img { height: 26px; width: auto; flex-shrink: 0; }
+		.pdf-head h1 { margin: 0; flex: 1; }
+		.ai-disclaimer { color: #dc2626; font-weight: 600; font-size: 0.85rem;
+		                 margin: 0.3em 0 0.8em; }
 		@media print { body { margin: 1cm auto; } }
 	`;
 	const iframe = document.createElement('iframe');
@@ -148,7 +208,12 @@ const downloadPdf = () => {
 	doc.write(
 		`<!DOCTYPE html><html lang="de"><head><meta charset="utf-8">` +
 		`<title>RISKI Zusammenfassung</title><style>${css}</style></head><body>` +
-		`<h1>RISKI Zusammenfassung</h1>${renderedSummary.value}${fileListHtml}</body></html>`
+		// change: ai-act-feedback-ui — the export is a publish path: it
+		// carries the header AI icon + disclaimer (Art. 50(4) disclosure)
+		`<div class="pdf-head"><h1>RISKI Zusammenfassung</h1>` +
+		`<img src="${AI_MODIFIED_URL}" alt="KI-modifiziert" title="KI-modifiziert"></div>` +
+		`<p class="ai-disclaimer">${instance.aiDisclaimer}</p>` +
+		`${renderedSummary.value}${fileListHtml}</body></html>`
 	);
 	doc.close();
 
@@ -161,10 +226,20 @@ const downloadPdf = () => {
 			iframe.contentWindow.print();
 		} catch (e) { /* ignore — user can reload */ }
 	};
+	// wait for the marking SVG before printing (fallback timer below)
+	const printWhenReady = (win) => {
+		const imgs = Array.from((win.document && win.document.images) || []);
+		if (!imgs.length || imgs.every((i) => i.complete)) { doPrint(); return; }
+		let left = imgs.length;
+		imgs.forEach((i) => {
+			i.addEventListener('load', () => { if (--left === 0) doPrint(); });
+			i.addEventListener('error', () => { if (--left === 0) doPrint(); });
+		});
+	};
 	// remove the iframe once the dialog closes (print, save, or cancel)
 	iframe.contentWindow.addEventListener('afterprint', () => setTimeout(() => iframe.remove(), 300));
-	iframe.onload = doPrint;
-	setTimeout(doPrint, 250); // fallback if onload already fired
+	iframe.onload = () => printWhenReady(iframe.contentWindow);
+	setTimeout(() => printWhenReady(iframe.contentWindow), 250); // fallback if onload already fired
 };
 </script>
 
@@ -186,12 +261,14 @@ const downloadPdf = () => {
 	align-items: center;
 	justify-content: space-between;
 	gap: 12px;
+	flex-wrap: wrap; /* change: ai-act-feedback-ui — headline row wraps on small screens */
 }
 
 .header-actions {
 	display: flex;
 	gap: 8px;
 	align-items: center;
+	flex-wrap: wrap;
 }
 
 .refine-btn {
@@ -244,6 +321,7 @@ const downloadPdf = () => {
 	justify-content: space-between;
 	gap: 12px;
 	flex: 1;
+	flex-wrap: wrap; /* change: ai-act-feedback-ui — allow wrapping */
 }
 
 .disclaimer {
@@ -252,6 +330,14 @@ const downloadPdf = () => {
 	margin-left: 8px;
 	margin-right:auto;
 
+}
+
+.ai-mark {
+	height: 20px;
+	width: auto;
+	vertical-align: middle;
+	margin-left: 6px;
+	flex-shrink: 0; /* change: ai-act-feedback-ui — icon never squeezed */
 }
 
 .loading-note {
@@ -324,6 +410,102 @@ const downloadPdf = () => {
 	margin-top: 16px;
 	border-top: 1px solid #e5e7eb;
 	padding-top: 10px;
+}
+
+/* change: ai-act-feedback-ui — card footer marking + feedback strip */
+.summary-footer {
+	margin-top: 16px;
+	border-top: 1px solid #e5e7eb;
+	padding-top: 12px;
+}
+
+.ai-mark {
+	height: 32px;
+	width: auto;
+	vertical-align: middle;
+	margin-left: 6px;
+}
+
+.footer-mark .ai-mark {
+	height: 36px;
+	margin-left: 0;
+}
+
+.feedback-row {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex-wrap: wrap;
+	margin-top: 10px;
+}
+
+.fb-label {
+	font-size: 0.85rem;
+	color: #4b5563;
+}
+
+.fb-btn {
+	background: white;
+	color: #334155;
+	border: 1px solid #cbd5e1;
+	padding: 4px 14px;
+	border-radius: 999px;
+	font-size: 0.85rem;
+	cursor: pointer;
+	transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.fb-btn:hover:not(:disabled) {
+	background: #f1f5f9;
+	border-color: #94a3b8;
+}
+
+.fb-btn:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.fb-privacy {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	font-size: 0.85rem;
+	color: #4b5563;
+	cursor: pointer;
+	margin-left: 4px;
+}
+
+.fb-warn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border: 1.5px solid #f59e0b;
+	color: #b45309;
+	border-radius: 50%;
+	font-size: 0.72rem;
+	font-weight: 700;
+	line-height: 1;
+}
+
+.fb-explain {
+	margin: 8px 0 0;
+	font-size: 0.78rem;
+	color: #6b7280;
+	max-width: 720px;
+}
+
+.fb-ack {
+	margin: 8px 0 0;
+	font-size: 0.85rem;
+	color: #166534;
+}
+
+.fb-error {
+	margin: 8px 0 0;
+	font-size: 0.85rem;
+	color: #b91c1c;
 }
 
 .file-list-toggle {

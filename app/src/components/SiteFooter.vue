@@ -68,6 +68,7 @@ defineEmits(['navigate']);
 .footer-links {
   display: flex;
   gap: 16px;
+  flex-wrap: wrap; /* change: ai-act-feedback-ui — link row overflowed 375px viewports by 12px */
 }
 
 .footer-link {

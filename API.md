@@ -175,4 +175,30 @@ run yet, and a later `/timeline` call returns the already-computed result.
 - `GET /geo/{session_id}` — map FeatureCollection (fetch after `/graph`; the map scope is the graph-connected answer set)
 - `GET /facets`, `GET /health`, `GET /sessions/{id}` (debug dump)
 
+### `POST /feedback` — summary feedback (change: ai-act-feedback-ui)
+
+Request:
+
+```json
+{ "verdict": "good", "privacy": false, "summary": "Zusammenfassung: …", "state": "v1.…", "session_id": "hex-session-id" }
+```
+
+- `privacy: true` = the user's flag: potential privacy risk or an
+  incorrect citation in the summary.
+- `summary` = the last summarizer output verbatim as sent to the
+  frontend (string, or list/object payload shapes); logged unchanged so
+  the verdict is readable in context. Initial and refined summaries are
+  not distinguished — the timestamp separates the entries.
+- `state`/`session_id` carry the sealed thread history when one exists;
+  the backend decodes it (`open_state`) and stores the decoded history in
+  the entry. A broken/expired seal is logged as `"thread": null` — the
+  request still succeeds (feedback must not be lost to a stale token).
+- Each call appends one entry to `log/feedback.json` (timestamp, verdict,
+  privacy, summary, session_id, thread); the file is created owner-only
+  (0600). The log is a JSON list capped at 1000
+  entries, oldest dropped first (`src/search/feedbackLog.py`, atomic
+  temp-file + `os.replace` writes; gitignored).
+- Responses: `200 {"ok": true}`; `422` for an unknown verdict (nothing is
+  appended). The endpoint never touches the database.
+
 Sessions are in-memory only: a server restart invalidates `session_id`s.

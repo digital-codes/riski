@@ -55,6 +55,57 @@ defineEmits(['navigate']);
       </div>
     </section>
 
+    <!-- change: ai-act-feedback-ui — AI-Act transparency section
+         (Art. 50 disclosure; placed above the privacy note) -->
+    <section class="section ai-note">
+      <h2>KI &amp; Risikoeinstufung</h2>
+      <p>
+        riski wertet öffentliche Ratsinformationen aus und bereitet sie mit
+        <strong>KI-generierten Zusammenfassungen</strong> auf. Die
+        Zusammenfassungen sind maschinell erzeugt bzw. modifiziert und werden
+        entsprechend gekennzeichnet (Symbole „AI modified“ / „AI generated“,
+        Hinweistext an jeder Zusammenfassung).
+      </p>
+      <p>
+        <strong>Einordnung: „begrenztes Risiko“.</strong> Nach dem
+        risikobasierten Ansatz der EU-KI-Verordnung gilt für KI-Systeme zur
+        Erstellung von Text-, Bild- oder Audiomaterial die Stufe
+        „Begrenztes Risiko“ — die Transparenzpflichten sind die operative
+        Anforderung. Die Bundesnetzagentur schreibt dazu:
+      </p>
+      <blockquote>
+        „Für bestimmte KI-Systeme gelten weniger strenge Vorschriften. Hierzu
+        gehören die meisten kommerziellen Anwendungen von KI, wie etwa
+        Chatbots, Empfehlungsalgorithmen oder KI-Systeme zur Erstellung von
+        Text-, Bild- oder Audiomaterial.“
+        <cite>— <a href="https://www.bundesnetzagentur.de/DE/Fachthemen/Digitales/KI/2_Risiko/start_risiko.html" target="_blank" rel="noopener noreferrer">Bundesnetzagentur, Risikostufen</a></cite>
+      </blockquote>
+      <p>
+        Da die Zusammenfassungen die Öffentlichkeit über Angelegenheiten von
+        öffentlichem Interesse informieren, müssen Betreiber offenlegen, dass
+        die Inhalte künstlich erzeugt oder manipuliert wurden (Art. 50 der
+        KI-Verordnung):
+      </p>
+      <blockquote>
+        „KI-Systeme, die Texte erzeugen oder manipulieren, um die
+        Öffentlichkeit über Angelegenheiten von öffentlichem Interesse zu
+        informieren“ → „Betreiber müssen offenlegen, dass die Inhalte
+        künstlich erzeugt oder manipuliert wurden.“
+        <cite>— <a href="https://www.bundesnetzagentur.de/DE/Fachthemen/Digitales/KI/4_Transparenzpflichten/start.html" target="_blank" rel="noopener noreferrer">Bundesnetzagentur, Transparenzpflichten</a></cite>
+      </blockquote>
+      <p>
+        Die automatisierte Maskierung von Personennamen erfolgt nach bestem
+        Wissen und Gewissen — angesichts unstrukturierter Eingaben lassen
+        sich einzelne Fehler jedoch nicht ausschließen.
+      </p>
+      <p>
+        <strong>Dies ist ein Forschungsprojekt.</strong> Feedback
+        zu den KI-Zusammenfassungen ist ausdrücklich willkommen — am einfachsten
+        über die „Gut“/„Schlecht“-Buttons an jeder Zusammenfassung auf der
+        Suchseite. Beschwerden werden so schnell wie möglich bearbeitet.
+      </p>
+    </section>
+
     <section class="section privacy-note">
       <h2>Datenschutz</h2>
       <p>
@@ -153,6 +204,39 @@ defineEmits(['navigate']);
 
 .privacy-note h2 {
   color: #92400e;
+}
+
+/* change: ai-act-feedback-ui — AI transparency section (above Datenschutz) */
+.ai-note {
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  border-radius: 10px;
+  margin-bottom: 24px;
+}
+
+.ai-note h2 {
+  color: #3730a3;
+}
+
+.ai-note blockquote {
+  margin: 12px 0;
+  padding: 10px 16px;
+  border-left: 3px solid #667eea;
+  background: #fff;
+  border-radius: 0 8px 8px 0;
+  font-size: 0.92rem;
+  color: #4b5563;
+}
+
+.ai-note blockquote cite {
+  display: block;
+  margin-top: 6px;
+  font-style: normal;
+  font-size: 0.82rem;
+}
+
+.ai-note a {
+  color: #4f46e5;
 }
 
 @media (max-width: 768px) {

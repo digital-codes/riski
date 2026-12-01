@@ -1,0 +1,131 @@
+
+# Status (2026-12-01)
+
+Klassifikation bestätigt: „Begrenztes Risiko“ (Transparenzpflichten).
+Die verbindliche Beschreibung — Einordnung, Kompass-Ergebnis
+(Art. 50(1), 50(2), 50(4) Satz 2) und die umgesetzten Kennzeichnungs-
+maßnahmen — steht in docs/ai-transparency.md (§1 und §4). Diese Datei
+bleibt Rohnotiz/Quellsammlung (Links, Kompass-Walk-through unten).
+
+# Links
+
+https://www.bundesnetzagentur.de/DE/Fachthemen/Digitales/KI/2_Risiko/start_risiko.html
+
+https://www.bundesnetzagentur.de/DE/Fachthemen/Digitales/KI/4_Transparenzpflichten/start.html
+
+https://digital-strategy.ec.europa.eu/de/library/guidelines-transparency-obligations-providers-and-deployers-ai-systems
+
+https://digital-strategy.ec.europa.eu/de/policies/code-practice-ai-generated-content
+
+https://ec.europa.eu/newsroom/dae/redirection/document/129555
+
+https://digital-strategy.ec.europa.eu/de/policies/eu-icons-labelling-ai-generated-content
+
+https://ec.europa.eu/newsroom/dae/redirection/document/134791
+
+https://www.bundesnetzagentur.de/DE/Fachthemen/Digitales/KI/_functions/factsheet_KMU.pdf?__blob=publicationFile&v=1
+
+
+# Vermutete Einordnung 
+
+Begrenztes Risiko	
+
+Transparenzpflichten
+
+Für bestimmte KI-Systeme gelten weniger strenge Vorschriften. Hierzu gehören die meisten kommerziellen Anwendungen von KI, wie etwa Chatbots, Empfehlungsalgorithmen oder KI-Systeme zur Erstellung von Text-, Bild- oder Audiomaterial. Von den meisten dieser KI-Systeme geht nur ein geringes Risiko aus. Wenn in Hochrisiko-KI-Systemen diese bestimmten KI-Systeme implementiert werden, gelten die Transparenzpflichten zusätzlich zu den Hochrisiko-Anforderungen.
+
+Dennoch müssen Unternehmen sicherstellen, dass diese Systeme transparent und benutzerfreundlich sind, da hier potentiell Risiken hinsichtlich Manipulation oder sogenannter „Deep Fakes“ auftreten können. So müssen Nutzer darüber informiert werden, dass sie mit einer KI und nicht mit einem Menschen interagieren.
+
+
+Welche Inhalte müssen als KI-generiert oder manipuliert gekennzeichnet werden?
+https://ec.europa.eu/newsroom/dae/redirection/document/129546
+Die Icons sollen natürlichen Personen, die solchen Inhalten ausgesetzt sind, dabei helfen, klar und unterscheidbar zu erkennen, dass die Inhalte künstlich erzeugt oder manipuliert wurden. Diese Verpflichtung fördert das Vertrauen der Öffentlichkeit, verringert das Risiko von Fehlinformationen und das informierte Betrachten und Lesen aller Arten von Inhalten durch natürliche Personen.
+Die Offenlegungspflicht nach der KI-Verordnung gilt nur für KI-generierte oder manipulierte Inhalte. Die Symbole unterstützen die Einhaltung von Artikel 50 Absatz 4 der KI-Verordnung, wonach Betreiber von KI-Systemen Folgendes offenlegen müssen:
+KI-generierter oder manipulierter Text, der veröffentlicht wurde, um die Öffentlichkeit über Angelegenheiten von öffentlichem Interesse zu informieren, die keiner menschlichen Überprüfung oder redaktionellen Kontrolle unterzogen wurden und bei denen die redaktionelle Verantwortung nicht von einer juristischen oder natürlichen Person übernommen wurde.
+
+
+
+# Evaluation
+
+https://bundesnetzagentur.de/ki-ck
+
+
+KI-Compliance Kompass der Bundesnetzagentur
+Zusammenfassung
+KI Compliance Kompass der BNetzA
+
+Bitte prüfen Sie Ihre Angaben zur Einordnung als KI-System nach Art. 3 Nr. 1 KI-VO. Über „Zurück" können Sie Antworten korrigieren.
+
+Welche Prüfung möchten Sie vornehmen?
+
+Transparenzverpflichtungen
+KI-System i.S.d. KI-Verordnung
+Transparenzverpflichtungen
+
+Bitte prüfen Sie Ihre Angaben zu möglichen Transparenzverpflichtungen nach Art. 50 KI-VO.
+
+Sind Sie Anbieter und/oder Betreiber eines KI-Systems i.S.d. KI-Verordnung?
+
+Anbieter und Betreiber
+Transparenzverpflichtungen – Anbieter
+
+Bitte prüfen Sie Ihre Angaben zu möglichen Transparenzverpflichtungen für Anbieter nach Art. 50 KI-VO.
+
+Ist Ihr KI-System zur direkten Interaktion mit natürlichen Personen bestimmt?
+
+Ja
+
+Ist Ihr KI-System gesetzlich zur Aufdeckung, Verhütung, Ermittlung oder Verfolgung von Straftaten zugelassen?
+
+Nein
+
+Vorläufige Einordnung
+Transparenzanforderungen nach Art. 50 Abs. 1 KI-VO.
+
+Erzeugt Ihr KI-System synthetische Audio-, Bild-, Video- oder Textinhalte?
+
+Ja
+
+Trifft eine oder mehrere der folgenden Eigenschaften auf Ihr KI-System zu?
+
+Nein
+
+Vorläufige Einordnung
+Transparenzanforderungen nach Art. 50 Abs. 2 KI-VO.
+Transparenzverpflichtungen – Betreiber
+
+Bitte prüfen Sie Ihre Angaben zu möglichen Transparenzverpflichtungen für Betreiber nach Art. 50 KI-VO.
+
+Ist Ihr KI-System ein Emotionserkennungssystem oder ein System zur biometrischen Kategorisierung?
+
+Nein
+
+Vorläufige Einordnung
+Keine Transparenzanforderungen nach Art. 50 Abs. 3 KI-VO.
+
+Erzeugt oder manipuliert das KI-System Bild-, Ton- oder Videoinhalte, die ein Deepfake sind?
+
+Nein
+
+Vorläufige Einordnung
+Keine Transparenzanforderungen nach Art. 50 Abs. 4 Satz 1 KI-VO.
+
+Erzeugt oder manipuliert das KI-System Text, der veröffentlicht wird, um die Öffentlichkeit über Angelegenheiten von öffentlichem Interesse zu informieren?
+
+Ja
+
+Trifft auf Ihr KI-System eine oder beide der folgenden Eigenschaften zu?
+
+Nein
+
+Vorläufige Einordnung
+Transparenzanforderungen nach Art. 50 Abs. 4 Satz 2 KI-VO.
+Neue Prüfung starten
+
+Bitte folgend Sie dem Link Neue Prüfung
+Füllen Sie den unten stehenden CAPTCHA aus, um den Survey abzuschicken.
+Zurück
+Senden
+Seite 6 von 6
+
+Sie haben Anmerkungen, Fragen oder Feedback: Kontaktformular
