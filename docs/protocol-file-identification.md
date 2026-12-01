@@ -188,10 +188,18 @@ Namen), Sprache der Marker/Familien/Begriffe, Chunk-Größenverteilung
 - Orphan-Menge („wirklich nicht verlinkte“ Per-TOP-Auszüge u. ä.):
   9.821 Dateien; davon 9.689 (98,7 %) als Protokoll klassifiziert, 132
   bekannte false-Dateien.
-- Extraktion (erster Voll-Lauf): 12.699 true-Dateien →
+- Extraktion (erster Voll-Lauf, Budget 500): 12.699 true-Dateien →
   **4.951 SingleResult** (davon 500 via LLM) / **1.912 MultiResult** /
-  **3.064 Unklar** / **2.772 NULL** (Budgetende, Resume beim nächsten
-  Lauf); 0 Fehler, 0 LLM-Wiederholungen.
+  **3.064 Unklar** / **2.772 NULL** (Budgetende).
+- Abschlusslauf (unbudgetiert, 2026-12-01): weitere 2.771 LLM-Extraktionen
+  über alle NULL-Scope-Dateien, 0 Fehler, 0 Budgetabbrüche →
+  Endstand **5.038 SingleResult / 1.912 MultiResult / 5.749 Unklar /
+  0 NULL** — kein Protokoll bleibt ohne Scope. 2.685 der LLM-Aufrufe
+  endeten `Unklar` (Verbatim-Validierung nicht erfüllt; Stichprobe:
+  ~12 % der Einzelscope-Fälle haben ihren Beschlusskopf jenseits des
+  12k-Promptfensters, im Übrigen reicht die Antwortform der Modelle
+  nicht bis zur wörtlichen Kopie — vorgesehene Verschärfung, siehe
+  Residual).
 - Beispiele: sid 12815 → „Zugestimmt zu geändertem Beschlusstext“
   (SingleResult, über `Paper__auxiliaryFile__File`-Kette); sid 10889
   „Protokoll GR TOP 19“ → MultiResult; sid 40372 → „Kenntnisnahme“.
