@@ -60,9 +60,9 @@ gain. Rejected for blast-radius reasons.
 flag.**
 
 ```python
-def advance_thread(thread, query, followup: bool) -> dict:
+def advance_thread(thread, query, *, followup: bool) -> dict:
     if followup:
-        thread["chain"] = (thread.get("chain") or [])[-THREAD_WINDOW:] + [query]
+        thread["chain"] = ((thread.get("chain") or []) + [query])[-THREAD_WINDOW:]
     else:
         thread["chain"] = [query]
     thread["turns"] = (thread.get("turns") or [])[-THREAD_WINDOW:] + [query]

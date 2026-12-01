@@ -194,6 +194,138 @@ class TestFreshRequestNoFollowups:
         assert r.json().get("followups") == ["Wie teuer war das?"]
 
 
+class TestTopicChainEffectiveQuery:
+    """change: fix-followup-topic-chain — the followup concat covers only
+    the CURRENT topic chain (reset on every thread break), not all stored
+    turns (live bug: "wer leitet es" was searched as q1·q2·q3·q4·q5 across
+    two topic breaks)."""
+
+    Q1 = "forum recht warum und wo wird es gebaut"
+    Q2 = "was waren die argumente"
+    Q3 = "welche personen sind bei den grünen"
+    Q4 = ("was ist das stadtarchive, was kostet es und welchen nutzen hat "
+          "es. gibt es gegner?")
+    Q5 = "wer leitet es"
+
+    @pytest.fixture(autouse=True)
+    def _no_topic_embed(self, monkeypatch):
+        # the lexicon classification inside _thread_turn embeds the query —
+        # stub it; the model decision arrives via model_followup anyway
+        monkeypatch.setattr("src.kg.kgQueries.topic_focus_for_query",
+                            lambda q, **k: None)
+
+    def _session(self, decisions):
+        """Drive _thread_turn through a turn sequence (decisions =
+        [(query, model_followup), ...]) and return (final turn, final
+        sealed token) — sealed exactly like _apply_thread_to_result."""
+        from src.search.apiServer import _thread_turn
+        sid = "sid-chain-1"
+        token = None
+        turn = None
+        for query, followup in decisions:
+            req_thread = {"state": token, "session_id": sid} if token else None
+            turn = _thread_turn(None, query, req_thread, model_followup=followup)
+            token = kf.seal_state(
+                {"q0": turn["effective_query"], "thread": turn["thread"],
+                 "top_docs": [], "intent": "search_topic"}, sid)
+        return turn, token
+
+    def test_followup_concat_covers_only_current_topic(self):
+        # the reported session shape: q1·q2 chain, q3 and q4 break,
+        # q5 followup → effective is q4 · q5 only
+        turn, token = self._session([
+            (self.Q1, False), (self.Q2, True),
+            (self.Q3, False), (self.Q4, False),
+            (self.Q5, True),
+        ])
+        assert turn["effective_query"] == f"{self.Q4} · {self.Q5}"
+        assert turn["concatenated"] is True
+        assert turn["thread"]["chain"] == [self.Q4, self.Q5]
+        assert turn["thread"]["turns"][-1] == self.Q5
+        # the sealed q0 ("original query" for /followup grounding) is the
+        # topic-chain concat, not the all-turns frankenstein
+        sealed = kf.open_state(token, "sid-chain-1")
+        assert sealed["q0"] == f"{self.Q4} · {self.Q5}"
+
+    def test_within_topic_two_turn_concat_preserved(self):
+        thread = kf.new_thread()
+        kf.advance_thread(thread, self.Q1, followup=False)
+        assert kf.effective_query(thread, self.Q2) == f"{self.Q1} · {self.Q2}"
+
+    def test_chain_window_within_one_topic(self):
+        thread = kf.new_thread()
+        for i in range(kf.THREAD_WINDOW + 2):
+            kf.advance_thread(thread, f"frage nummer {i}", followup=True)
+        assert len(thread["chain"]) == kf.THREAD_WINDOW
+        assert thread["chain"][-1] == f"frage nummer {kf.THREAD_WINDOW + 1}"
+        assert thread["chain"][-1] == thread["turns"][-1]  # shared tail
+        assert thread["turn_count"] == kf.THREAD_WINDOW + 2
+
+    def test_break_resets_chain(self):
+        thread = kf.new_thread()
+        kf.advance_thread(thread, self.Q1, followup=True)
+        kf.advance_thread(thread, self.Q2, followup=True)
+        kf.advance_thread(thread, self.Q3, followup=False)
+        assert thread["chain"] == [self.Q3]
+        assert thread["chain"][-1] == thread["turns"][-1]
+
+    def test_concat_cap_tail_truncates(self):
+        thread = kf.new_thread()
+        for _ in range(kf.THREAD_WINDOW):
+            kf.advance_thread(thread, "a" * 240, followup=True)
+        out = kf.effective_query(thread, "b" * 240)   # 4 parts → > 750 chars
+        assert len(out) == kf.THREAD_CONCAT_MAX
+        assert out.endswith("b" * 240)  # newest content kept
+
+    def test_reset_paths_start_empty_chain(self):
+        from src.search.apiServer import _thread_turn
+        # a) rejected/expired token → fresh thread, query searched as-is
+        turn = _thread_turn(None, self.Q5,
+                            {"state": "tampered-token", "session_id": "sid-r1"},
+                            model_followup=True)
+        assert turn["effective_query"] == self.Q5
+        assert turn["thread"]["chain"] == [self.Q5]   # rebuilt from empty
+        assert turn["thread"]["turn_count"] == 1
+        # b) user reset (fresh flag)
+        turn = _thread_turn(None, self.Q5, {"fresh": True}, model_followup=True)
+        assert turn["effective_query"] == self.Q5
+        assert turn["thread"]["turn_count"] == 1
+        # c) forced turn-budget break
+        sid = "sid-r3"
+        prior = kf.new_thread()
+        prior["turn_count"] = kf.THREAD_MAX_TURNS
+        token = kf.seal_state({"q0": self.Q1, "thread": prior, "top_docs": [],
+                               "intent": "search_topic"}, sid)
+        turn = _thread_turn(None, self.Q5,
+                            {"state": token, "session_id": sid},
+                            model_followup=True)
+        assert turn["forced_break"] is True
+        assert turn["effective_query"] == self.Q5
+        assert turn["thread"]["turn_count"] == 1
+
+    def test_option_turn_amends_own_topic(self):
+        from types import SimpleNamespace
+        from src.search.apiServer import _option_turn
+        sid = "sid-opt-1"
+        # a) prior text turn built a chain [Q1] → the pick amends it
+        thread = kf.new_thread()
+        kf.advance_thread(thread, self.Q1, followup=False)
+        token = kf.seal_state({"q0": self.Q1, "thread": thread, "top_docs": [],
+                               "intent": "search_topic"}, sid)
+        req = SimpleNamespace(thread={"state": token, "session_id": sid},
+                              option={"topic": "beschluss zum neubau"})
+        turn = _option_turn(req, "beschluss zum neubau")
+        assert turn is not None
+        assert turn["effective_query"] == f"{self.Q1} · beschluss zum neubau"
+        assert turn["thread"]["chain"] == [self.Q1, "beschluss zum neubau"]
+        # b) no usable history (post-reset) → the pick stands alone
+        req_fresh = SimpleNamespace(thread=None, option={"topic": "neues thema"})
+        turn = _option_turn(req_fresh, "neues thema")
+        assert turn is not None
+        assert turn["effective_query"] == "neues thema"
+        assert turn["thread"]["chain"] == ["neues thema"]
+
+
 def apiServer_module():
     from src.search import apiServer
     return apiServer

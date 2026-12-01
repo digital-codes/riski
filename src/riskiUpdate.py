@@ -338,6 +338,19 @@ def _phase_pii_masks(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     return {"chunk_mirrors": n_chunks, "teaser_mirrors": n_teasers}
 
 
+def _phase_protocols(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
+    """Classify protocol files + extract their results
+    (change: protocol-detection-handling, capability
+    protocol-classification). Unconditional and idempotent like
+    pii_masks: stable reclassification; the result-extraction resume
+    semantics re-attempt only budget-capped LLM extractions. The LLM
+    budget is task 4.3's knob: --extract-limit caps extraction calls
+    per run (new ingestions fall under the same cap)."""
+    from src.update.pgProtocolClassify import main as classify_main
+    classify_main(["--apply", "--extract", "--extract-limit", "500"])
+    return {}
+
+
 # stage definitions for ledger integration: stage -> (candidate universe,
 # done-check). The candidate universe is derived from reality; `pending()`
 # filters it by the ledger.
@@ -455,6 +468,8 @@ def build_registry(ctx: RunContext, ledger: StageLedger,
                  stage="tags", defs=stage_defs)
     registry.add("pii_masks", BEST_EFFORT,
                  lambda: _phase_pii_masks(ctx, ledger))
+    registry.add("protocols", BEST_EFFORT,
+                 lambda: _phase_protocols(ctx, ledger))
     return registry
 
 

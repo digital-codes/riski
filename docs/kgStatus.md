@@ -222,8 +222,10 @@ scenario, budget at 5):
   (verified: even gibberish maps some topic at ~0.4) so the topic
   vector alone is NOT a thread-break signal; case-sensitive anaphora
   is the primary rule — fully-lowercase input prefers followup.
-- **Concat**: `turns[-3:] + [q]` joined with " · ", cap 750 chars;
-  effective query returned as `result["query"]`.
+- **Concat** (updated by change: fix-followup-topic-chain): the topic
+  chain — queries since the last break, ≤ `THREAD_WINDOW` (3) — plus the
+  new query, joined with " · ", cap 750 chars; effective query returned
+  as `result["query"]`. Earlier topics are never re-searched.
 - **Budget**: turn_count >= 5 → new thread + `thread_reset: true` in
   the response (frontend shows inline notice).
 - Verified live: 33→69→109 chars concat then break (36), turn 5 →

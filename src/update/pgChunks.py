@@ -239,6 +239,20 @@ def store_chunks(conn, file_sid: int, chunks: List[Dict[str, Any]]) -> int:
             {"s": file_sid, "i": c["chunk_index"], "cs": c["char_start"],
              "ce": c["char_end"], "t": c["text"],
              "tp": _mask(c["text"], vocabulary)})
+    # change: protocol-detection-handling — write-time per-sid protocol
+    # classification (parity with the pii-masks hook): the file's chunks
+    # are just stored, so the start/end-window content rule sees fresh
+    # text. Best effort: failures roll back to a classification savepoint
+    # and never break chunk ingestion; the LLM result extraction stays in
+    # the scheduled protocols phase (--extract-limit budget).
+    try:
+        from src.update.pgProtocolClassify import classify_sid
+        _proto = classify_sid(conn.connection, file_sid)
+        if _proto:
+            logger.info("protocol classify sid=%s: %s", file_sid, _proto)
+    except Exception:  # noqa: BLE001 - ingest must never fail on this hook
+        logger.warning("protocol classify sid=%s failed", file_sid,
+                       exc_info=True)
     return len(chunks)
 
 

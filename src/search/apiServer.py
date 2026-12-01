@@ -217,7 +217,7 @@ def _thread_turn(session, query: str, req_thread: dict | None,
     if followup and thread["turns"]:
         used_query = effective_query(thread, query)
         concatenated = True
-    advance_thread(thread, query)
+    advance_thread(thread, query, followup=followup)
     return {
         "thread": thread,
         "session_id": sid,
@@ -279,7 +279,10 @@ def _option_turn(req: Any, query: str) -> Optional[Dict[str, Any]]:
             effective = effective_query(thread, topic_text)
         else:
             effective = topic_text
-        thread = advance_thread(thread, topic_text)
+        # option picks are followup by construction (followup when history
+        # exists) — change: fix-followup-topic-chain (design D2)
+        thread = advance_thread(thread, topic_text,
+                                followup=bool(thread.get("turns")))
         # change: request-thread-facets — a gremium-facet option FILLS the
         # slot: the thread keeps the history for concat, but the turn marks
         # the slot so the /ask branch scopes by the organization filter
@@ -402,6 +405,27 @@ def validate_user_query(query: str) -> str:
             detail="Die Suchanfrage enthält unzulässige Zeichen. Bitte nur "
                    "Buchstaben, Zahlen und übliche Satzzeichen verwenden.")
     return q
+
+
+def rewrite_user_query(query: str) -> str:
+    """Query person→institution rewrite (change: query-person-rewrite).
+
+    Runs DIRECTLY after input sanitation, before any other processing:
+    before decision-model decode, slot resolution, recall and query
+    tracing. Deterministic single pass over config/queryRewrites.yaml;
+    the replacement phrase never matches a pattern (idempotent, safe on
+    thread-combined effective queries). Never raises; a broken registry
+    fails open (passes the query through). Downstream sees the rewritten
+    query; the response still echoes the original question."""
+    try:
+        from src.search.queryRewrite import rewrite_and_log
+        return rewrite_and_log(query, _rw_log.info)
+    except Exception as exc:  # noqa: BLE001 - entry path must not break
+        _rw_log.warning("query rewrite failed: %s", repr(exc)[:120])
+        return query
+
+
+_rw_log = logging.getLogger("riski.api.rewrite")
 
 
 class ExpandRequest(BaseModel):
@@ -645,6 +669,8 @@ def search(req: SearchRequest) -> Dict[str, Any]:
     top_files, matched_entities, facets, applied_filters + sessionId.
     Timeline and graph follow via POST /timeline and POST /graph."""
     query = validate_user_query(req.query)  # change: sanitize-queries…
+    orig_query = query  # change: query-person-rewrite (echo copy)
+    query = rewrite_user_query(query)  # change: query-person-rewrite
     _trace_query("search", query, top_k=req.top_k, summarize=req.summarize,
                  filters=len(req.filters or []), thread=bool(req.thread))
     from src.db import get_engine as _ge  # noqa: F401 (import guard)
@@ -663,6 +689,10 @@ def search(req: SearchRequest) -> Dict[str, Any]:
         try:
             turn = _thread_turn(session, query, req_thread)
             query = turn["effective_query"]
+            # change: query-person-rewrite — idempotent second pass: thread
+            # history may carry original person-phrasings; the rewrite is
+            # single-pass and its replacement never matches again.
+            query = rewrite_user_query(query)
         except Exception as exc:  # thread layer must never break search
             _kg_log.warning("thread turn failed: %s", exc)
 
@@ -724,7 +754,7 @@ def search(req: SearchRequest) -> Dict[str, Any]:
     result["sessionId"] = session_id
     result["topical_summary"] = result_focus is not None
     _trace_response("search", result)
-    return result
+    return {**result, "query": orig_query or query}
 
 
 class AskRequest(BaseModel):
@@ -768,6 +798,8 @@ def ask(req: AskRequest) -> Dict[str, Any]:
     from src.pgIntentRouter import ask as route_ask
 
     query = validate_user_query(req.query)  # change: sanitize-queries…
+    orig_query = query  # change: query-person-rewrite (echo)
+    query = rewrite_user_query(query)  # change: query-person-rewrite
     _trace_query("ask", query, top_k=req.top_k, summarize=req.summarize,
                  session=bool(req.session_id), thread=bool(req.thread))
     try:
@@ -938,7 +970,7 @@ def ask(req: AskRequest) -> Dict[str, Any]:
             }
             result["sessionId"] = session_id
             _trace_response("ask", result)
-            return result
+            return {**result, "query": orig_query}
         # change: request-thread-facets — slot-filling OPTIONS when the
         # intent is clear but a required slot is unresolvable: instead of
         # an unscoped/guessed search the backend offers the known bodies
@@ -969,7 +1001,7 @@ def ask(req: AskRequest) -> Dict[str, Any]:
             _kg_log.info("ask options mode: intent=%s facet=gremium",
                          resolved_intent)
             _trace_response("ask", result)
-            return result
+            return {**result, "query": orig_query}
         # change: request-thread-facets — chips mode back to the D7 weak-
         # recall trigger only: a successful gremium scope (meeting view,
         # slot fill) is a REAL answer, never chips; "non_thematic" alone is
@@ -1001,7 +1033,7 @@ def ask(req: AskRequest) -> Dict[str, Any]:
                 "stage_lock": threading.Lock(),
             }
             _trace_response("ask", result)
-            return result
+            return {**result, "query": orig_query}
         _apply_thread_to_result(turn, result, result.get("top_files"))
         if turn.get("classification", {}).get("action") == "followup":
             # change: request-thread-facets — facet amendment: the prior
@@ -1038,7 +1070,7 @@ def ask(req: AskRequest) -> Dict[str, Any]:
         result["thread_reset"] = True   # head of chain: context cleared
     result["sessionId"] = session_id
     _trace_response("ask", result)
-    return result
+    return {**result, "query": orig_query}
 
 
 class SessionRequest(BaseModel):
@@ -1071,7 +1103,9 @@ def followup(req: FollowupRequest) -> Dict[str, Any]:
     Opens the state token, runs the scoped pipeline (search + summary
     grounded in the prior round's statement context), and returns the
     new answer, 3–5 fresh follow-ups and a fresh sealed token."""
-    query = validate_user_query(req.question)
+    query = validate_user_query(req.question)  # change: sanitize-queries…
+    orig_fup_query = query  # change: query-person-rewrite (echo copy)
+    query = rewrite_user_query(query)  # change: query-person-rewrite
     _trace_query("followup", query, session=req.session_id)
     if req.session_id and any(
         c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-"
@@ -1159,7 +1193,11 @@ def followup(req: FollowupRequest) -> Dict[str, Any]:
         }
     result["sessionId"] = req.session_id
     _trace_response("followup", result)
-    return result
+    return {**result, "query": orig_fup_query}
+
+
+class SessionRequest(BaseModel):
+    session_id: str = Field(min_length=1)
 
 
 @app.post("/timeline")

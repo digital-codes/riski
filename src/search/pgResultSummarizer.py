@@ -94,6 +94,32 @@ def _norm_geo(name: str) -> str:
                   .replace("-", " ")).strip()
 
 
+def protocol_context_line(value: str | None, scope: str | None,
+                          text: str | None, cap: int) -> str:
+    """Context-section line for one protocol file (change:
+    protocol-detection-handling, result-summarizer protocol branch).
+
+    Precedence per spec: structured `protocolResult` verbatim (Single)
+    → masked-text extraction fallback (Single, no value) → declarative
+    multi/unclear wording → fixed document-reference wording. Statement
+    content never enters the line; the file's masked text is carried
+    ONLY in the extraction-fallback branch (the user prompt's protocol
+    instruction forbids paraphrasing it)."""
+    value = (value or "").strip()
+    if scope == "SingleResult" and value:
+        return f"Inhalt (Protokoll — Abstimmungsergebnis): {value}\n"
+    if scope == "MultiResult":
+        return ("Inhalt (Protokoll): Mehrere Abstimmungsergebnisse im "
+                "Dokument — bitte im referenzierten Dokument einsehen.\n")
+    if scope == "Unklar":
+        return ("Inhalt (Protokoll): Kein eindeutiges "
+                "Abstimmungsergebnis im Auszug — bitte im referenzierten "
+                "Dokument nachlesen.\n")
+    if text:
+        return f"Inhalt (Protokoll): {text[:cap]}\n"
+    return "Inhalt: Not available\n"
+
+
 def _geo_names_rows():
     from src.db import get_engine
     names: list[str] = []
@@ -394,6 +420,28 @@ class ResultSummarizer:
         # summarize() call; tests may override the module accessor)
         self._use_pii_text = _use_pii_text()
 
+    # ------------------------------------------------------------------
+    # protocol branch (change: protocol-detection-handling) — per-call
+    # cached tri-state lookup. NULL/false keep the generic behaviour
+    # (fail-open); isProtocoll=true switches that file's context section
+    # to the result-only presentation per protocolResultScope.
+    # ------------------------------------------------------------------
+    def _protocol_info(self, oparl_keys) -> dict:
+        """oparlKey -> (isProtocoll, protocolResult, protocolResultScope)."""
+        if not oparl_keys:
+            return {}
+        try:
+            rows = self._session.execute(
+                text('SELECT "oparlKey", "isProtocoll", "protocolResult", '
+                     '"protocolResultScope" FROM "File" '
+                     'WHERE "oparlKey" = ANY(:ks)'),
+                {"ks": list(oparl_keys)},
+            ).all()
+        except Exception:  # noqa: BLE001 - lookup must never break summary
+            log.warning("protocol lookup failed; generic summarizing")
+            return {}
+        return {r[0]: (r[1], r[2], r[3]) for r in rows}
+
     def _file_text(self, oparl_key: str, full: bool = False,
                    chunk_index: int | None = None) -> tuple[str | None, str | None]:
         """Return ``(text, downloadUrl)`` for a file.
@@ -574,6 +622,10 @@ class ResultSummarizer:
         top_files = all_files
         if exclude:
             top_files = [f for f in top_files if f.get("oparlKey") not in exclude]
+        # change: protocol-detection-handling — per-call protocol lookup
+        # for the files that remain in the summary context
+        self._proto = self._protocol_info(
+            [f.get("oparlKey") for f in top_files])
         result["summary_excluded"] = sorted(exclude or set())
         if not top_files:
             result["summary_files"] = self._summary_files(result.get("top_files") or [], set(), exclude,
@@ -639,8 +691,12 @@ class ResultSummarizer:
                 else:
                     f_date_str = f" ({f_date})"
             prompt += f"\nDatei {full_index[file['oparlKey']]}{f_date_str}: {file['name']} ({file['fileName']})\n"
-            if text_:
-                cap = self.full_content_chars if use_full_content else self.content_chars
+            proto = self._proto.get(file["oparlKey"])
+            cap = self.full_content_chars if use_full_content else self.content_chars
+            if proto and proto[0]:
+                prompt += protocol_context_line(
+                    proto[1], proto[2], text_, cap)
+            elif text_:
                 prompt += f"Inhalt: {text_[:cap]}\n"
             else:
                 prompt += "Inhalt: Not available\n"
@@ -673,6 +729,12 @@ class ResultSummarizer:
             system_prompt = remote.get_prompt("result-summary")
             prompt_id = "result-summary"
             call_id = "pgResultSummarizer.summarize.1"
+        # change: protocol-detection-handling — result-only rules for the
+        # protocol files among the context (registry instruction)
+        if any(p and p[0] for p in self._proto.values()):
+            system_prompt += "\n\n" + remote.get_prompt(
+                "protocol-result-summary")
+            call_id += "+protocol"
         messages = [
             {"role": "system", "content": system_prompt.format(max_words=max_words) + grounding_note},
             {"role": "user", "content": prompt},

@@ -122,15 +122,20 @@ def seal_state_or_none(state: dict[str, Any], session_id: str) -> str | None:
 # ---------------------------------------------------------------------
 
 THREAD_MAX_TURNS = 5
-THREAD_WINDOW = 3          # turns[-3:] concatenated as effective query
+THREAD_WINDOW = 3          # turns[-3:] kept; chain[-3:] concatenated
 THREAD_CONCAT_MAX = 750    # chars after sanitization
 
 
 def new_thread(origin: str = "search") -> dict[str, Any]:
-    """Fresh thread record for the sealed state (design D7)."""
+    """Fresh thread record for the sealed state (design D7).
+
+    ``chain`` holds the queries of the CURRENT topic (reset on every
+    thread break) and is the concat source for effective_query; ``turns``
+    keeps the raw per-turn log for prev-query extraction and budget."""
     return {
         "thread_id": uuid.uuid4().hex,
         "turns": [],
+        "chain": [],
         "turn_count": 0,
         "origin": origin if origin in ("chips", "search") else "search",
     }
@@ -145,6 +150,7 @@ def maybe_new_thread(state: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(thread, dict):
         thread = new_thread(origin="search")
     thread.setdefault("turns", [])
+    thread.setdefault("chain", [])   # pre-chain tokens (change: fix-followup-topic-chain)
     thread.setdefault("turn_count", 0)
     thread.setdefault("origin", "search")
     if "thread_id" not in thread:
@@ -152,22 +158,35 @@ def maybe_new_thread(state: dict[str, Any] | None) -> dict[str, Any]:
     return thread
 
 
-def advance_thread(thread: dict[str, Any], query: str) -> dict[str, Any]:
-    """Append a turn; the record is mutated in place and returned."""
+def advance_thread(thread: dict[str, Any], query: str, *, followup: bool) -> dict[str, Any]:
+    """Append a turn; the record is mutated in place and returned.
+
+    followup=True appends to the topic chain, keeping at most
+    THREAD_WINDOW entries (so the concat stays window + new);
+    followup=False resets the chain to this query (thread break).
+    change: fix-followup-topic-chain (design D2)."""
+    if followup:
+        thread["chain"] = ((thread.get("chain") or []) + [query])[-THREAD_WINDOW:]
+    else:
+        thread["chain"] = [query]
     thread["turns"] = (thread.get("turns") or [])[-THREAD_WINDOW:] + [query]
     thread["turn_count"] = int(thread.get("turn_count") or 0) + 1
     return thread
 
 
 def effective_query(thread: dict[str, Any], new_query: str) -> str:
-    """Concatenated query for followup turns (D7): turns[-3:] + new,
-    dot-separated, capped after sanitization (task 7.3)."""
+    """Concatenated query for followup turns (D7): the topic chain + new,
+    dot-separated, capped after sanitization (task 7.3).
+
+    change: fix-followup-topic-chain — the chain holds only the CURRENT
+    topic's queries (reset on every break), so a followup no longer
+    concatenates across topic boundaries."""
     from src.search.apiServer import validate_user_query  # single sanitizer source
-    parts = [validate_user_query(t) for t in (thread.get("turns") or [new_query])]
+    parts = [validate_user_query(t) for t in (thread.get("chain") or [])]
     parts.append(validate_user_query(new_query))
     concat = " · ".join(p for p in parts if p)
     if len(concat) > THREAD_CONCAT_MAX:
-        concat = concat[-THREAD_CONCAT_MAX:]
+        concat = concat[-THREAD_CONCAT_MAX:]      # tail-truncate → keeps newest chars
     return concat
 
 

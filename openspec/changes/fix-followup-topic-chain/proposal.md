@@ -4,7 +4,7 @@
 
 Follow-up turns concatenate the **entire stored thread history** into the
 effective search query instead of only the current topic chain. Live session
-(`log/llm_debug.log` 17:52–17:57, 2026-11-29): after topic breaks at turns 3
+(`log/llm_debug.log` 17:52–17:57, 2026-11-30): after topic breaks at turns 3
 and 4, the follow-up "wer leitet es" was searched as
 
 ```

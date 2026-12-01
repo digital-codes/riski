@@ -54,6 +54,26 @@
         turn_count ≥ 5 → forced_break → new thread (origin="search")
 ```
 
+## Thread record fields (change: fix-followup-topic-chain)
+
+The sealed state carries the thread record with three per-conversation
+fields (`src/kg/kgFollowups.py`):
+
+| Field | Content | Role |
+|---|---|---|
+| `turns` | last ≤ `THREAD_WINDOW` (3) raw queries | prev-query extraction for classification/routing; turn log |
+| `chain` | queries of the CURRENT topic (≤ 3), reset on every break | concat source for `effective_query` / sealed `q0` |
+| `turn_count` | total turns in the thread | budget: `≥ THREAD_MAX_TURNS` (5) forces a break |
+
+Chain semantics (`advance_thread(..., followup=)`): a follow-up turn
+(nachfrage, deictic fallback, option pick with history) appends to the
+chain; a break (fresh topic, user reset, forced turn-budget break,
+rejected state token) resets the chain to that query alone. The effective
+query for an amending turn is `chain + new query`, "·"-joined, each part
+sanitized, tail-truncated to `THREAD_CONCAT_MAX=750` chars. Pre-change
+tokens without a `chain` field open with an empty chain (backfill in
+`maybe_new_thread`).
+
 ## Sequence: query → chips → followup
 
 ```mermaid
@@ -97,9 +117,16 @@ turn is skipped entirely and the response resets the context
    (`app/src/components/WorkPage.vue` ~L268) — harmless duplication, but a
    code smell; the state vars are also held twice (`threadState`/
    `stateToken` pairs).
-3. **`effective_query` concatenation** appends the raw followup text to
+3. ~~**`effective_query` concatenation** appends the raw followup text to
    `q0`; multi-turn can produce long frankenstein queries that harm
-   recall more than they help (measured? no — flagged for analysis).
+   recall more than they help (measured? no — flagged for analysis).~~
+   RESOLVED (change: `fix-followup-topic-chain`): the effective query is
+   built from the thread's **topic chain** — the queries since the last
+   thread break, capped at `THREAD_WINDOW=3` entries — not from all
+   stored turns. A follow-up therefore amends only its own topic (live
+   bug fixed: "wer leitet es" after two topic breaks searched as
+   q1·q2·q3·q4·q5; now searches q4·q5). Sealed `q0` carries the same
+   chain concat. See "Thread record fields" below.
 4. **Clarification vs followups mutual exclusion** is implicit in
    `_kg_enrich` (`short_fuzzy and multi_cluster`) — hard to reason about;
    the classifier treats intents as point scores without a confidence

@@ -1,0 +1,21 @@
+# Query person→institution rewrite registry (change: query-person-rewrite).
+# Each rule: id (log token), pattern (regex source, case-insensitive,
+# word-bounded, s-tolerant), replacement (broader institutional target).
+# Single-quoted YAML: backslashes stay literal, no escape processing.
+# The replacement MUST NOT match any pattern (single-pass guarantee).
+rules:
+  - id: wer
+    pattern: 'wer'
+    replacement: 'welches Gremium, Amt, Fraktion oder Partei'
+  - id: welche-person
+    pattern: 'welche\s+person(en)?'
+    replacement: 'welches Gremium, Amt, Fraktion oder Partei'
+  - id: welche-frau
+    pattern: 'welche\s+frau(en)?'
+    replacement: 'welches Gremium, Amt, Fraktion oder Partei'
+  - id: welcher-herr
+    pattern: 'welche(r)?s?\s+herr(?:en|n)?'
+    replacement: 'welches Gremium, Amt, Fraktion oder Partei'
+  - id: welcher-mann
+    pattern: 'welche(r)?s?\s+m[äa]nn(er)?'
+    replacement: 'welches Gremium, Amt, Fraktion oder Partei'

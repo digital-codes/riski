@@ -23,7 +23,7 @@ The pipeline has four stages, all built on two shared layers in `src/`:
 |---|---|---|
 | **1. Acquire** | `oparlUpdate` | Incremental crawl of the OParl API (JSON + PDFs), with URL fixing and run-state bookkeeping. |
 | **2. Import** | `pgGen` | Schema generator: detects entity types, relationships and scalar columns from the observed OParl JSON, creates main + association tables and imports everything (additive, non-destructive re-runs). |
-| **3. Enrich** | `pgAddSummaries`, `pgAddNameVectors`, `pgBackfillNameVecs`, `pgAddVecs`, `pgAddStreets`/`pgAddDistricts` (+ `pgAddStreetRefs`/`pgAddDistrictRefs`), `pgTagMgr`, `pgCategorise`, `pgAddTags`, `pgSummarize`, `pgTeasers`, `pgCoverage` | Load streets/districts, link agenda items that mention them, manage tags with provenance (scheme/source/confidence), derive canonical document-type categories, update file contents, generate LLM summaries and teasers, compute pgvector embeddings (content + name vectors), report enrichment-layer coverage. |
+| **3. Enrich** | `pgAddSummaries`, `pgAddNameVectors`, `pgBackfillNameVecs`, `pgAddVecs`, `pgAddStreets`/`pgAddDistricts` (+ `pgAddStreetRefs`/`pgAddDistrictRefs`), `pgTagMgr`, `pgCategorise`, `pgAddTags`, `pgSummarize`, `pgTeasers`, `pgCoverage`, `pgProtocolClassify` | Load streets/districts, link agenda items that mention them, manage tags with provenance (scheme/source/confidence), derive canonical document-type categories, update file contents, generate LLM summaries and teasers, compute pgvector embeddings (content + name vectors), report enrichment-layer coverage, classify protocol files (`File.isProtocoll`/`protocolResult`/`protocolResultScope`) and extract their voting results. Rule details and per-instance adaptation points: [`docs/protocol-file-identification.md`](docs/protocol-file-identification.md). |
 | **4. Search & analyse** | `pgVecSearch`, `pgHybridSearch`, `pgTimeline`, `pgFileQuery`, `graphModel`, `pgResultSummarizer`, `pgIntentRouter`, `pgLocationSearch`, `apiServer` | Hybrid multi-signal search (trigram lexical + name vectors + content vectors, RRF-fused, faceted filters), intent-routed question answering (`/ask`: gremium sessions, decision dates, locations), query-guided German summaries, graph serialization/expansion over the OParl association tables, and a FastAPI layer serving the interactive web app. |
 
 ### Shared layers
@@ -125,7 +125,7 @@ python -m src.pgVecSearch
 complete update as a cron-safe phase sequence:
 
 ```
-snapshot → sync → ocr → summaries → content → teasers → geo → tags → pii_masks
+snapshot → sync → ocr → summaries → content → teasers → geo → tags → pii_masks → protocols
 ```
 
 - **Criticality**: `snapshot` and `sync` are critical — on failure the run
@@ -389,6 +389,14 @@ call; pressing "Suchen" always runs the live pipeline. User requests are
 sanitized on the API side: letters (including German umlauts), digits and
 common punctuation only, max 250 characters — violations get an HTTP 400
 with a German message (change: sanitize-queries-and-initial-response).
+Directly after sanitation, person-addressing queries are rewritten to
+broader institutional targets (`config/queryRewrites.yaml`, change:
+query-person-rewrite): e.g. "Wer …" / "welche Person(en) …" / "welche
+Frau(en) …" / "welcher Herr/Herrn/Herren …" / "welcher Mann/Männer …"
+become "welches Gremium, Amt, Fraktion oder Partei …" — applied to `/ask`,
+`/search` and `/followup`, idempotent, and the sealed follow-up state only
+ever carries the rewritten form; the answer UI still shows the original
+question in header/title only.
 
 ### Request context (change `request-thread-facets`)
 
@@ -402,6 +410,11 @@ with a German message (change: sanitize-queries-and-initial-response).
   prompt `topic-follow-slot-question`): the model receives BOTH queries and
   answers "nachfrage"/"neues Thema"; the deictic lexicon stays as an OR
   fallback. A follow-up amends the topic (concat + carry-over — below).
+  **Concat scope (change `fix-followup-topic-chain`)**: the effective
+  query concatenates only the thread's topic chain — the queries since
+  the last break (≤ 3, "·"-joined, 750-char cap) — with the new query;
+  earlier topics are never re-searched (e.g. a follow-up to query 4
+  searches q4 + the follow-up, not q1–q3).
   A follow-up never changes the search type: the routed intent is pinned
   to the thread's origin intent (default topic search) even when the
   follow-up text alone decodes to another intent, and follow-up question

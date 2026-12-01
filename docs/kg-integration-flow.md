@@ -89,7 +89,7 @@ sequenceDiagram
     U->>W: "welche umweltauswirkungen hat das"
     W->>API: POST /search {query, thread{state}}
     API->>R: no topic fire + deictic "das" + low conf → thread_followup
-    API->>API: effective = turns[-3:] + [query] concat
+    API->>API: effective = topic chain (≤3) + [query] concat
     API->>DB: recall on effective query, topic focus from turn 1
     API-->>W: {summary (+kontext note), thread{turn=2}}
 
@@ -102,14 +102,15 @@ sequenceDiagram
     U->>W: "was macht die stadt beim klimaschutz"
     W->>API: POST /search {query, thread{state}}
     API->>R: topic fire (Klima/Energie) ≥ threshold → break
-    API->>API: NEW thread_id, turns=[q], turn=0
+    API->>API: chain=[q] reset (same thread record), turn++
     API-->>W: cards only, fresh state
     Note over U,DB: same rule applies FORCED at turn_count = 5 (hard budget)
 ```
 
 **State / routing rules (summary)** — *implemented 2026-11-20,
 verified live (chain 33→69→109 chars concat, break, reset at turn 6;
-test suite 9/9)*
+test suite 9/9; concat scope updated 2026-11-30 → topic chain, see
+`docs/request-thread.md`)*
 
 | Signal | Decision | Effective query | Thread |
 |---|---|---|---|
@@ -117,8 +118,8 @@ test suite 9/9)*
 | non-thematic intent (`ask_gremium_recent`, decision-date, …) | chips | — | new |
 | `search_topic` + recall < confidence floor | chips | — | new |
 | chip pick | normal cards | `q0 + chip.topic + chip.example` | kept, turn=1 |
-| deictic / no-topic-fire / router-conf < floor | `thread_followup` | `turns[-3:] + [q]` concat | kept, turn++ |
-| clear target (topic ≥ threshold or slots filled) | break | q only | new, turn=0 |
+| deictic / no-topic-fire / router-conf < floor | `thread_followup` | `chain (≤3) + [q]` concat | kept, turn++ |
+| clear target (topic ≥ threshold or slots filled) | break | q only | chain reset to q, turn++ |
 | turn_count = 5 | forced break | q only | new + notice |
 
 ## 2. Data flow per stage
