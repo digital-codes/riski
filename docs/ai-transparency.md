@@ -157,7 +157,8 @@ Maschinenlesbar (Art. 50(2)/(4), Code of Practice):
 - `src/update/pgProtocolClassify.py` — Protokoll-Erkennung
   (`File.isProtocoll` Tri-State) + Ergebnis-Extraktion
   (`protocolResult`/`protocolResultScope`; LLM-Ergebnisextraktion
-  budgetiert, Id `protocol-result-extract` im Prompt-Katalog). Liest
+  mit Verbatim-Validierung, unbudgetiert (`--extract-limit` optional),
+  Id `protocol-result-extract` im Prompt-Katalog). Liest
   ausschließlich maskierte Spiegel (`teaser_pii`/`text_pii`, wie unter
   `pii.use_pii_text`) — Rohspalten bleiben unangetastet; neue Ingests
   werden zeilenweise klassifiziert (per-sid Hook in `pgChunks`,

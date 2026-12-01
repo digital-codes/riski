@@ -342,12 +342,13 @@ def _phase_protocols(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     """Classify protocol files + extract their results
     (change: protocol-detection-handling, capability
     protocol-classification). Unconditional and idempotent like
-    pii_masks: stable reclassification; the result-extraction resume
-    semantics re-attempt only budget-capped LLM extractions. The LLM
-    budget is task 4.3's knob: --extract-limit caps extraction calls
-    per run (new ingestions fall under the same cap)."""
+    pii_masks: stable reclassification; already-scoped result files are
+    skipped, so the phase completes LLM extraction for every remaining
+    NULL-scope protocol file (unlimited by default since task 4.3's
+    resolution: the --extract-limit knob was dropped; per-sid ingestions
+    are extracted eagerly by the write-time hook, without LLM)."""
     from src.update.pgProtocolClassify import main as classify_main
-    classify_main(["--apply", "--extract", "--extract-limit", "500"])
+    classify_main(["--apply", "--extract"])
     return {}
 
 

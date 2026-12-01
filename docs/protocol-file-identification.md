@@ -100,9 +100,10 @@ Phase). Reihenfolge je Datei (`Classifier._extract_one`):
    `src.remote.get_prompt`, fail-closed: fehlender Katalogeintrag = Fehler,
    kein stiller Fallback). Modell/Endpunkt: `private.SUMMARY_*`.
    Validierung: die Antwort muss **wörtlich** im normalisierten Dokumenttext
-   vorkommen (`_norm`), sonst `Unklar`. Budget pro Lauf: `--extract-limit`
-   (Standard 500); Budget erschöpft → Spalten bleiben NULL, nächster Lauf
-   setzt dort fort (`extract_capped`).
+   vorkommen (`_norm`), sonst `Unklar`. Budget: **keins** — `--extract-limit`
+   wurde als Regler gestrichen (task 4.3 abgeschlossen; Weglassen des Flags
+   = unbudgetiert, der Lauf extrahiert jede NULL-Scope-Datei bis fertig).
+   Der Lauf überspringt Dateien mit bereits bestimmtem Scope (Resume).
 
 Feste Fallback-Formulierung im Summarizer (Prompt-ID
 `protocol-result-summary`): bei `Unklar`/leerem Ergebnis lautet die
@@ -172,7 +173,7 @@ gesteuert).
 | Ketten-Indizes | `SQL_ENSURE_CHAIN_INDEXES` | `idx_file_paper_tgt_sid`, `idx_paper_aux_file_tgt_sid` |
 | LLM-Prompts | `config/instruction_prompts.json` | IDs `protocol-result-extract`, `protocol-result-summary` |
 | LLM-Endpunkt | `src/private.py` `SUMMARY_*` | mistral-small @ api.mistral.ai |
-| Extraktions-Budget | `--extract-limit` | 500/LLM-Lauf |
+| Extraktions-Budget | `--extract-limit` | **gestrichen** — ohne Flag unbudgetiert; Scope-Dateien werden übersprungen |
 | Phase-Position | `src/riskiUpdate.py` `registry.add("protocols", …)` | nach `pii_masks`, BEST_EFFORT |
 | Write-time-Hook | `src/update/pgChunks.py` (`store_chunks`) | Ruft `classify_sid` nach dem Chunk-INSERT auf |
 

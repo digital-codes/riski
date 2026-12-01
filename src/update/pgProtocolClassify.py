@@ -254,11 +254,24 @@ class Classifier:
             true_sids = [sid] if final.get(sid, (False,))[0] else []
         else:
             true_sids = [s for s, (v, _) in sorted(final.items()) if v]
+        # resume semantics: a file whose scope is already determined
+        # (deterministic chain/blocks result or a previous LLM extraction)
+        # stays as it is — only NULL-scope files consume LLM budget until
+        # nothing is left (unlimited by default since task 4.3 resolution).
+        scoped = {}
+        if true_sids:
+            cur.execute('SELECT "sid" FROM "File" '
+                        'WHERE "sid" = ANY(%s) '
+                        'AND "protocolResultScope" IS NOT NULL',
+                        (true_sids,))
+            scoped = {r[0] for r in cur.fetchall()}
         budget = extract_limit
         for fsid in true_sids:
+            if fsid in scoped:
+                continue
             value, scope, used_llm = self._extract_one(cur, fsid, budget)
             if used_llm:
-                budget -= 1
+                budget = None if budget is None else budget - 1
                 self.stats["extract_llm_calls"] += 1
             elif value is None and scope is None:
                 # LLM budget exhausted before this candidate: leave the
@@ -290,7 +303,7 @@ class Classifier:
             return None, "MultiResult", False
         if not blocks:
             return None, "Unklar", False
-        if llm_budget <= 0:
+        if llm_budget is not None and llm_budget <= 0:
             return None, None, False
         text = _norm("\n".join((tp or raw) or "" for tp, raw in chunks))
         content = self._llm(get_prompt("protocol-result-extract"), text)
@@ -439,8 +452,10 @@ def main(argv=None):
                     help="also fill protocolResult/protocolResultScope")
     ap.add_argument("--sid", type=int, default=None)
     ap.add_argument("--limit", type=int, default=None)
-    ap.add_argument("--extract-limit", type=int, default=2000,
-                    help="max LLM extraction calls this run (task 4.3)")
+    ap.add_argument("--extract-limit", type=int, default=None,
+                    help="cap LLM extraction calls this run "
+                         "(omitted = unlimited: extract every "
+                         "NULL-scope protocol file until done)")
     args = ap.parse_args(argv)
     conn = ppm._open_conn()
     Classifier(conn).run(apply=args.apply, do_extract=args.extract,
