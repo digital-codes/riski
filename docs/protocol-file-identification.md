@@ -26,17 +26,18 @@ Spalten. Gesichert über die SHA-256-Basisdatei
 
 1. **Geplante Update-Phase** `protocols` (BEST_EFFORT) in
    `src/riskiUpdate.py`, registriert *nach* `pii_masks`. Voller Backfill +
-   Ergebnis-Extraktion mit Budget (`--extract-limit`, Standardvorgabe im
-   Phase-Aufruf: 500/Run); idempotent, setzt NULL-Ergebnisse fort.
+   Ergebnis-Extraktion **ohne Budget** (unbudgetiert seit Abschluss von
+   task 4.3); idempotent — bereits gescopete Dateien werden übersprungen,
+   NULL-Scope-Dateien werden vervollständigt.
 2. **CLI/Manuell**:
    `/home/agent/bin/python src/update/pgProtocolClassify.py
-   [--apply] [--extract] [--extract-limit N] [--sid S] [--limit N]`
+   [--apply] [--extract] [--extract-limit N (optional)] [--sid S] [--limit N]`
 3. **Write-time pro Datei** (Ingest-Parität zum PII-Maskierungs-Hook):
    `pgChunks.store_chunks` ruft `classify_sid(dbapi_conn, sid)` auf, nachdem
    die Chunks der Datei geschrieben wurden — gleiche Transaktion,
    SAVEPOINT-gesichert, **ohne LLM** (deterministische Regeln + Kettenauswertung
    nur). Einzelergebnisse ohne strukturierte Kette bleiben NULL und werden
-   vom nächsten geplanten Lauf (LLM-Budget) wiederaufgenommen.
+   vom nächsten geplanten Lauf vervollständigt (seit task 4.3 unbudgetiert).
    Fehler im Hook rollen nur zum SAVEPOINT zurück — Ingest bricht nie.
 
 ## 3. Regelkette (Präzedenz) für `isProtocoll`
@@ -152,7 +153,8 @@ gesteuert).
    `SUMMARY_MDL`) setzen.
 6. Backfill: `pgProtocolClassify.py --apply` (Trockenlauf zuerst ohne
    `--apply`, Stats prüfen: `scanned/true_*/false_name_family/unknown`).
-7. Extraktion: `pgProtocolClassify.py --apply --extract --extract-limit 500`,
+7. Extraktion: `pgProtocolClassify.py --apply --extract` (unbudgetiert;
+   ggf. `--extract-limit N` für einen probehalber gedeckelten Probelauf),
    Wiederholungen bis `extract_capped` = 0 oder budgetiertes Steady-State.
 8. Phase `protocols` in `src/riskiUpdate.py` registrieren (nach
    `pii_masks`), README-Phasenkette aktualisieren.
