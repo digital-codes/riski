@@ -11,7 +11,9 @@ sys.path.insert(
     0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 )
 
-from src.kg.kgVocab import DEFAULT_PATH, load_vocab, resolve_mapping  # noqa: E402
+from src.kg.kgVocab import (  # noqa: E402
+    DEFAULT_PATH, informative_pair_types, load_vocab, resolve_mapping,
+)
 
 
 class TestVocabLoad:
@@ -71,3 +73,27 @@ class TestResolveMapping:
         assert key == "entscheidung" and entry["decisive"] is True
         key, entry = resolve_mapping("Vorberatung", vocab["consultation_roles"])
         assert entry["decisive"] is False
+
+
+class TestInformativePairTypes:
+    def test_informative_template_skipped(self):
+        """kg-grounding-priority D1: informative templates never drive
+        statement extraction/grounding."""
+        assert "informationsvorlage" in informative_pair_types()
+
+    def test_request_and_modification_classes_stay_extractable(self):
+        skipped = informative_pair_types()
+        for extractable in ("antrag", "anfrage", "beschlussvorlage",
+                            "aenderungsantrag"):
+            assert extractable not in skipped, extractable
+
+    def test_empty_result_defensive(self):
+        # degenerate vocab (no papertypes) skips NOTHING — extraction as today
+        import tempfile, yaml as _yaml
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as fh:
+            _yaml.safe_dump({"papertypes": {}}, fh)
+            tmp = fh.name
+        try:
+            assert informative_pair_types(tmp) == frozenset()
+        finally:
+            os.unlink(tmp)

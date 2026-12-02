@@ -49,3 +49,24 @@ def resolve_mapping(
             if _compile(pattern).search(probe):
                 return key, entry
     return None, None
+
+
+@lru_cache(maxsize=2)
+def informative_pair_types(path: str | None = None) -> frozenset[str]:
+    """Papertype names that must NOT drive statement extraction/grounding
+    (change: kg-grounding-priority, D1).
+
+    `request_type` identifiers (lowercase) whose `papertypes` entry
+    declares a class that cannot be a statement source — today the
+    ``response`` class (``informationsvorlage``: informative add-ons,
+    hundreds of pages, no authoritative decision facts). Request
+    (``request``) and modification (``modification``) classes stay
+    extractable; unknown classes extract as today too (defensive):
+    only KNOWN non-request/non-modification classes are skipped."""
+    papertypes = load_vocab(path).get("papertypes") or {}
+    skipped = {
+        name for name, entry in papertypes.items()
+        if isinstance(entry, dict)
+        and entry.get("class") not in ("request", "modification")
+    }
+    return frozenset(skipped)

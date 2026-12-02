@@ -49,6 +49,9 @@
 						<a v-if="f.downloadUrl" :href="f.downloadUrl" target="_blank" rel="noopener" class="file-name">{{ f.name }}</a>
 						<span v-else class="file-name">{{ f.name }}</span>
 					</label>
+					<!-- change: kg-grounding-priority — "Fakten" control only
+					     where response-stage grounding exists -->
+					<FactsPopover v-if="f.grounding" :grounding="f.grounding" />
 				</li>
 			</ul>
 		</div>
@@ -89,6 +92,8 @@
 import { computed, ref, watch } from 'vue';
 import MarkdownIt from 'markdown-it';
 import { instance } from '../instanceStore.js';
+// change: kg-grounding-priority — per-file "Fakten" popover
+import FactsPopover from './FactsPopover.vue';
 
 const props = defineProps({
 	summary: {

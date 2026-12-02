@@ -21,7 +21,7 @@ sequenceDiagram
     W->>API: POST /search {query, top_k, summarize}
     API->>API: validate_user_query()
     API->>DB: search_stage() — hybrid recall<br/>(+ pgTimeline topic-focus boost ×1.2)
-    API->>LLM: (summarize=true) pgResultSummarizer<br/>grounding blocks via _grounding_blocks()
+    API->>LLM: (summarize=true) pgResultSummarizer<br/>grounding via _grounding_entries() — RESPONSE stage only<br/>(kg-grounding-priority: cataloged no-contradiction rule section<br/>on both prompt paths; call-id suffix +grounding-rule)
     API->>KG: _kg_enrich(result, query, session_id)
     KG->>DB: kgQueries.related_by_tags(top_files) → kgRelated
     KG->>KG: cluster shared_tags ≥ 2 → topic_clusters
@@ -43,7 +43,7 @@ sequenceDiagram
     U->>W: click followup chip (onFollowupPick)
     W->>API: POST /followup {question, state, session_id}
     API->>KG: open_state(token, session_id) ← tampered/expired → 400
-    KG->>DB: statements_for_papers(state.top_docs) — grounding
+    KG->>DB: statements_for_papers(state.top_docs) — grounding<br/>(kg-grounding-priority: informative pairs skipped,<br/>RESPONSE stage only into prompts)
     KG->>KG: seal_state_or_none() NEW token, new topics
     API->>DB: search_stage (scoped) + summarizer (grounded)
     API-->>W: {summary, followups', state', related_documents}
@@ -127,7 +127,7 @@ test suite 9/9; concat scope updated 2026-11-30 → topic chain, see
 | Stage | Frontend | Backend | kg artefacts | Possible failure (open) |
 |---|---|---|---|---|
 | 1 recall | `runSearch()` → `apiAsk`/`apiSearch` | `/search` or `/ask` → `search_stage` | `related_by_tags(top_files)` via `kg_pair_links` | distance normalization; empty `related_documents` silently swallowed |
-| 2 budget | — | `_run_summarizer` inline | `statements_for_papers(paper_sids)` when grounding | LLM latency / partial block misses |
+| 2 budget | — | `_run_summarizer` inline | `statements_for_papers(paper_sids)` when grounding (response-stage-only selection, informative pairs skipped); file entries carry `grounding {pair_id, fields}` → SummaryCard "Fakten" popover | LLM latency / partial block misses |
 | 3 clarify | `kgChips` from `clarification.options` | `_kg_enrich` (short-fuzzy + ≥3 clusters) | `seal_state` → `state`/`state_session` | chip click → `onKgChipPick` re-runs `runSearch` (no `/followup`); state refresh only via `onFollowupPick` |
 | 4 followup | `FollowupChips @pick` | `/followup` opens sealed state, grounded re-run | statements + `generate_followups` | 400 on missing/expired token; user sees generic error |
 | 5 download | plain `<a href>` in `RelatedDocsList` | `/file-proxy/{oparlKey}` streams + strips cookies | `File.downloadurl` lookup | 502 when web1.karlsruhe.de unreachable; 405 on HEAD |
@@ -159,7 +159,10 @@ Run: `uvicorn src/search/apiServer.py:app --port 8000` then `/home/agent/bin/pyt
 Per-case checks (assertions from the script):
 
 1. **related documents** — `len(related_documents) ≥ 1 and related_documents[0].shared_tags` non-empty.
-2. **grounded summary** — `bool(summary)` (LLM grounding blocks injected via `_grounding_blocks`).
+2. **grounded summary** — `bool(summary)` (LLM grounding blocks injected via
+   `_grounding_entries` — response stage only; the cataloged
+   `kg-grounding-priority-rule` section rides both prompt paths, and grounded
+   file entries carry `grounding: {pair_id, fields}` for the "Fakten" popover).
 3. **followups + state** — 3 ≤ len(followups) ≤ 5 **and** truthy `state` (sealed AES-GCM token).
 4. **followup turn** — 200 + new `state` != None → verifies seal→open→re-seal round trip.
 

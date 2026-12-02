@@ -80,3 +80,33 @@ migrate), delta 0 on the converged store (correct — nothing new to
 ingest), report at `results/kg_update_verify_<date>.json`. When
 `unified-update-pipeline` lands, each phase function ports 1:1 into its
 registry (best-effort class; `migrate` cursor-gated).
+
+## Store keys swapped web1 → web2 (2026-12-02)
+
+The `oparl-endpoint-web2` change (2026-11-25) migrated the OParl tables
+(`Paper.oparlId` / `Meeting.oparlId`) from
+`https://web1.karlsruhe.de/…` to `https://web2.karlsruhe.de/…`, but the
+kg stores kept the old host — so pair keys (`paper|meeting` URL
+composites) stopped resolving: the dry-run reported `0/8301` pairs
+resolved (`paper_unresolved`/`meeting_unresolved` = 8301 each).
+
+Fix applied 2026-12-02 (host-only substitution, content kept): every
+`https://web1.karlsruhe.de` occurrence replaced with
+`https://web2.karlsruhe.de` in
+
+* SQLite store `results/kg_statements.sqlite` — `pairs.pair_key` /
+  `paper_key` / `meeting_key`, `pair_documents.pair_key` / `doc_id`,
+  `file_meta.pair_key`, `statements.pair_key` + `fields_json` (incl.
+  `modifies` pair references), `crosschecks.pair_key`,
+  `pair_links.prev/next_pair_key` (backup:
+  `results/kg_statements.sqlite.bak-web1-2026-12-02`);
+* PostgreSQL `kg_pairs.paper_oparl` / `meeting_oparl` and
+  `kg_statements.fields_json` (jsonb, re-parsed after replace).
+
+KG row counts unchanged. Post-fix dry-run: `8301/8301` resolved, all
+miss classes 0, zero planned writes. No `src/kg` code carried web1 —
+keys always came from the DBs/config (`system_url`); legacy host
+rewrites stay handled by the `url_rewrites` mechanism
+(`config/instance.yaml`, change `oparl-endpoint-web2`). Also fixed the
+dry-run miss reporter which crashed when listing sample keys
+(`kgMigrate.py` — logs `first: <sample>` now).

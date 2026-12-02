@@ -359,6 +359,86 @@ class TestProvenanceFooter:
         s.summarize(result)
         assert "Tokens: 50 / 49 (Prompt / Antwort, 99 gesamt)" in result["summary"]
 
+    def test_grounding_priority_section_on_both_paths(self, result, monkeypatch):
+        """kg-grounding-priority D2 — the cataloged rule rides BOTH the
+        initial and the refined system prompt (never the inline note)."""
+        monkeypatch.setattr(pc.remote, "CHAT_BASE_URL", "http://llm")
+        monkeypatch.setattr(pc.remote, "CHAT_MODEL", "m")
+        captured = []
+        def fake_chat(messages, **kw):
+            captured.append((kw.get("prompt_id"), kw.get("call_id"), messages))
+            return {"content": "Zusammenfassung."}
+        monkeypatch.setattr(pc.remote, "chat", fake_chat)
+        monkeypatch.setattr(pc.remote, "get_prompt",
+                            lambda pid: f"[{pid}]")
+        summarizer = ResultSummarizer(FakeSession({"100": ("Teaser", "Inhalt")}))
+        monkeypatch.setattr(summarizer, "_grounding_entries",
+                            lambda top_files: {"100": {"pair_id": 1, "fields": [
+                                ("Ergebnis", "einstimmig zugestimmt")]}})
+        summarizer.summarize(result)                      # initial path
+        prompt_id, call_id, messages = captured[-1]
+        assert "kg-grounding-priority-rule" in messages[0]["content"]
+        assert call_id.endswith("+grounding-rule")
+        assert "bevorzugt als Beleg" not in messages[0]["content"]
+        summarizer.summarize(result, force=True, use_full_content=True)  # refined
+        prompt_id, call_id, messages = captured[-1]
+        assert prompt_id == "result-summary-refine"
+        assert "kg-grounding-priority-rule" in messages[0]["content"]
+        assert "grounding-rule" in call_id
+
+    def test_no_grounding_no_priority_section(self, summarizer, result, monkeypatch):
+        monkeypatch.setattr(pc.remote, "CHAT_BASE_URL", "http://llm")
+        monkeypatch.setattr(pc.remote, "CHAT_MODEL", "m")
+        captured = []
+        def fake_chat(messages, **kw):
+            captured.append(messages); return {"content": "Zusammenfassung."}
+        monkeypatch.setattr(pc.remote, "chat", fake_chat)
+        summarizer.summarize(result)
+        assert "kg-grounding-priority-rule" not in captured[-1][0]["content"]
+
+    def test_request_stage_never_enters_block(self, summarizer, monkeypatch):
+        """kg-grounding-priority D1b — grounding blocks render response
+        fields only, request-stage values stay out entirely."""
+        entries = {"100": {"pair_id": 5, "fields": [("Ergebnis", "zugestimmt")]}}
+        monkeypatch.setattr(summarizer, "_grounding_entries", lambda tf: entries)
+        blocks = summarizer._grounding_blocks([{"oparlKey": "100"}])
+        b = blocks["100"]
+        assert "Ergebnis: zugestimmt" in b and "Extrahierte Fakten (kg)" in b
+        assert "Antrag" not in b and "Beschluss" not in b
+
+    def test_heterogeneous_response_shapes(self, monkeypatch):
+        """Only non-null response fields enter blocks — no empty fragments."""
+        from src.kg.kgQueries import grounding_field_pairs
+        f1 = {"outcome": "einstimmig zugestimmt", "involved_cost": "",
+              "start_date": None, "topic": ""}
+        f2 = {"involved_cost": "150.000 EUR"}
+        assert grounding_field_pairs(f1) == [("Ergebnis", "einstimmig zugestimmt")]
+        assert grounding_field_pairs(f2) == [("Kosten", "150.000 EUR")]
+        assert grounding_field_pairs({}) == []
+        assert grounding_field_pairs(None) == []
+
+    def test_footer_grounded_carries_kg_provenance(self, result, monkeypatch):
+        """kg-grounded-summary: when ≥ 1 document was grounded, the provenance
+        footer gains the grounding statement (grounding=kg-StatementLayer/pairs=N)."""
+        monkeypatch.setattr(pc.remote, "CHAT_BASE_URL", "http://llm")
+        monkeypatch.setattr(pc.remote, "CHAT_MODEL", "m")
+        monkeypatch.setattr(pc.remote, "chat", lambda *a, **k: {"content": "Zusammenfassung."})
+        summarizer = ResultSummarizer(FakeSession({"100": ("Teaser", "Inhalt")}))
+        monkeypatch.setattr(summarizer, "_grounding_entries",
+                            lambda top_files: {"k1": {"pair_id": 3, "fields": [
+                                ("Ergebnis", "einstimmig zugestimmt")]}})
+        summarizer.summarize(result)
+        s = result["summary"]
+        assert "grounding=kg-StatementLayer/pairs=1" in s
+        # the statement is a footer part inside the italic provenance section
+        assert s.find("---") < s.find("grounding=kg-StatementLayer/pairs=1") < s.rfind("*")
+
+    def test_footer_without_grounding_has_no_kg_part(self, summarizer, result, monkeypatch):
+        """No pair statements → footer unchanged (today's behaviour)."""
+        monkeypatch.setattr(pc.remote, "chat", lambda *a, **k: {"content": "Zusammenfassung.", "endpoint": "http://llm"})
+        summarizer.summarize(result)
+        assert "grounding=" not in result["summary"]
+
 
 class TestSearchAndSummarizeWrapper:
     def test_wrapper_runs_both_steps(self, monkeypatch):
@@ -998,3 +1078,37 @@ class TestDocumentTextStitching:
         s = ResultSummarizer(PiiSession({}, {}))
         s.full_content_chars = 20000
         assert s._document_text("100") is None
+
+
+class TestGroundingPriorityRule:
+    """change: kg-grounding-priority — no-contradiction guarantee."""
+
+    def test_no_contradiction_prompt_composition(self, result, monkeypatch):
+        """6.2: the rule + the grounded outcome ride together even when the
+        document text narrates a dissent — the structural guard; the model's
+        behaviour itself is out of unit scope."""
+        captured = []
+
+        def fake_chat(messages, **kw):
+            captured.append(messages)
+            return {"content": "Zusammenfassung."}
+
+        monkeypatch.setattr(pc.remote, "CHAT_BASE_URL", "http://llm")
+        monkeypatch.setattr(pc.remote, "CHAT_MODEL", "m")
+        monkeypatch.setattr(pc.remote, "chat", fake_chat)
+        summarizer = ResultSummarizer(FakeSession({
+            "100": ("Teaser",
+                    "Gemeinderat Winkler sprach sich im Ausschuss gegen das "
+                    "Projekt aus; Protokollauszug: Zustimmung ohne Einwände.")}))
+        monkeypatch.setattr(summarizer, "_grounding_entries",
+                            lambda tf: {"100": {"pair_id": 11, "fields": [
+                                ("Ergebnis", "einstimmig zugestimmt")]}})
+        summarizer.summarize(result)
+        system, user = captured[-1][0]["content"], captured[-1][1]["content"]
+        # the authoritative-baseline rule is in the system section…
+        assert "DARF diesen Fakten in keinem Punkt widersprechen" in system
+        assert "Quellenunterschied" in system
+        # …and the recorded outcome (not the dissent narrative) rides the
+        # grounding block in the user section
+        assert "Ergebnis: einstimmig zugestimmt" in user
+        assert "Extrahierte Fakten (kg)" in user

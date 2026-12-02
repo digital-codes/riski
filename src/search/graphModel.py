@@ -395,4 +395,40 @@ def expand_neighbors(engine, node_id_str: str, limit_per_relation: int = 25) -> 
 
     result = build_graph(related, edges, [])
     result["expandable"] = True
+    result = _attach_file_grounding(result)
+    return result
+
+
+def _attach_file_grounding(result: Dict[str, Any]) -> Dict[str, Any]:
+    """Enrich File nodes with grounding facts (change:
+    kg-grounding-priority, D4): a File node whose pair has usable
+    response-stage statements carries ``grounding`` {pair_id, fields}
+    (same selection shape as the summarizer — kgQueries.grounding_field_pairs,
+    informative pairs excluded upstream). Best-effort: a kg-layer failure
+    leaves the nodes un-enriched (the graph itself never breaks)."""
+    file_keys = [n.get("oparlKey") for n in result.get("nodes", [])
+                 if n.get("type") == "File" and n.get("oparlKey")]
+    if not file_keys:
+        return result
+    try:
+        from src.kg.kgQueries import (
+            grounding_field_pairs, statements_for_papers, file_sid_for_key,
+        )
+        sids = {k: v for k, v in file_sid_for_key(file_keys).items() if v}
+        stmts = statements_for_papers(list(sids.values()))
+    except Exception:
+        return result
+    key_to_sid = {k: v for k, v in sids.items()}
+    for n in result.get("nodes", []):
+        if n.get("type") != "File":
+            continue
+        sid = key_to_sid.get(n.get("oparlKey"))
+        entry = stmts.get(sid) if sid else None
+        fields = grounding_field_pairs(entry.get("response") if entry else None)
+        if fields:
+            n["grounding"] = {
+                "pair_id": entry.get("pair_id"),
+                "fields": [{"label": label, "value": value}
+                           for label, value in fields],
+            }
     return result

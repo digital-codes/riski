@@ -1259,6 +1259,15 @@ def followup(req: FollowupRequest) -> Dict[str, Any]:
                 sids = file_sid_for_key((state.get("top_docs") or [])[:6])
                 pairs = statements_for_papers(
                     [v for v in sids.values() if v])
+                # change: kg-grounding-priority (D1b) — the follow-up
+                # prompt grounds ONLY in response-stage statements (the
+                # verified decision side); the request narrative never
+                # enters prompts
+                resp_pairs = [
+                    {"pair_id": p.get("pair_id"),
+                     **(p.get("response") or {})}
+                    for p in pairs.values() if p.get("response")
+                ]
                 faketopics = list(state.get("topics") or [])[:5]
                 # change: followup-grounding-degrade — seal the fresh token
                 # BEFORE question generation: an LLM failure must not break
@@ -1275,7 +1284,7 @@ def followup(req: FollowupRequest) -> Dict[str, Any]:
                 token = seal_state_or_none(state_payload, req.session_id)
                 try:
                     fu = generate_followups(
-                        query, statements=list(pairs.values())[:2],
+                        query, statements=resp_pairs[:2],
                         topics=faketopics,
                     )
                     followups = fu.get("questions")

@@ -24,7 +24,7 @@ Four pipeline stages on two shared layers (`src/db` — central DB access with r
 | **Acquire** (`src/update/oparlUpdate`) | Incremental OParl crawl (JSON + PDFs) using `modified_since` with capability fallback, per-page filter validation, run-state bookkeeping in the DB. |
 | **Import** (`src/update/pgGen`) | Schema generator: detects entity types, relationships and scalar columns from the observed JSON; creates main + association tables and imports additively (upserts on `oparlId`, newer `modified` wins). New OParl fields never require a rebuild. |
 | **Enrich** (`src/update/*`) | OCR (Mistral backend), chunk + embed documents, (re)generate summaries and teasers, geo references (streets/districts) with a two-layer noise gate, category tags with provenance, protocol classification + result extraction, PII-masked text mirrors, kg statement/topic layer. |
-| **Search & serve** (`src/search/*`) | Hybrid multi-signal search with facets and match provenance, intent-routed QA (`/ask`), query-guided summaries, timeline/graph/geo serialization, FastAPI server (`src/search/apiServer.py`). |
+| **Search & serve** (`src/search/*`) | Hybrid multi-signal search with facets and match provenance, intent-routed QA (`/ask`), query-guided German summaries grounded in the verified response-side statement layer (authoritative baseline with a no-contradiction prompt rule; a "Fakten" popover shows the extracted facts per document), timeline/graph/geo serialization, FastAPI server (`src/search/apiServer.py`). |
 
 ## Setup
 

@@ -244,3 +244,49 @@ class TestExpansionControl:
         from src.search.graphModel import expand_neighbors
         out = expand_neighbors(engine=None, node_id_str="Organization_32130")
         assert out == {"nodes": [], "edges": [], "expandable": False}
+
+
+class TestExpandFileGrounding:
+    """kg-grounding-priority D4 — File nodes carry response-stage grounding."""
+
+    def _graph(self):
+        return {"nodes": [
+            {"id": "File_635289", "type": "File", "oparlKey": "635289"},
+            {"id": "File_654321", "type": "File", "oparlKey": "654321"},
+            {"id": "Paper_46236", "type": "Paper", "oparlKey": "46236"},
+        ], "edges": [], "expandable": True}
+
+    def test_grounded_file_node_carries_grounding(self, monkeypatch):
+        import src.search.graphModel as gm
+
+        monkeypatch.setattr("src.kg.kgQueries.file_sid_for_key",
+                            lambda keys: {k: (1 if k == "635289" else None)
+                                          for k in keys})
+        monkeypatch.setattr(
+            "src.kg.kgQueries.statements_for_papers",
+            lambda sids: {1: {"pair_id": 7,
+                              "request": {"topic": "Anfrage zur X"},
+                              "response": {"outcome": "einstimmig zugestimmt",
+                                           "involved_cost": ""}}})
+        out = gm._attach_file_grounding(self._graph())
+        by_id = {n["id"]: n for n in out["nodes"]}
+        g = by_id["File_635289"]["grounding"]
+        assert g["pair_id"] == 7
+        # response stage ONLY: request facts must not leak into the payload
+        assert {"label": "Ergebnis", "value": "einstimmig zugestimmt"} in g["fields"]
+        assert all(f["label"] != "Thema" for f in g["fields"])
+        # empty value → no placeholder field
+        assert all(f["label"] != "Kosten" for f in g["fields"])
+        # ungrounded File node and Paper node stay untouched
+        assert "grounding" not in by_id["File_654321"]
+        assert "grounding" not in by_id["Paper_46236"]
+
+    def test_kg_failure_leaves_graph_untouched(self, monkeypatch):
+        import src.search.graphModel as gm
+
+        def boom(_):
+            raise RuntimeError("kg down")
+        monkeypatch.setattr("src.kg.kgQueries.file_sid_for_key", boom)
+        out = gm._attach_file_grounding(self._graph())
+        assert all("grounding" not in n for n in out["nodes"])
+        assert out["expandable"] is True

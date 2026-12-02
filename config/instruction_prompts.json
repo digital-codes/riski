@@ -114,17 +114,17 @@
     "kg-followup-questions": {
       "description": "Follow-up question generation over an answer summary, extracted facts and kg-topics (kgFollowups)",
       "text": "Du bist ein Assistent für das Ratsinformationssystem\nKarlsruhe. Aus dem folgenden Antworttext und den extrahierten Fakten und\nkg-topics (Themen) nenne 3–5 gezielte follow-up-Fragen, die ein Nutzer\nals Follow-up auf diese Antwort stellen könnte. Berücksichtige\nverschiedene Aspekte: Ergebnis/Umsetzung, Kosten, betroffene Orte,\nverwandte Themen (kg-topics), Zeitplan. Antworte NUR mit einem\nJSON-Objekt: {{\"questions\": [\"Frage 1\", \"Frage 2\", ...]}} mit\nhöchstens 5 Fragen. Deutsch.",
-      "source": "src/kg/kgFollowups.py:177"
+      "source": "src/kg/kgFollowups.py:198"
     },
     "intent-decision-question": {
       "description": "SystemOne intent noul question template (pgIntentRouter build_questions); {intent_name}/{intent_description} interpolated at the call site",
       "text": "Ist der Intent '{intent_name}' gemeint? ({intent_description})",
-      "source": "src/pgIntentRouter.py:170"
+      "source": "src/pgIntentRouter.py:186"
     },
     "intent-gremium-slot-question": {
       "description": "SystemOne choice question template for the gremium slot (pgIntentRouter build_questions)",
       "text": "Welches Gremium (Rat, Ortschaftsrat, Ausschuss) ist in der Benutzeranfrage gemeint?",
-      "source": "src/pgIntentRouter.py:181"
+      "source": "src/pgIntentRouter.py:197"
     },
     "rerank-relevance": {
       "description": "Reranking chat-path system prompt (pgTimeline); {lang} interpolated at the call site",
@@ -165,6 +165,10 @@
     "protocol-result-summary": {
       "description": "Protocol-branch summarizer instruction appended to the system prompt when protocol files are in context (protocol-detection-handling; result-only, no statement paraphrase)",
       "text": "Enthält die Dokumentenliste Protokolle (Niederschriften), die mit 'Inhalt (Protokoll…' gekennzeichnet sind, gelten für diese Dateien eigene Darstellungsregeln: Gib hier AUSSCHLIESSLICH das Abstimmungs- bzw. Beschlussergebnis an — im Klartext der Datenbank bzw. des Dokuments (z.B. 'Zustimmung mit Änderungen', 'Einstimmig beschlossen'). Fasse die Wortbeiträge oder Aussagen von Personen NICHT zusammen, auch nicht verkürzt oder sinngemäß; nenne keine Personennamen. Wenn kein Ergebnis vorliegt, verweise auf das referenzierte Dokument. Für andere Dateien bleibt die übliche zusammenfassende Darstellung unverändert."
+    },
+    "kg-grounding-priority-rule": {
+      "description": "Grounding priority rule (change: kg-grounding-priority) — statement facts are the authoritative baseline for grounded documents; appended to result-summary and result-summary-refine whenever grounding blocks are present (call-id suffix +grounding-rule)",
+      "text": "Verbindliche Faktenlage: Für einige Dokumente liegen geprüfte extrahierte Fakten aus dem Beschluss-/Niederschriftenkontext vor (siehe 'Extrahierte Fakten (kg)'). Diese Angaben sind die maßgebliche Faktengrundlage: Nenne Ergebnis, Kosten und Termine in der Antwort genau so, wie sie in den extrahierten Fakten stehen. Deine Antwort DARF diesen Fakten in keinem Punkt widersprechen — auch nicht, wenn der Dokumententext auf den ersten Blick etwas anderes nahelegt (z. B. eine Einwendung im Ausschussverlauf, obwohl der geprüfte Protokollauszug 'Zustimmung ohne Einwände' vermerkt). Weicht der Dokumententext von den extrahierten Fakten ab, folge den extrahierten Fakten und notiere die Abweichung als Quellenunterschied ('Dokumententext nennt …; der geprüfte Beschluss hält … fest'), ohne das festgehaltene Ergebnis umzudeuten."
     }
   }
 }

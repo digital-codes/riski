@@ -164,6 +164,22 @@ class StatementExtractor:
         return clean
 
 
+def _extractable_pairs(pairs: list) -> tuple[list, int]:
+    """Partition identified pairs into extraction-eligible ones and the
+    informative skips (change: kg-grounding-priority D1): pairs whose
+    ``request_type`` maps to a known informative class (e.g.
+    ``informationsvorlage``) never drive statement extraction. Returns
+    ``(eligible_pairs, n_skipped_informative)``; unknown/empty request
+    types stay eligible (defensive — extraction as before)."""
+    from src.kg.kgVocab import informative_pair_types
+    informative = informative_pair_types()
+    eligible = [
+        p for p in pairs
+        if (p["request_type"] or "").strip().lower() not in informative
+    ]
+    return eligible, len(pairs) - len(eligible)
+
+
 def modification_links(store: KgStore) -> int:
     """Link modification pairs to their original request pair (D11).
 
@@ -288,7 +304,11 @@ def main() -> int:
 
     ticker = StatusTicker()
     ticker.section("statements")
-    pairs = store.pairs_by_status("identified")
+    pairs, n_informative = _extractable_pairs(store.pairs_by_status("identified"))
+    # change: kg-grounding-priority — informative pairs never drive
+    # statement extraction (D1): the request paper is an informative
+    # template (no authoritative decision facts, often 300+ pages). The
+    # pair and its documents stay listed; no facts are harvested from it.
     # response-bearing pairs first (they carry the decision evidence);
     # the rest follows — both groups preserve store order otherwise
     with_response, without_response = [], []
@@ -301,13 +321,15 @@ def main() -> int:
     pairs = with_response + without_response
     ticker.tick(
         f"queue: {len(with_response)} pairs with response docs, "
-        f"{len(without_response)} without",
+        f"{len(without_response)} without, {n_informative} informative skipped",
         force=True,
     )
     stats = {
         "pairs": 0, "request_ok": 0, "response_ok": 0, "errors": 0,
         "crosscheck_passed": 0, "crosscheck_failed": 0, "crosscheck_errors": 0,
+        "skipped_informative": 0,
     }
+    stats["skipped_informative"] = n_informative
     for pair in pairs:
         if args.limit and stats["pairs"] >= args.limit:
             break

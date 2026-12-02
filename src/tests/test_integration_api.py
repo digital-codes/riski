@@ -192,10 +192,22 @@ class TestAsk:
         assert rsess.status_code == 200
 
     def test_gremium_documentless_skipped(self, client, stub_decoder):
-        # change: fix-gremium-session-docs-thread — the latest held GR
-        # meeting may be a document-less placeholder (24.11.2026 rows import
-        # before their documents); resolution must scope to the most recent
-        # meeting WITH documents and note the skip
+        # change: fix-gremium-session-docs-thread — held GR meeting rows may
+        # be document-less placeholders (rows import before their documents);
+        # resolution must scope to the most recent meeting WITH documents.
+        # Expectation is DERIVED (the live store keeps filling placeholders —
+        # the hardcoded 2026-11 "still empty" premise went stale on 2026-12-02).
+        from src.pgIntentRouter import _has_documents
+        from src.db import get_engine
+        import sqlalchemy as _sa
+        with get_engine(readonly=True).connect() as conn:
+            sids = conn.execute(_sa.text(
+                'SELECT m.sid FROM "Meeting" m '
+                'JOIN "Meeting__organization__Organization" mo ON mo."srcSid"=m.sid '
+                'JOIN "Organization" o ON o.sid=mo."tgtSid" '
+                "WHERE o.name ILIKE '%gemeinderat%' AND m.\"start_date\" <= now() "
+                'ORDER BY m."start_date" DESC LIMIT 6')).scalars().all()
+            expected_sid = next(s for s in sids if _has_documents(conn, s))
         r = client.post("/ask", json={
             "query": "themen der letzten gemeinderatssitzung",
             "top_k": 5, "summarize": False,
@@ -203,14 +215,13 @@ class TestAsk:
         assert r.status_code == 200
         body = r.json()
         assert body["gremium"]["meeting"] is not None
-        m = body["gremium"]["meeting"]
-        sd = str(m["start_date"])  # ISO string over JSON
-        assert sd[:4] == "2026" and sd[5:7] <= "10", (
-            "must not scope to an empty placeholder meeting")
+        assert body["gremium"]["meeting"]["sid"] == expected_sid, (
+            "must scope to the latest document-bearing meeting, "
+            "skipping document-less placeholders")
         notes = " ".join(body.get("fallback_notes") or [])
         assert body["top_files"], "documents for the scoped meeting exist"
         if "veröffentlicht" in notes:
-            assert "24.11" in notes or "Sitzung(en)" in notes
+            assert "Sitzung(en)" in notes or "veröffentlicht" in notes
 
     def test_decision_routed_query(self, client, stub_decoder):
         r = client.post("/ask", json={

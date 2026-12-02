@@ -52,6 +52,30 @@ class TestStatements:
         with patch("src.kg.kgQueries.get_engine", return_value=_Eng([])):
             assert statements_for_papers([]) == {}
 
+    def test_informative_pair_filter_in_sql(self):
+        """kg-grounding-priority D1 — the read path never even fetches
+        informative-pair statements (SQL filter over request_type)."""
+        calls = []
+
+        class _Col:
+            def execute(self, stmt, params=None):
+                calls.append((str(stmt), params or {}))
+                return _Res([(10, 1, "response", {"topic": "T"})])
+
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        eng = MagicMock()
+        eng.connect.return_value = _Col()
+        with patch("src.kg.kgQueries.get_engine", return_value=eng):
+            out = statements_for_papers([10])
+        stmt, params = calls[0]
+        assert "ALL(:informative)" in stmt or "!= ALL" in stmt
+        # request types classed informative are excluded; NULL keeps behaviour
+        assert "informationsvorlage" in params["informative"]
+        assert params["informative"] and "aenderungsantrag" not in params["informative"]
+        assert out[10]["response"]["topic"] == "T"
+
 
 class TestRelated:
     def test_related_excludes_top_files(self):

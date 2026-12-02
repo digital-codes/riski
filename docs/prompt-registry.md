@@ -80,6 +80,18 @@ Enforcement (`REMOTE_PROMPT_ENFORCE`):
 
 ## Per-call debug log
 
+### Sectioned summarizer instructions
+
+The result summarizer assembles its system prompt from several catalog
+sections instead of one inline text (same pattern for the initial
+`result-summary` and the refined `result-summary-refine` path):
+
+| id | role |
+|---|---|
+| `result-summary` / `result-summary-refine` | base summary instruction per call path |
+| `protocol-result-summary` | result-only rules for protocol files (call-id suffix `+protocol`) |
+| `kg-grounding-priority-rule` | grounding priority + no-contradiction rule, appended whenever ≥ 1 grounding block is present (call-id suffix `+grounding-rule`; catalog-authored, no `source` pointer) |
+
 `log/llm_debug.log` (repo-root anchored; on by default, opt-out
 `REMOTE_LLM_LOG=0`, path override `REMOTE_LLM_LOG_PATH`). One single-line
 JSON entry per call, full fidelity:

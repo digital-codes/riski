@@ -130,7 +130,9 @@ behavior now lives in the main specs
 (`openspec/specs/kg-pair-identification/` +
 `openspec/specs/kg-statement-extraction/`). The SQLite producer is
 fully migrated to the `kg_*` PostgreSQL layer
-(`kg-postgres-integration`, 8/9 — riskiUpdate wiring deferred).
+(`kg-postgres-integration`, complete — the riskiUpdate orchestrator
+wiring stays deferred until `unified-update-pipeline` lands; interim
+phase verification via `scripts/kgUpdateVerify.py`).
 Result snapshot: 8,301 pairs / 15,400 statements / 52,912 kg-topic
 tags / 8,094 cross-checks (7,708 passed).
 

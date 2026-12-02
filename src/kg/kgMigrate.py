@@ -263,9 +263,9 @@ def main() -> int:
         "meeting_deleted": [r.pair_key for r in resolution if r.meeting_deleted],
     }
     counts["resolution_misses"] = {k: len(v) for k, v in misses.items()}
-    for k, v in counts["resolution_misses"].items():
+    for k, v in misses.items():
         if v:
-            log.warning("resolution misses %s: %s", k, v[:10])
+            log.warning("resolution misses %s: %d, first: %s", k, len(v), v[:10])
     resolved = [
         r for r in resolution
         if r.paper_sid is not None and r.meeting_sid is not None

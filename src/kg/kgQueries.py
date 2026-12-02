@@ -25,13 +25,54 @@ from src.search.apiTrace import trace
 from src.db import get_engine
 
 
+# Response-stage statement fields that ground a document (change:
+# kg-grounding-priority) — tuple order defines the prompt/popover
+# rendering; multiple keys may share a label (modelling variants).
+RESPONSE_GROUNDING_FIELDS: tuple[tuple[str, str], ...] = (
+    ("topic", "Thema"),
+    ("requested_action", "Maßnahme"),
+    ("planned_action", "Maßnahme"),
+    ("involved_cost", "Kosten"),
+    ("expected_cost", "Kosten"),
+    ("start_date", "Beginn"),
+    ("outcome", "Ergebnis"),
+    ("result", "Ergebnis"),
+)
+
+
+def grounding_field_pairs(resp_fields: Any) -> list[tuple[str, str]]:
+    """Non-null response-statement fields as ``(label, value)`` pairs.
+
+    change: kg-grounding-priority D1b — per-field null-safety: only
+    fields with a non-empty value enter grounding surfaces (statements
+    have heterogeneous non-null keys; flagged fields are already
+    excluded upstream). Empty input yields no pairs — no placeholders.
+    """
+    if not resp_fields:
+        return []
+    out: list[tuple[str, str]] = []
+    for key, label in RESPONSE_GROUNDING_FIELDS:
+        if resp_fields.get(key):
+            out.append((label, str(resp_fields[key])))
+    return out
+
+
 def statements_for_papers(paper_sids: list[int]) -> dict[int, dict[str, Any]]:
     """Grounding blocks per paper sid.
 
     Returns ``{paper_sid: {"pair_id": …, "request": {…}, "response": {…},
     "flags": {…}}}`` — flagged fields are excluded from request/response
     (they live in the `_flagged` note block inside fields_json).
+
+    change: kg-grounding-priority D1 — pairs whose request paper type is
+    informative (kgVocab.informative_pair_types, e.g. requested paper
+    type `informationsvorlage`) are excluded: their documents stay
+    informative add-ons and never ground; the legacy records stay stored
+    (nothing rewritten, only unread). Unknown/NULL request types keep
+    today's behaviour (extractable, defensive).
     """
+    from src.kg.kgVocab import informative_pair_types
+    informative = sorted(informative_pair_types())
     if not paper_sids:
         return {}
     e = get_engine(readonly=True)
@@ -42,8 +83,11 @@ def statements_for_papers(paper_sids: list[int]) -> dict[int, dict[str, Any]]:
             SELECT kp.paper_sid, kp.pair_id, ks.stage, ks.fields_json
             FROM kg_statements ks JOIN kg_pairs kp ON kp.pair_id = ks.pair_id
             WHERE kp.paper_sid = ANY(:sids) AND ks.stage IN ('request', 'response')
+              AND (kp.request_type IS NULL
+                   OR kp.request_type = ''
+                   OR kp.request_type != ALL(:informative))
             ORDER BY kp.paper_sid, ks.stage
-            """), {"sids": paper_sids}).fetchall()
+            """), {"sids": paper_sids, "informative": informative}).fetchall()
         # process inside the same open context — no post-close access
 
         for r in rows:

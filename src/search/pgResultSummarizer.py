@@ -542,56 +542,54 @@ class ResultSummarizer:
         return bool(remote.CHAT_BASE_URL and self.model)
 
     @timed
-    def _grounding_blocks(self, top_files: list) -> dict[str, str]:
-        """kg-app-integration: grounding blocks per file (oparlKey).
+    def _grounding_entries(self, top_files: list) -> dict[str, dict]:
+        """Selected grounding facts per file (oparlKey).
 
-        Fetches request/response statements for the pair of the file's
-        paper sid; flagged fields excluded (kgFlagFailures contract).
-        Returns {oparlKey: "\nExtrahierte Fakten: …"} or empty string.
+        change: kg-grounding-priority — only the pair's RESPONSE
+        statements ground a document (the verified decision side); the
+        request narrative never enters prompts or client payloads.
+        Field selection (labels/order/null-safety) lives in
+        kgQueries.grounding_field_pairs — one shape for prompts, client
+        payload and /expand nodes. Flagged fields are already excluded
+        upstream (kgQueries).
+
+        Returns ``{oparlKey: {"pair_id": …, "fields": [(label, value), …]}}``
+        for documents with usable response facts; documents without them
+        are simply absent (informative pairs return nothing either way —
+        kgQueries reads them as no-grounding).
         """
-        blocks: dict[str, str] = {}
+        from src.kg.kgQueries import (
+            grounding_field_pairs, statements_for_papers, file_sid_for_key,
+        )
+        entries: dict[str, dict] = {}
         keys = [f.get("oparlKey") for f in top_files if f.get("oparlKey")]
         if not keys:
-            return blocks
+            return entries
         try:
-            from src.kg.kgQueries import statements_for_papers, file_sid_for_key
             sids = file_sid_for_key(keys)
             sids = {k: v for k, v in sids.items() if v}
             stmts = statements_for_papers(list(sids.values()))
         except Exception as exc:  # pragma: no cover
             log.warning("grounding fetch failed: %s", exc)
-            return blocks
+            return entries
         key_to_sid = {k: v for k, v in sids.items()}
         for k in keys:
             sid = key_to_sid.get(k)
             entry = stmts.get(sid) if sid else None
-            if not entry or not (entry.get("request") or entry.get("response")):
-                blocks[k] = ""
-                continue
-            parts = []
-            for stage, label in (("request", "Antrag"), ("response", "Beschluss")):
-                f = entry.get(stage)
-                if not f:
-                    continue
-                bits = []
-                if f.get("topic"):
-                    bits.append(f"Thema: {f['topic']}")
-                if f.get("requested_action") or f.get("planned_action"):
-                    bits.append("Maßnahme: " + (f.get("requested_action") or f.get("planned_action") or ""))
-                if f.get("involved_cost") or f.get("expected_cost"):
-                    bits.append("Kosten: " + (f.get("involved_cost") or f.get("expected_cost") or ""))
-                if f.get("start_date"):
-                    bits.append(f"Beginn: {f['start_date']}")
-                if f.get("outcome"):
-                    bits.append(f"Ergebnis: {f['outcome']}")
-                if f.get("result"):
-                    bits.append(f"Ergebnis: {f['result']}")
-                if bits:
-                    parts.append(f"{label}: " + " · ".join(bits))
-            if parts:
-                blocks[k] = "\nExtrahierte Fakten (kg): " + " | ".join(parts)
-            else:
-                blocks[k] = ""
+            resp = entry.get("response") if entry else None
+            fields = grounding_field_pairs(resp)
+            if fields:
+                entries[k] = {"pair_id": entry.get("pair_id"),
+                              "fields": fields}
+        return entries
+
+    def _grounding_blocks(self, top_files: list) -> dict[str, str]:
+        """Prompt rendering of the selected grounding entries — one
+        "Extrahierte Fakten (kg)" block per grounded document."""
+        blocks: dict[str, str] = {}
+        for k, e in self._grounding_entries(top_files).items():
+            parts = "; ".join(f"{label}: {value}" for label, value in e["fields"])
+            blocks[k] = "\nExtrahierte Fakten (kg): " + parts
         return blocks
 
     def summarize(self, result: dict, force: bool = False,
@@ -651,9 +649,16 @@ class ResultSummarizer:
             prompt = f"Frage: {query}\n\nDokumente ({layer}):\n"
         else:  # defensive: no query in the result — generic shape
             prompt = f"\nDokumente ({layer}):\n"
-        # kg-app-integration: grounding blocks from the kg statement layer
-        grounding = self._grounding_blocks(top_files)
-        n_grounded = sum(1 for g in grounding.values() if g)
+        # kg-grounding-priority: selected response-stage grounding entries
+        # per document — the facts travel into prompts (blocks) AND the
+        # client payload (_summary_files) from ONE selection
+        ground_entries = self._grounding_entries(top_files)
+        grounding = {
+            k: "\nExtrahierte Fakten (kg): " + "; ".join(
+                f"{label}: {value}" for label, value in e["fields"])
+            for k, e in ground_entries.items()
+        }
+        n_grounded = len(ground_entries)
         # api-debug-logging: summarizer input/output sizes
         trace("summarizer", docs=len(top_files), grounded=n_grounded,
               layer=layer, full_content=use_full_content, query=query)
@@ -717,15 +722,6 @@ class ResultSummarizer:
             if block:
                 prompt += scrub_names(block, self)
 
-        if grounding and any(grounding.values()):
-            grounding_note = (
-                "\nFür einige Dokumente liegen Extrahierte Fakten aus "
-                "Antrag und Beschluss vor (siehe 'Extrahierte Fakten'). "
-                "Nutze diese geprüften Angaben bevorzugt als Beleg."
-            )
-        else:
-            grounding_note = ""
-
         max_words = _REFINE_MAX_WORDS if use_full_content else _TEASER_MAX_WORDS
         # instruction parts from the shared prompt registry
         # (change: centralize-llm-instruction-prompts); ids distinguish the
@@ -744,8 +740,16 @@ class ResultSummarizer:
             system_prompt += "\n\n" + remote.get_prompt(
                 "protocol-result-summary")
             call_id += "+protocol"
+        if grounding and any(grounding.values()):
+            # kg-grounding-priority (D2): the cataloged grounding-priority
+            # section replaces the old inline "bevorzugt als Beleg" note —
+            # ONE shared rule for BOTH call paths (initial + refined),
+            # appended after the protocol rule (same pattern)
+            system_prompt += "\n\n" + remote.get_prompt(
+                "kg-grounding-priority-rule")
+            call_id += "+grounding-rule"
         messages = [
-            {"role": "system", "content": system_prompt.format(max_words=max_words) + grounding_note},
+            {"role": "system", "content": system_prompt.format(max_words=max_words)},
             {"role": "user", "content": prompt},
         ]
         response = remote.chat(
@@ -768,7 +772,8 @@ class ResultSummarizer:
             final_excluded = set(exclude or set()) | {r["oparlKey"] for r in kept_refused}
             result["summary_excluded"] = sorted(final_excluded)
             result["summary_files"] = self._summary_files(
-                result.get("top_files") or [], kept_refused, final_excluded, full_index)
+                result.get("top_files") or [], kept_refused, final_excluded,
+                full_index, ground_entries)
             log.warning("Summary LLM call failed (dummy response) — "
                         "document list rebuilt from the exclusion set")
             return result
@@ -812,11 +817,11 @@ class ResultSummarizer:
             # of the stored summary: the frontend renders it from the
             # structured summary_files metadata (single list, no
             # duplication — change: summary-refine-file-control)
-            footer = self._footer(response)
+            footer = self._footer(response, grounded=n_grounded)
             result["summary"] = header + summary + footer
             result["summary_refused"] = refused
             # structured per-file metadata for the interactive frontend
-            result["summary_files"] = self._summary_files(result.get("top_files") or [], refused, final_excluded, full_index)
+            result["summary_files"] = self._summary_files(result.get("top_files") or [], refused, final_excluded, full_index, ground_entries)
             log.debug("Summary (query-guided, %s): %s", layer, result["summary"])
             if result["summary_refused"]:
                 log.debug("Refused documents: %s", [r["name"] for r in result["summary_refused"]])
@@ -835,16 +840,22 @@ class ResultSummarizer:
         return summary[:marker].rstrip()
 
     def _summary_files(self, top_files: list[dict], refused: list[dict],
-                       excluded: set, full_index: dict) -> list[dict]:
+                       excluded: set, full_index: dict,
+                       ground_entries: dict | None = None) -> list[dict]:
         """Structured per-file metadata for the frontend (name, download
         URL, refused/excluded flags). ``excluded`` is the authoritative
         set state — the frontend renders the verdict from it. Download
-        URLs may be missing when the DB row is absent."""
+        URLs may be missing when the DB row is absent.
+
+        change: kg-grounding-priority (D4) — files with selected
+        response-stage facts carry ``grounding`` {pair_id, fields}
+        (German label/value list); ungrounded files omit the key."""
         refused_keys = {r["oparlKey"] for r in refused}
+        ground_entries = ground_entries or {}
         files = []
         for f in top_files:
             _, download_url = self._file_text(f["oparlKey"])
-            files.append({
+            entry = {
                 "oparlKey": f["oparlKey"],
                 "index": full_index.get(f["oparlKey"]),
                 "name": f.get("name"),
@@ -855,7 +866,15 @@ class ResultSummarizer:
                 # change: agenda-sibling-documents — provenance for
                 # agenda-block sibling documents (e.g. "TOP 13")
                 "via": f.get("via"),
-            })
+            }
+            ge = ground_entries.get(f["oparlKey"])
+            if ge:
+                entry["grounding"] = {
+                    "pair_id": ge["pair_id"],
+                    "fields": [{"label": label, "value": value}
+                               for label, value in ge["fields"]],
+                }
+            files.append(entry)
         return files
 
     def _parse_refused(self, summary: str, top_files: list[dict]) -> list[dict]:
@@ -880,10 +899,13 @@ class ResultSummarizer:
                     refused.append(entry)
         return refused
 
-    def _footer(self, response: dict) -> str:
+    def _footer(self, response: dict, grounded: int = 0) -> str:
         """Markdown provenance footer: model, endpoint, token usage, and —
         when the endpoint reports them — inference time, energy and
-        emissions. Empty string when nothing is available."""
+        emissions. Empty string when nothing is available.
+
+        kg-grounded-summary: grounded >= 1 extends the footer with the
+        grounding provenance statement (grounding=kg-StatementLayer/pairs=N)."""
         parts: list[str] = []
         model = response.get("model") or self.model
         endpoint = response.get("endpoint") or remote.CHAT_BASE_URL
@@ -911,6 +933,11 @@ class ResultSummarizer:
         if emissions.get("total") is not None:
             unit = {"ugCO2e": "µgCO₂e"}.get(emissions.get("unit", ""), emissions.get("unit", ""))
             parts.append(f"Emissionen: {_fmt_num(emissions['total'])} {unit}".strip())
+
+        # kg-grounded-summary: statement-grounded answers carry their
+        # grounding provenance in the footer (pairs = grounded documents)
+        if grounded:
+            parts.append(f"grounding=kg-StatementLayer/pairs={grounded}")
 
         if not parts:
             return ""
