@@ -163,11 +163,14 @@ def plan_kg_qualifiers(engine: Engine,
     sids = resolve_sids(engine, item_table)
     sid_to_key = {v: k for k, v in sids.items()}
 
+    # change kg-tuning-import: kg_doc_qualifiers is retired to schema
+    # tag_retired — resolve through the schema-aware fallback (public first)
+    qual_name = _legacy_table(engine, qualifier_table).fullname
     with engine.connect() as conn:
         rows = conn.execute(text(
             f"""
             SELECT file_sid, tag, qualifier, confidence
-            FROM {qualifier_table}
+            FROM {qual_name}
             ORDER BY file_sid, tag, confidence DESC, file_sid
             """
         )).all()

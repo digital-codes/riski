@@ -86,14 +86,36 @@ def phase(name: str, cmd: list[str], dry: bool) -> dict:
 
 def pg_baseline() -> dict:
     e = get_engine(readonly=True)
+    # change kg-tuning-import: File_tags_assoc is retired to schema
+    # tag_retired — count from wherever it lives; the readonly role has no
+    # tag_retired privileges, so the fallback reads through the shared engine
+    # (same pattern as src.update.migrateTagLegacy)
     with e.connect() as c:
-        return {
-            "kg_pairs": c.execute(text("SELECT COUNT(*) FROM kg_pairs")).scalar(),
-            "kg_statements": c.execute(text("SELECT COUNT(*) FROM kg_statements")).scalar(),
-            "kg_crosschecks": c.execute(text("SELECT COUNT(*) FROM kg_crosschecks")).scalar(),
-            "kg_tags_assoc_kg_topic": c.execute(
-                text('SELECT COUNT(*) FROM "File_tags_assoc" WHERE scheme = \'kg-topic\'')).scalar(),
-        }
+        in_public = c.execute(text(
+            "SELECT 1 FROM information_schema.tables "
+            "WHERE table_schema = 'public' AND table_name = 'File_tags_assoc'"
+        )).scalar()
+        schema = "public" if in_public else "tag_retired"
+    base = {
+        "kg_pairs": None, "kg_statements": None, "kg_crosschecks": None,
+        "kg_tags_assoc_kg_topic": None,
+    }
+    with e.connect() as c:
+        base["kg_pairs"] = c.execute(text("SELECT COUNT(*) FROM kg_pairs")).scalar()
+        base["kg_statements"] = c.execute(text("SELECT COUNT(*) FROM kg_statements")).scalar()
+        base["kg_crosschecks"] = c.execute(text("SELECT COUNT(*) FROM kg_crosschecks")).scalar()
+    if schema == "public":
+        with e.connect() as c:
+            base["kg_tags_assoc_kg_topic"] = c.execute(
+                text('SELECT COUNT(*) FROM "File_tags_assoc" WHERE scheme = \'kg-topic\'')).scalar()
+    else:
+        from src.db import get_engine as _ge
+
+        with _ge().connect() as c:
+            base["kg_tags_assoc_kg_topic"] = c.execute(
+                text(f'SELECT COUNT(*) FROM "{schema}"."File_tags_assoc" '
+                     "WHERE scheme = 'kg-topic'")).scalar()
+    return base
 
 
 def main() -> int:

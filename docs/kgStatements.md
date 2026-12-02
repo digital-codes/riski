@@ -97,9 +97,15 @@ current checkpoint state and the exact resume command.
 
 | table | contents |
 |---|---|
-| `statements` | stage `request`/`response` per pair (fields JSON), stage `author`, stage `link` |
+| `statements` | stage `request`/`response` per pair (fields JSON), stage `author`, stage `grounding` (folded 15-key facts), stage `link` |
 | `pairs.status` | `identified → statements` after extraction |
 
 Observed: request stage extracts real facts with empty fields where
 absent; response stage is skipped when the pair has no response
 document (structurally rare — 230 verified protocol attachments).
+
+The migrated PG layer keeps these stages in `kg_statements.fields_json`
+(JSONB). The folded per-pair grounding bags additionally materialize as
+one `kg_groundings` record per pair on the next `kgMigrate --apply`
+(re-validated against the grounding-keys vocabulary, anchored at the
+pair's response document; see `docs/kgMigrateKnit.md`).

@@ -240,3 +240,16 @@ scenario, budget at 5):
   _thread_chips; SearchRequest+AskRequest gain `thread`),
   `app/src/components/WorkPage.vue` (thread state, chips sheet,
   "Neues Thema ⟲"), `app/src/api.js` (thread pass-through).
+
+## Tag mirror retirement + gated kg import (2026-12-02, kg-tuning-import)
+
+`kg_tags`/`kg_qualifiers`/`kg_doc_qualifiers` are retired to schema
+`tag_retired` (evidence: `docs/tag_vocabulary.md` — 2,455/2,455
+row-level match, exact 23/9 vocabulary pair sets); the migrator imports
+tags through a verified phase (`verify_tag_counts`) and materializes
+per-pair grounding facts as `kg_groundings` (`verify_grounding_counts`,
+`--skip-grounding` available). The SQLite staging store stays the kg
+tuning landing zone. Pre-retirement snapshot:
+`riski_agentic_2026-12-02_2325-pre-kgmirror-retire.dump`. Full apply
+after retirement: gates green (52,912/52,912 tag keys, `new_rows: 0`),
+`migrateTagLegacy --verify` parity True, `schema.sync check` clean.

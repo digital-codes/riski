@@ -1,27 +1,36 @@
 # kgMigrateKnit — SQLite → PostgreSQL kg migration
 
-> **2026-12-02 update (adopt-rismdl-tag-schema):** tag/qualifier data no
-> longer targets `File_tags_assoc` scheme `kg-topic` — imports write the
-> unified `tag_assignments` store (registry `file-tags` scheme,
-> `TagManager` `store_only=True`); the legacy tag tables are retired to
-> schema `tag_retired` (see `docs/tag_vocabulary.md`). The kg pair/
-> statement layers below are unchanged.
+> **2026-12-02 update (kg-tuning-import):** the tag phase is an
+> explicit, verified import into the unified `tag_assignments` store —
+> `verify_tag_counts` covers the stable-key set (pair-invalid rejects
+> and unresolved documents are counted separately, a coverage deficit
+> fails the run). The `kg_tags`/`kg_qualifiers`/`kg_doc_qualifiers`
+> mirrors are retired to schema `tag_retired` — the migrator creates
+> and writes none of them (evidence:
+> `docs/tag_vocabulary.md`, "kg tag mirror retirement"). A grounding
+> phase materializes the validated per-pair grounding facts as
+> `kg_groundings` records (rismdl-side population of its own
+> `Grounding` table is deferred to the generic-datamodel migration).
+> The kg pair/statement layers below are unchanged.
 
 `src/kg/kgMigrate.py` moves the kg prototype store
 (`results/kg_statements.sqlite`) into `riski_agentic` as the typed
-`kg_*` layer. Change: `kg-postgres-integration`.
+`kg_*` layer. Changes: `kg-postgres-integration`, `kg-tuning-import`.
 
 ## Commands
 
 ```bash
-# dry run (default): planned counts + sid-resolution miss classes, no writes
+# dry run (default): planned counts + sid-resolution miss classes,
+# tag phase profile (distinct keys / unresolved docs / pair-invalid),
+# grounding anchor classes — no writes
 python -m src.kg.kgMigrate
 
-# apply: DDL (idempotent) + imports + verification + cursor bookkeeping
+# apply: DDL (idempotent) + imports + verification gates + cursor
 python -m src.kg.kgMigrate --apply
 
 # partial phases
-python -m src.kg.kgMigrate --apply --skip-tags    # statements pass only
+python -m src.kg.kgMigrate --apply --skip-tags       # statements pass only
+python -m src.kg.kgMigrate --apply --skip-grounding  # no kg_groundings import
 python -m src.kg.kgMigrate --apply --skip-statements
 ```
 
@@ -41,11 +50,21 @@ python -m src.kg.kgMigrate --apply --skip-statements
 * **Statements as JSONB** — strict parse, malformed rows reported (not
   silently coerced); freshness via `kg_statements.updated_at` /
   `kg_pairs.updated_at` + `pipeline_version`.
-* **Tag path via TagManager** — `pgTagMgr._VALID_SOURCES` now includes
-  `sysone` / `llm-kg`; associations carry scheme `kg-topic` with
-  per-row confidence and `*_tags_assoc.updated` freshness timestamps;
-  the partial unique index on `(oparl_key, tag_id, scheme)` makes the
-  upserts possible (review finding 2).
+* **Tag phase (gated import)** — staged `file_tags` rows publish into
+  the unified store via `TagManager(store_only=True, scheme="file-tags")`
+  with write-time registry pair validation (sources `sysone`/`llm-kg`);
+  unresolved documents are skipped and counted, first-wins keeps the
+  stable `(item, concept, scheme)` key, and `verify_tag_counts`
+  measures stable-key coverage after the phase (deficit → run fails).
+  The former kg_* tag mirrors are retired (`tag_retired`). Only
+  `kg_file_meta` (pair/file metadata) remains a direct mirror.
+* **Grounding phase** — `stage='grounding'` facts re-validate against
+  the 15-key grounding-keys vocabulary (invented keys drop with a log
+  entry; empty bags are not imported, counted as failures) and upsert
+  one `kg_groundings` record per pair, anchored at the pair's response
+  document (fallback: first attached document; pair-only key when the
+  anchor cannot resolve). Gate: `verify_grounding_counts` (prepared vs
+  imported + failures).
 * **Retirement** — `deleted=true` sources and sid-resolution misses
   mark pairs `status='retired'`; evidence rows are never deleted.
 

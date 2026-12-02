@@ -79,10 +79,62 @@ Migration lineage: File (106,010 of 106,016 — 6 excluded-junk), Paper
 the `--verify` parity check is schema-aware (falls back to
 `tag_retired`). The unified store holds 125,155 Tag rows; duplicates on
 the stable key: 0; grounded qualifiers: 2,455. Remaining in public:
-`tag_assignments` + `tag_concept_labels` + the compat view; `kg_tags`,
-`kg_qualifiers`, `kg_doc_qualifiers` stay (owned by the
-kg-postgres-store capability — retiring them is a separate spec change);
-the SQLite kg staging store is governed by kg-statement-extraction.
+`tag_assignments` + `tag_concept_labels` + the compat view (plus the kg
+pair layer `kg_pairs`/`kg_statements`/...); the SQLite kg staging store
+is governed by kg-statement-extraction.
+
+## kg tag mirror retirement (2026-12-02, applied — kg-tuning-import)
+
+The three kg tag mirrors were retired to `tag_retired` as a separate
+step (change `kg-tuning-import`) after the row-level mirror
+verification stood as migration evidence:
+
+| Mirror (now `tag_retired.*`) | Rows | Verification |
+|---|---|---|
+| `kg_tags` | 23 | label-set equal to `tag_concept_labels` file-tags labels (23/23, exact) |
+| `kg_qualifiers` | 9 | 9/9 pairs validate against the registry broader links |
+| `kg_doc_qualifiers` | 2,455 | row-level match vs `tag_assignments.qualifier_uri`: 2,455/2,455, 0 differing |
+
+The registry + unified assignment store are the sole tag
+vocabulary/grounding authority; the migrator creates and writes no
+mirror tables (their DDL is retired in `kgMigrate._DDL`), and the tag
+import phase is gated by `verify_tag_counts` (stable-key coverage of
+the staged rows; rejects and unresolved documents counted separately).
+Rollback anchor:
+`/mnt_ai/data/riski/snapshots/riski_agentic_2026-12-02_2325-pre-kgmirror-retire.dump`.
+
+## Store census queries
+
+Reference queries backing the numbers above:
+
+```sql
+-- file-tags label set (mirrors the registry scheme)
+SELECT count(*) FROM tag_concept_labels
+ WHERE uri LIKE 'https://ris-ki.de/ris/file-tags#%';                    -- 23
+
+-- grounding-key labels (referenced scheme)
+SELECT count(*) FROM tag_concept_labels
+ WHERE uri LIKE 'https://ris-ki.de/ris/tag-qualifiers#%';               -- 9
+
+-- unified store: total Tag rows / duplicates on the stable key
+SELECT count(*) FROM tag_assignments WHERE reltype = 'Tag';             -- 125,155
+SELECT count(*) FROM (
+    SELECT from_uid, reltype, concept_uri, scheme_uri,
+           count(*) AS n FROM tag_assignments GROUP BY 1,2,3,4 HAVING count(*) > 1
+) d;                                                                     -- 0
+
+-- grounded qualifiers on Tag rows
+SELECT count(*) FROM tag_assignments
+ WHERE reltype = 'Tag' AND qualifier_uri IS NOT NULL;                    -- 2,455
+
+-- retired mirrors (lineage record)
+SELECT 'kg_tags', count(*) FROM tag_retired.kg_tags                     -- 23
+UNION ALL SELECT 'kg_qualifiers', count(*) FROM tag_retired.kg_qualifiers  -- 9
+UNION ALL SELECT 'kg_doc_qualifiers', count(*) FROM tag_retired.kg_doc_qualifiers; -- 2,455
+
+-- kg grounding records (kg-tuning-import)
+SELECT count(*) FROM kg_groundings;          -- one per imported pair
+```
 
 Facet aggregation (`pgHybridSearch.facets`) reads the store (canonical
 scheme names `paper-types`/`file-tags`); legacy mirrors only serve as
@@ -105,7 +157,9 @@ read-only in code (`TagManager._MIRROR_EXCLUDED`) and are now retired
 4. Parity check: `python -m src.update.migrateTagLegacy --verify`
    (parity = True when every registered tag landed in the compat view;
    schema-aware after retirement).
-5. Retire: `ALTER TABLE public."..." SET SCHEMA tag_retired` (see above).
+5. Retire: `ALTER TABLE public."..." SET SCHEMA tag_retired`
+   (see above; the kg tag mirrors followed on 2026-12-02,
+   `kg-tuning-import` — anchors there).
 
 ## External counterpart fields (documents)
 

@@ -1,5 +1,15 @@
 # Follow-up hand-off: kg staging integration (next session)
 
+> **STATUS 2026-12-02: implemented by change `kg-tuning-import`.** The
+> importer is a gated phase (`verify_tag_counts`), the three kg tag
+> mirrors are retired to `tag_retired` (evidence + census queries:
+> `docs/tag_vocabulary.md`), and grounding facts materialize as
+> `kg_groundings` in `riski_agentic` — scoped to stay self-contained;
+> populating rismdl's own `Grounding` table is deferred to the generic-
+> datamodel migration. Rollback anchor:
+> `riski_agentic_2026-12-02_2325-pre-kgmirror-retire.dump`. The
+> optional hooks below stay open.
+
 Context after `adopt-rismdl-tag-schema` (archived plan: the tag schemas,
 qualifier pairs, and grounded qualifiers now live in the registry +
 unified store; the legacy tag tables are retired to `tag_retired`).
