@@ -166,17 +166,11 @@ _DDL = [
         last_count      INTEGER NOT NULL DEFAULT 0
     )
     """,
-    # tag freshness (interplay analysis 2026-11-19)
-    'ALTER TABLE "File_tags_assoc" ADD COLUMN IF NOT EXISTS updated TIMESTAMPTZ',
-    'ALTER TABLE "Paper_tags_assoc" ADD COLUMN IF NOT EXISTS updated TIMESTAMPTZ',
-    'ALTER TABLE "AgendaItem_tags_assoc" ADD COLUMN IF NOT EXISTS updated TIMESTAMPTZ',
-    # partial unique index enabling associative upserts (review finding 2)
-    "CREATE UNIQUE INDEX IF NOT EXISTS file_tags_assoc_uq "
-    'ON "File_tags_assoc" (oparl_key, tag_id, scheme) WHERE scheme IS NOT NULL',
-    "CREATE UNIQUE INDEX IF NOT EXISTS paper_tags_assoc_uq "
-    'ON "Paper_tags_assoc" (oparl_key, tag_id, scheme) WHERE scheme IS NOT NULL',
-    "CREATE UNIQUE INDEX IF NOT EXISTS agendaitem_tags_assoc_uq "
-    'ON "AgendaItem_tags_assoc" (oparl_key, tag_id, scheme) WHERE scheme IS NOT NULL',
+    # NOTE (change: adopt-rismdl-tag-schema): the tag freshness ALTERs and
+    # partial unique indexes for "File_tags_assoc"/"Paper_tags_assoc"/
+    # "AgendaItem_tags_assoc" are retired with the legacy tag mirrors
+    # (schema tag_retired, 2026-12-02) - the unified tag_assignments store
+    # carries its own uniqueness; DDL for the retired tables must not run.
 ]
 
 
@@ -572,39 +566,47 @@ def import_crosschecks(pg, store: KgStore, counts: dict, versions: dict) -> None
 
 
 def import_tags(pg, store: KgStore, counts: dict, versions: dict) -> None:
-    """Task 2.3: topic tags into the legacy tag system via TagManager.
+    """Task 2.3 + adopt-rismdl-tag-schema: topic tags into the unified
+    assignment store via TagManager (scheme ``file-tags`` = registry
+    scheme; qualifier grounding validated against the registry broader
+    links on write).
 
-    Uses the TagManager single write path (pgTagMgr._VALID_SOURCES
-    extended with kg sources — the migrator depends on that amendment).
+    Per-hit writes preserve each SQLite row's confidence and grounded
+    qualifier; the legacy single-confidence batching is superseded.
     """
     from src.update.pgTagMgr import TagManager
 
     tm = TagManager(item_table="File")
     entries = store.conn.execute(
         """
-        SELECT ft.doc_key AS oparl_key, ft.tag, ft.confidence, ft.provenance
+        SELECT ft.doc_key AS oparl_key, ft.tag, ft.confidence,
+               ft.qualifier, ft.provenance
         FROM file_tags ft ORDER BY ft.doc_key
         """
     ).fetchall()
-    per_doc: dict[str, list[dict]] = {}
-    for e in entries:
-        per_doc.setdefault(e["oparl_key"], []).append(e)
     # vocabulary catalog entries (meta viewport)
     for t in store.tags():
         tm.add_tags_to_catalog([t["tag"]])
     N = 0
-    for oparl_key, hits in per_doc.items():
-        tags = [h["tag"] for h in hits]
-        source = hits[0]["provenance"] or "sysone"
+    REJ = 0
+    for e in entries:
+        source = e["provenance"] or "sysone"
         try:
-            tm.add_tags(oparl_key, tags,
-                        scheme="kg-topic",
-                        source=("llm-kg" if source != "sysone" else "sysone"),
-                        confidence=hits[0]["confidence"])
-            N += len(tags)
+            tm.add_tags(
+                e["oparl_key"], [e["tag"]],
+                scheme="file-tags",
+                source=("llm-kg" if source != "sysone" else "sysone"),
+                confidence=e["confidence"],
+                qualifier=e["qualifier"],
+                store_only=True,
+            )
+            N += 1
         except Exception as exc:  # noqa: BLE001
-            log.warning("tag associate failed for %s: %s", oparl_key, exc)
+            REJ += 1
+            log.warning("tag associate failed for %s: %s",
+                        e["oparl_key"], exc)
     counts["writes"]["kg_tags_assoc"] = N
+    counts["writes"]["kg_qualifiers_rejected"] = REJ
 
     # grounded qualifiers → kg_doc_qualifiers + vocabulary
     for t in store.tags():

@@ -158,7 +158,7 @@ def derive_papertype_tags(engine, dry_run: bool = False, count: Optional[int] = 
             if not dry_run:
                 tm.add_tags(
                     oparl_key, [tag], scheme=DOCUMENT_TYPE_SCHEME,
-                    source="papertype", confidence=1.0,
+                    source="papertype", confidence=1.0, store_only=True,
                 )
             stats["tags"][tag] = stats["tags"].get(tag, 0) + 1
             stats["tagged_items"] += 1
@@ -200,6 +200,7 @@ def derive_name_regex_tags(
                             tm.add_tags(
                                 oparl_key, [tag], scheme=DOCUMENT_TYPE_SCHEME,
                                 source="name-regex", confidence=0.7,
+                                store_only=True,
                             )
                         stats["tags"][tag] = stats["tags"].get(tag, 0) + 1
                         stats["tagged_items"] += 1
@@ -216,8 +217,19 @@ def derive_name_regex_tags(
 
 
 def _candidate_vocabulary() -> list[str]:
-    """Deterministic categories offered to the LLM (union of both vocabularies)."""
-    return sorted(set(AGENDA_GROUP_PATTERNS) | set(FILE_GROUP_PATTERNS))
+    """Deterministic categories offered to the LLM: the registry paper-types
+    allowlist (change: adopt-rismdl-tag-schema). Singular AND plural forms
+    are registered concepts (design D4) and both pass the gate."""
+    from src.schema import concepts_of
+
+    return sorted(c.pref_label for c in concepts_of("paper-types"))
+
+
+def _allowlisted_tags() -> set[str]:
+    """The same allowlist as a set for the post-classification gate."""
+    from src.schema import concepts_of
+
+    return {c.pref_label for c in concepts_of("paper-types")}
 
 
 def _llm_classify(teaser: str, vocabulary: list[str]) -> Optional[str]:
@@ -268,6 +280,7 @@ def derive_llm_tags(
 
     stats = {"scanned": 0, "tagged_items": 0, "already_tagged": 0, "failed": 0, "tags": {}}
     vocabulary = _candidate_vocabulary()
+    allowlist = _allowlisted_tags()
 
     file_tbl = Table("File", MetaData(), autoload_with=engine)
     stmt = (
@@ -310,10 +323,16 @@ def derive_llm_tags(
         if tag is None:
             stats["failed"] += 1
             continue
+        if tag not in allowlist:
+            # registry-gated allowlist: unregistered LLM output is dropped
+            # (historical singletons like Spam/unverstaendlich must not
+            #  become vocabulary rows)
+            stats["rejected_unknown_tags"] = stats.get("rejected_unknown_tags", 0) + 1
+            continue
         if not dry_run:
             tm.add_tags(
                 oparl_key, [tag], scheme=DOCUMENT_TYPE_SCHEME,
-                source="llm", confidence=0.5,
+                source="llm", confidence=0.5, store_only=True,
             )
         stats["tags"][tag] = stats["tags"].get(tag, 0) + 1
         stats["tagged_items"] += 1

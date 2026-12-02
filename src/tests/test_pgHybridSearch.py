@@ -328,7 +328,8 @@ class TestHybridCandidatesIntegration:
         assert "Beschlussvorlage" in f["paperType"]
         assert isinstance(f["years"], list) and f["years"]
         assert f["result"]
-        assert f["tags"].get("document-type", 0) > 0
+        assert f["tags"].get("paper-types", 0) > 0  # canonical registry scheme
+        assert f["tags"].get("file-tags", 0) > 0    # kg topic scheme
 
 
 class _FakeRow:

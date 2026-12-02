@@ -820,19 +820,31 @@ def _facets_uncached(conn) -> Dict[str, Any]:
             .order_by(sa.func.count().desc())
         ).all()
         out["result"] = {r[0]: r[1] for r in rows}
-    # tag counts per scheme (union over item tables)
+    # tag counts per scheme (union over item tables).
+    # change: adopt-rismdl-tag-schema — authoritative source is the unified
+    # assignment store (scheme_label; canonical registry names); the legacy
+    # per-table mirrors remain a fallback for non-retired setups.
     tag_schemes: Dict[str, int] = {}
-    for table in ("Paper", "File", "AgendaItem", "Meeting", "Organization"):
-        assoc = f"{table}_tags_assoc"
-        if not _has_table(conn, assoc):
-            continue
-        tbl = Table(assoc, meta, autoload_with=conn)
-        rows = conn.execute(
-            select(sa.func.coalesce(tbl.c.scheme, "(none)"), sa.func.count(sa.func.distinct(tbl.c.oparl_key)))
-            .group_by(sa.func.coalesce(tbl.c.scheme, "(none)"))
-        ).all()
+    if _has_table(conn, "tag_assignments"):
+        rows = conn.execute(sa.text(
+            "SELECT COALESCE(scheme_label, '(none)'), "
+            "count(DISTINCT from_oparl_key) FROM tag_assignments "
+            "WHERE reltype = 'Tag' GROUP BY 1"
+        )).all()
         for scheme, n in rows:
             tag_schemes[scheme] = tag_schemes.get(scheme, 0) + n
+    if not tag_schemes:
+        for table in ("Paper", "File", "AgendaItem", "Meeting", "Organization"):
+            assoc = f"{table}_tags_assoc"
+            if not _has_table(conn, assoc):
+                continue
+            tbl = Table(assoc, meta, autoload_with=conn)
+            rows = conn.execute(
+                select(sa.func.coalesce(tbl.c.scheme, "(none)"), sa.func.count(sa.func.distinct(tbl.c.oparl_key)))
+                .group_by(sa.func.coalesce(tbl.c.scheme, "(none)"))
+            ).all()
+            for scheme, n in rows:
+                tag_schemes[scheme] = tag_schemes.get(scheme, 0) + n
     out["tags"] = tag_schemes
     # organizations (committee filter): item counts across direct links
     org_counts: Dict[str, int] = {}

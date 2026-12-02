@@ -1,5 +1,12 @@
 # kgMigrateKnit — SQLite → PostgreSQL kg migration
 
+> **2026-12-02 update (adopt-rismdl-tag-schema):** tag/qualifier data no
+> longer targets `File_tags_assoc` scheme `kg-topic` — imports write the
+> unified `tag_assignments` store (registry `file-tags` scheme,
+> `TagManager` `store_only=True`); the legacy tag tables are retired to
+> schema `tag_retired` (see `docs/tag_vocabulary.md`). The kg pair/
+> statement layers below are unchanged.
+
 `src/kg/kgMigrate.py` moves the kg prototype store
 (`results/kg_statements.sqlite`) into `riski_agentic` as the typed
 `kg_*` layer. Change: `kg-postgres-integration`.

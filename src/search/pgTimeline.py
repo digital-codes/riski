@@ -1531,9 +1531,8 @@ def search_stage(
             ftags = {
                 r[0]
                 for r in conn.execute(sa_text_imp(
-                    'SELECT oparl_key FROM "File_tags_assoc" a '
-                    'JOIN "File_tags" t ON t.id = a.tag_id '
-                    'WHERE a.scheme = \'kg-topic\' AND t.tag = :tag'),
+                    'SELECT oparl_key FROM file_tags_assoc_compat '
+                    "WHERE scheme = 'file-tags' AND tag = :tag"),
                     {"tag": topic_focus}).fetchall()
             }
             for c in candidates:

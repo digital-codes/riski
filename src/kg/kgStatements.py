@@ -125,6 +125,77 @@ def texts_for_role(conn: Any, doc_keys: list[str], n_docs: int = 4) -> tuple[str
     return "\n\n".join(texts), ids
 
 
+
+# ---------------------------------------------------------------------------
+# grounding-facts alignment (change: adopt-rismdl-tag-schema)
+# ---------------------------------------------------------------------------
+# rismdl's Grounding.facts contract: ONE facts JSONB per document, keys
+# limited to the closed 15-key grounding-keys vocabulary, confidence
+# inside facts.provenance. The two kg stage bags fold per rismdl's
+# KG_FIELD_TO_KEY mapping (requested_action+planned_action -> action,
+# involved_cost+expected_cost -> cost, ...). request_type stays out (it
+# is the doctype). Values that exist are kept; empties never invent facts.
+
+_GROUNDING_FOLDS: list[tuple[str, tuple[str, ...]]] = [
+    ("topic", ("topic",)),
+    ("audience", ("audience",)),
+    ("author", ("author",)),
+    ("action", ("requested_action", "planned_action")),
+    ("outcome", ("response_type", "result", "outcome_db")),
+    ("actor", ("action_actor", "action_executor")),
+    ("cost", ("involved_cost", "expected_cost")),
+    ("impact", ("expected_benefit", "intended_impact")),
+    ("constraints", ("request_modifications", "dependencies_constraints")),
+    ("start_date", ("start_date",)),
+    ("end_date", ("end_date",)),
+    ("meeting_date", ("meeting_date",)),
+]
+
+_GROUNDING_LIST_FOLDS = [
+    ("source_refs", ("source_refs",)),
+    ("related_documents", ("document_id", "file_names")),
+]
+
+
+def grounding_facts_from_stages(request_clean: dict | None,
+                                response_clean: dict | None,
+                                *,
+                                confidence: float = 0.0) -> dict:
+    """Fold the request/response stage bags into rismdl grounding facts
+    (15-key vocabulary, validated — invented keys dropped with a log
+    NOTICE, matching ``validate_grounding_facts`` semantics)."""
+    from src.schema import validate_grounding_facts
+    import datetime as _dt
+
+    bags = [b for b in (request_clean, response_clean) if b]
+    facts: dict = {}
+    for key, fields in _GROUNDING_FOLDS:
+        values = [str(b.get(f, "") or "") for b in bags for f in fields]
+        values = [v.strip() for v in values if v and v.strip()]
+        if values:
+            facts[key] = " | ".join(dict.fromkeys(values))
+    for key, fields in _GROUNDING_LIST_FOLDS:
+        items: list = []
+        for b in bags:
+            for f in fields:
+                value = b.get(f)
+                if isinstance(value, list):
+                    items.extend(str(v) for v in value if v)
+                elif value:
+                    for chunk in str(value).replace("|", ",").split(","):
+                        if chunk.strip():
+                            items.append(chunk.strip())
+        if items:
+            facts[key] = list(dict.fromkeys(items))
+    facts["provenance"] = {
+        "stage": "kg-statements",
+        "method": "kg-grounding-fold-v1",
+        "confidence": round(confidence, 3),
+        "updated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+    }
+    return validate_grounding_facts(facts, strict=False)
+
+
 class StatementExtractor:
     def __init__(self, remote: KgRemote, model: str = DEFAULT_MODEL):
         self.remote = remote
@@ -350,6 +421,8 @@ def main() -> int:
         author = json.loads(author_row[0])["author"] if author_row else ""
 
         # ---- request stage ------------------------------------------
+        _req_clean: dict | None = None
+        _resp_clean: dict | None = None
         if not args.skip_request:
             req_docs = role_keys["request"] + role_keys["modification"]
             body, ids = texts_for_role(conn, req_docs)
@@ -369,6 +442,7 @@ def main() -> int:
                 clean = extractor.sanitize("request", out, meta)
                 for owned in ("meeting_date", "author", "request_type", "document_id", "file_names"):
                     clean[owned] = meta[owned]  # DB values always win
+                _req_clean = clean
                 store.upsert_statement(
                     pair["pair_key"], "request", None, json.dumps(clean, ensure_ascii=False)
                 )
@@ -398,6 +472,7 @@ def main() -> int:
                         },
                     )
                     clean["meeting_date"] = pair["meeting_date"] or ""
+                    _resp_clean = clean
                     store.upsert_statement(
                         pair["pair_key"], "response", None, json.dumps(clean, ensure_ascii=False)
                     )
@@ -405,6 +480,24 @@ def main() -> int:
                 except Exception as exc:  # noqa: BLE001
                     stats["errors"] += 1
                     log.warning("response extraction failed for %s: %s", pair["pair_key"], exc)
+
+        # ---- grounding-facts emission (change: adopt-rismdl-tag-schema)
+        # one validated facts row per pair (rismdl Grounding.facts contract)
+        if _req_clean is not None or _resp_clean is not None:
+            try:
+                facts = grounding_facts_from_stages(
+                    _req_clean,
+                    _resp_clean,
+                    confidence=pair.get("confidence") or 0.0,
+                )
+                store.upsert_statement(
+                    pair["pair_key"], "grounding", None,
+                    json.dumps(facts, ensure_ascii=False),
+                )
+                stats["grounding_emitted"] = stats.get("grounding_emitted", 0) + 1
+            except Exception as exc:  # noqa: BLE001
+                stats["grounding_errors"] = stats.get("grounding_errors", 0) + 1
+                log.warning("grounding facts failed for %s: %s", pair["pair_key"], exc)
 
         # ---- inline cross-check (design D12; user 2026-11-18: verify
         # every pair as we go, don't defer the verdicts) --------------

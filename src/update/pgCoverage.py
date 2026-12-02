@@ -95,6 +95,26 @@ def coverage(engine, item_tables=ITEM_TABLES) -> dict:
                     ).all()
                     entry["layers"]["tags"]["by_scheme"] = {k: v for k, v in schemes}
 
+            # unified assignment store breakdown (adoptive: scheme label +
+            # registry scheme URI; change: adopt-rismdl-tag-schema)
+            if "tag_assignments" in tables:
+                store_schemes = conn.execute(
+                    sa.text(
+                        "SELECT COALESCE(scheme_label, '(none)'), "
+                        "COALESCE(scheme_uri, '(none)'), count(DISTINCT from_oparl_key) "
+                        "FROM tag_assignments "
+                        "WHERE reltype = 'Tag' AND from_uid LIKE :pfx "
+                        "GROUP BY 1, 2 ORDER BY 3 DESC"
+                    ),
+                    {"pfx": f"{t}_%"},
+                ).all()
+                entry["layers"]["tags_store"] = {
+                    "by_scheme": {
+                        f"{label} [{uri}]": n for label, uri, n in store_schemes
+                    },
+                    "tagged_items": sum(n for _, _, n in store_schemes),
+                }
+
             report[t] = entry
     return report
 
@@ -113,6 +133,10 @@ def _print(report: dict) -> None:
                       f"({data['pct']}%{suffix})")
             elif layer == "tags":
                 print(f"  {'tags':20s} {data['tagged_items']:>8}  ({data['pct']}%)")
+                for scheme, n in data.get("by_scheme", {}).items():
+                    print(f"    scheme {scheme:22s} {n:>8}")
+            elif layer == "tags_store":
+                print(f"  {'tags (store)':20s} {data['tagged_items']:>8}")
                 for scheme, n in data.get("by_scheme", {}).items():
                     print(f"    scheme {scheme:22s} {n:>8}")
 

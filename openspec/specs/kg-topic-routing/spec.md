@@ -10,7 +10,7 @@ The intent router SHALL derive a topic focus for `search_topic` and `ask_decisio
 
 #### Scenario: Topic derived for a decision question
 - **WHEN** the query "wann wurde über die Straßenbahnlinie 1 verhandelt" embeds closest to the `Mobility` topic (score ≥ threshold)
-- **THEN** the topic focus is `Mobility` and the retrieval joins `File_tags_assoc` (scheme `kg-topic`, tag `Mobility`) to boost documents carrying that tag
+- **THEN** the topic focus is `Mobility` and the retrieval joins the tag assignment path (compatibility view or unified assignment store, file-tags scheme, tag `Mobility`) to boost documents carrying that tag
 
 #### Scenario: No topic above threshold
 - **WHEN** the query "was macht der Gemeinderat" does not match any topic ≥ threshold

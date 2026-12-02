@@ -37,3 +37,30 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "integration" in item.keywords:
             item.add_marker(skip)
+
+
+def pytest_sessionfinish(session, exitstatus):
+    """Remove tag-assignment test artifacts (change: adopt-rismdl-tag-schema).
+
+    The unified store is global and outlives the per-test tables the
+    legacy suites drop; test-scoped uids are purged at session end so
+    production data stays unpolluted.
+    """
+    try:
+        from sqlalchemy import text
+        import src.db as _db
+
+        eng = _db.get_engine()
+        with eng.begin() as conn:
+            conn.execute(text(
+                "DELETE FROM tag_assignments WHERE from_uid LIKE 'test%'"))
+            conn.execute(text(
+                "DELETE FROM tag_concept_labels WHERE uri LIKE '%#Test%'"
+                " OR uri IN (SELECT uri FROM tag_concept_labels l"
+                "  WHERE NOT EXISTS (SELECT 1 FROM tag_assignments a"
+                "   WHERE a.concept_uri = l.uri)"
+                "   AND NOT EXISTS (SELECT 1 FROM tag_assignments a"
+                "   WHERE a.qualifier_uri = l.uri))"))
+        eng.dispose()
+    except Exception:
+        pass  # no database in pure-unit environments

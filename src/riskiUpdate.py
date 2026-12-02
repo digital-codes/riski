@@ -392,8 +392,8 @@ def _stage_defs(ledger: StageLedger) -> Dict[str, Dict[str, Any]]:
         "tags": {
             "candidates": files_with_content,
             "check": lambda key: _db_scalar(
-                'SELECT count(*) > 0 FROM "File_tags_assoc" WHERE srcSid = '
-                '(SELECT sid FROM "File" WHERE "oparlKey" = :k)', key, engine),
+                'SELECT count(*) > 0 FROM file_tags_assoc_compat WHERE oparl_key = :k',
+                key, engine),
         },
     }
 

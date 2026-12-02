@@ -4,6 +4,14 @@
 analysis of both databases as requested. Status: proposal — no code
 written yet.*
 
+> **Superseded in part (2026-12-02, adopt-rismdl-tag-schema):** the
+> `kg-topic`/`File_tags_assoc` tag transport described in sections below
+> was replaced by the unified `tag_assignments` store (registry
+> `file-tags` scheme); the legacy tag tables are retired to schema
+> `tag_retired` (`docs/tag_vocabulary.md`). Pair/statement/roles
+> content is unaffected — see `docs/kgMigrateKnit.md` and the
+> `kg-postgres-store` capability.
+
 ---
 
 ## 0. TL;DR

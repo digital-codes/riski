@@ -2,16 +2,18 @@
 
 The schema identifier ``https://ris-ki.de/ris/file-tags`` is an opaque
 namespace (no content served — verified 2026-11-17: 404/403 on all
-paths), so the tag descriptions are authored here from
-docs/kg_building.md's tag list plus domain knowledge, in German. The
-seed does two things on one run:
+paths), so the tag descriptions are authored in the local registry
+(``src/schema/registry.py``, change: adopt-rismdl-tag-schema) as SKOS
+concepts. The seed does two things on one run:
 
 1. writes/updates ``config/kg_vocabulary.yaml`` section ``file_tags``
-   (single source of truth for the later stages)
+   FROM the registry (registry = source of truth, yaml = derived
+   extract for the extraction pipeline)
 2. seeds the SQLite ``tags`` table
 
-When the ris-ki schema becomes reachable, replace the ``TAGS`` dict —
-the pipeline (kgTagSystemOne) picks the table up unchanged.
+Qualifier definitions live in the registry ``tag-qualifiers`` scheme
+and reach the extractors via ``config/kg_vocabulary.yaml`` section
+``qualifiers`` (synced by ``src.kg.kgVocab`` consumers).
 
 Usage::
 
@@ -32,190 +34,30 @@ import textwrap
 from src.kg.kgStore import KgStore
 from src.kg.kgStatus import StatusTicker
 from src.kg.kgVocab import DEFAULT_PATH
+from src.schema import concepts_of
 
-# tag → German description used as the classification anchor (spec:
-# tag-table-first). Qualifier hints describe sub-distinctions the tag
-# supports (careful: "Sanierung" means reconstruction, NOT maintenance).
-TAGS: dict[str, dict[str, str | None]] = {
-    "Mobility": {
-        "description": (
-            "Verkehr und Mobilität: ÖPNV, Straßenbahn, Buslinien, "
-            "Fahrradverkehr, Fußverkehr, Verkehrsberuhigung, "
-            "Verkehrsmanagement und neue Mobilitätsangebote."
-        ),
-        "qualifier_hint": None,
-    },
-    "Economy": {
-        "description": (
-            "Wirtschaftsförderung, lokale Unternehmen, Handel, "
-            "Gewerbe, Handwerk, Tourismus und Standortentwicklung."
-        ),
-        "qualifier_hint": None,
-    },
-    "Climate": {
-        "description": (
-            "Klimaschutz und Klimaanpassung: CO2-Minderung, "
-            "Klimawandelfolgen, Hitzevorsorge, kommunale "
-            "Klimakonzepte."
-        ),
-        "qualifier_hint": None,
-    },
-    "Population": {
-        "description": (
-            "Bevölkerung und Einwohnerentwicklung: Zuzug, "
-            "Demografie und Einwohnerstatistik der Stadtgesellschaft."
-        ),
-        "qualifier_hint": None,
-    },
-    "Science": {
-        "description": (
-            "Wissenschaft und Forschung: Hochschulen, "
-            "Forschungseinrichtungen, Studienplätze und "
-            "Technologietransfer."
-        ),
-        "qualifier_hint": None,
-    },
-    "Education": {
-        "description": (
-            "Allgemeine Bildungs- und Schulthemen: Schulen, Schulbau "
-            "oder -sanierung, schulische Angebote, "
-            "Erwachsenenbildung (ohne Kita - siehe Childcare)."
-        ),
-        "qualifier_hint": None,
-    },
-    "Culture": {
-        "description": (
-            "Kultur und Kulturveranstaltungen: Museen, Theater, "
-            "Denkmalschutz und -pflege, Kulturförderung "
-            "(zugehörige Bauvorhaben auch unter Building "
-            "Construction)."
-        ),
-        "qualifier_hint": None,
-    },
-    "Politics": {
-        "description": (
-            "Politische Verfahren des Gemeinderats: Anträge, "
-            "Wahlen von Beigeordneten, Sitzungen, Gremien- und "
-            "Organisationsfragen, Beschlussverfahren."
-        ),
-        "qualifier_hint": None,
-    },
-    "Energy": {
-        "description": (
-            "Energie: Wärme- und Stromversorgung, Fernwärme, "
-            "erneuerbare Energien (Solar- und Windkraft), "
-            "Effizienzkonzepte und kommunale Energiekonzepte."
-        ),
-        "qualifier_hint": None,
-    },
-    "Health": {
-        "description": (
-            "Gesundheit: Krankenhäuser, ärztliche Versorgung, "
-            "Sucht- und Drogenhilfe, psychische Gesundheit, "
-            "Gesundheitsschutz und Hygiene."
-        ),
-        "qualifier_hint": None,
-    },
-    "Building Construction": {
-        "description": (
-            "Hochbau und bauliche Anlagen: Neubau, Sanierung, "
-            "Erweiterung und Rückbau von Gebäuden und kommunalen "
-            "Einrichtungen. Achtung: 'Sanierung' heißt im Deutschen "
-            "reconstruction, nicht maintenance."
-        ),
-        "qualifier_hint": "Neubau | Sanierung (reconstruction) | Erweiterung | Rückbau",
-    },
-    "Housing": {
-        "description": (
-            "Wohnen: Wohnungsbau, Wohnungswirtschaft, "
-            "Mietspiegel- und Mietthemen, Wohnungslosenhilfe."
-        ),
-        "qualifier_hint": None,
-    },
-    "Road construction": {
-        "description": (
-            "Straßenbau und Straßenraum: Neubau, Sanierung, "
-            "Erweiterung, Rückbau und Instandsetzung von Straßen, "
-            "Plätzen, Wegen und Radwegen."
-        ),
-        "qualifier_hint": "Neubau | Sanierung (reconstruction) | Erweiterung | Ausbau | Rückbau",
-    },
-    "city development": {
-        "description": (
-            "Stadtentwicklung: Bebauungspläne, Planverfahren, "
-            "Quartiersentwicklung, Städtebauförderung und "
-            "Stadtteilmanagement."
-        ),
-        "qualifier_hint": None,
-    },
-    "smart city": {
-        "description": (
-            "Smart City: Digitale Infrastruktur, "
-            "Digitalisierungsprojekte, Datenplattformen und "
-            "digitale Teilhabe (daneben oft Politics)."
-        ),
-        "qualifier_hint": None,
-    },
-    "Social": {
-        "description": (
-            "Soziales: Sozialarbeit, Sozialleistungen, "
-            "Wohnungslosenhilfe, Migrations- und Fluchtservices, "
-            "Jugendhilfe (ohne Kita - eigener Tag Childcare)."
-        ),
-        "qualifier_hint": None,
-    },
-    "Childcare": {
-        "description": (
-            "Kindertagesbetreuung: Kita-Plätze, Kita-Bau und "
-            "-sanierung sowie Betreuungsqualität."
-        ),
-        "qualifier_hint": None,
-    },
-    "Seniors": {
-        "description": (
-            "Senioren: Altenhilfe, Pflege, Seniorenangebote, "
-            "Seniorenvertretung und Angebote für Ältere."
-        ),
-        "qualifier_hint": None,
-    },
-    "Sport": {
-        "description": (
-            "Sport: Sportstätten, Sportangebote, Vereins- und "
-            "Breitensportförderung (Bauvorhaben zusätzlich "
-            "Building Construction)."
-        ),
-        "qualifier_hint": None,
-    },
-    "Funding": {
-        "description": (
-            "Förderung und Zuwendungen: Förderprogramme, Mittel "
-            "von Bund, Land, EU oder privaten Drittmittelgebern, "
-            "Zuschüsse."
-        ),
-        "qualifier_hint": None,
-    },
-    "Volunteering": {
-        "description": (
-            "Ehrenamt: Vereine, bürgerschaftliches Engagement, "
-            "Projektförderung aus Bürgerinitiativen."
-        ),
-        "qualifier_hint": None,
-    },
-    "Elections": {
-        "description": (
-            "Wahlen: Kommunal-, Bundestags- oder Landtagswahlen, "
-            "Wahlorgane und Wahlgänge, Wahllokale und Wahlrecht."
-        ),
-        "qualifier_hint": None,
-    },
-    "Work/Labour": {
-        "description": (
-            "Arbeit: Arbeitsförderung, Jobcenter, Stellen der "
-            "Stadtverwaltung, Aus- und Weiterbildung, Arbeitsrecht."
-        ),
-        "qualifier_hint": None,
-    },
+# Qualifier hints describe sub-distinctions the tag supports (careful:
+# "Sanierung" means reconstruction, NOT maintenance) — authored prompt
+# annotations keyed on tag; the tag/qualifier definitions themselves
+# come from the registry.
+_QUALIFIER_HINTS: dict[str, str | None] = {
+    "Building Construction": "Neubau | Sanierung (reconstruction) | Erweiterung | Rückbau",
+    "Road construction": "Neubau | Sanierung (reconstruction) | Erweiterung | Ausbau | Rückbau",
 }
+
+
+def _tags_from_registry() -> dict[str, dict[str, str | None]]:
+    """Build the tag spec dict from the registry file-tags concepts."""
+    return {
+        c.pref_label: {
+            "description": c.definition,
+            "qualifier_hint": _QUALIFIER_HINTS.get(c.pref_label),
+        }
+        for c in concepts_of("file-tags")
+    }
+
+
+TAGS: dict[str, dict[str, str | None]] = _tags_from_registry()
 
 
 def seed(store: KgStore | None = None, yaml_path: str | None = None) -> int:

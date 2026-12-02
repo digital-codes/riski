@@ -78,7 +78,7 @@ Run manually per stage; resumable; each stage skips already-done items.
 
 | Module | Purpose | Maturity |
 |---|---|---|
-| `src/kg/kgQueries.py` | Read access to `kg_*` PG layer for the app: `statements_for_papers` (grounding), `related_by_tags` (≥ 2 shared kg-topic tags), `topic_focus_for_query`; grounded content is the **response stage only** (kg-grounding-priority) and informative pairs are filtered out at read time | stable |
+| `src/kg/kgQueries.py` | Read access to `kg_*` PG layer for the app: `statements_for_papers` (grounding), `related_by_tags` (≥ 2 shared file-tags), `topic_focus_for_query`; grounded content is the **response stage only** (kg-grounding-priority) and informative pairs are filtered out at read time. Tag reads go through `file_tags_assoc_compat` (scheme `file-tags`) since adopt-rismdl-tag-schema | stable |
 | `src/kg/kgFollowups.py` | Sealed-state conversation tokens (HMAC), thread bookkeeping (`new_thread`/`advance_thread`/`effective_query`), LLM follow-up question generation (grounded in response statements only) | stable, live |
 | `src/kg/kgRemote.py` | Ollama/cloud model client for the kg pipeline (extraction side) | production for extraction only |
 | `src/search/apiServer.py` | kg enrichment hooks: `_kg_enrich` (related + followups + clarification) in `/search` and `/ask`; `/followup` endpoint; thread turns/chips | stable |
@@ -138,10 +138,12 @@ Instead:
    This is the one operationally sensitive part of the design
    (`docs/kgMigrateKnit.md`: "critical while the SQLite bulk keeps
    appending").
-5. **Tag integration** — migrated kg topics land in the *existing* tag
-   tables (`File_tags` scheme `kg-topic`, sources `sysone`/`llm-kg`
-   registered in `src/update/pgTagMgr.py`'s `_VALID_SOURCES`, no DDL).
-   Re-classification must `DELETE` the `kg-topic` scheme rows first
+5. **Tag integration** — migrated kg topics land in the unified
+   assignment store `tag_assignments` (registry `file-tags` scheme,
+   sources `sysone`/`llm-kg` in `_VALID_SOURCES`, no DDL; legacy tag
+   tables are frozen read-only and retired to schema `tag_retired`,
+   change: adopt-rismdl-tag-schema). Re-classification must `DELETE`
+   the `file-tags` scheme assignment rows first
    (`docs/kg-tag-interplay-analysis.md`).
 
 ## 5. API-path integration (what /search, /ask, /followup see)
@@ -151,7 +153,7 @@ sealed-stateless (no server-side conversation table).
 
 | Endpoint | kg participation |
 |---|---|
-| `POST /search` / `POST /ask` | `_kg_enrich`: `related_by_tags` documents, `generate_followups` (only for follow-up turns), clarification mode (short + multi-cluster query → cluster chips, sealed state), 5 kg-topic chips on under-specified requests; topic-focus boost inside recall (×1.2 on `kg-topic`-tagged files). Gremium slot options are *not* kg (they query OParl tables directly). |
+| `POST /search` / `POST /ask` | `_kg_enrich`: `related_by_tags` documents, `generate_followups` (only for follow-up turns), clarification mode (short + multi-cluster query → cluster chips, sealed state), 5 kg-topic chips on under-specified requests; topic-focus boost inside recall (×1.2 on `file-tags`-tagged files). Gremium slot options are *not* kg (they query OParl tables directly). |
 | `POST /followup` | Open sealed state (tamper→400, expiry→fresh), thread follow-up semantics, statements of prior top-docs as grounding, related docs, fresh follow-ups, re-sealed token |
 | `POST /summarize` | Statement-grounded prompt per grounded document ("Extrahierte Fakten" blocks; flagged fields excluded unless `__unsicher`) + `grounding=kg-StatementLayer/pairs=N` in the provenance footer when ≥ 1 doc grounded |
 | `POST /timeline`, `POST /graph` | **Not kg** — built from OParl association tables (`pgTimeline.graph_stage`); kg only touches candidate *scoring* upstream |

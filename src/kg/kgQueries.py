@@ -132,21 +132,20 @@ def related_by_tags(
         rows = c.execute(text(
             """
             WITH my_tags AS (
-                SELECT a2.tag_id, MAX(a2.confidence) AS conf, MAX(t2.tag) AS tag_name
-                FROM "File_tags_assoc" a2
-                JOIN "File_tags" t2 ON t2.id = a2.tag_id
-                WHERE a2.oparl_key = ANY(:keys) AND a2.scheme = 'kg-topic'
-                GROUP BY a2.tag_id
+                SELECT a2.tag, MAX(a2.confidence) AS conf
+                FROM file_tags_assoc_compat a2
+                WHERE a2.oparl_key = ANY(:keys) AND a2.scheme = 'file-tags'
+                GROUP BY a2.tag
             )
             SELECT a.oparl_key,
-                   COUNT(DISTINCT a.tag_id) AS shared,
+                   COUNT(DISTINCT a.tag) AS shared,
                    SUM(1 + COALESCE(my_tags.conf, 0.5)) AS score,
-                   array_agg(DISTINCT my_tags.tag_name) AS shared_names
-            FROM "File_tags_assoc" a
-            JOIN my_tags ON my_tags.tag_id = a.tag_id
-            WHERE a.oparl_key != ALL(:keys) AND a.scheme = 'kg-topic'
+                   array_agg(DISTINCT my_tags.tag) AS shared_names
+            FROM file_tags_assoc_compat a
+            JOIN my_tags ON my_tags.tag = a.tag
+            WHERE a.oparl_key != ALL(:keys) AND a.scheme = 'file-tags'
             GROUP BY a.oparl_key
-            HAVING COUNT(DISTINCT a.tag_id) >= :min_shared
+            HAVING COUNT(DISTINCT a.tag) >= :min_shared
             ORDER BY score DESC
             LIMIT :limit
             """), {"keys": keys, "min_shared": min_shared, "limit": limit}).fetchall()
