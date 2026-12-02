@@ -80,16 +80,11 @@ def _rules() -> List[RewriteRule]:
     return _RULES
 
 
-def rewrite_query(
-    text: str, rules: Optional[List[RewriteRule]] = None,
+def _rewrite_plain(
+    text: str, active: List[RewriteRule],
 ) -> Tuple[str, List[Tuple[str, int, int]]]:
-    """Rewrite person-addressing patterns; returns (new_text, matches)
-    where matches are (rule_id, start, end) in the ORIGINAL text. Applied
-    once per invocation; safe to call again (idempotent)."""
-    active = rules if rules is not None else _rules()
+    """Single-pass rewrite core (original offsets relative to *text*)."""
     matches: List[Tuple[str, int, int]] = []
-    if not text:
-        return text, matches
     out = text
     shift = 0
     for rule in active:
@@ -100,6 +95,53 @@ def rewrite_query(
             shift += len(rep) - ((m.end() - m.start()))
             matches.append((rule.id, s, s + len(rep)))
     return out, matches
+
+
+def rewrite_query(
+    text: str, rules: Optional[List[RewriteRule]] = None,
+) -> Tuple[str, List[Tuple[str, int, int]]]:
+    """Rewrite person-addressing patterns; returns (new_text, matches)
+    where matches are (rule_id, start, end). Applied once per invocation;
+    safe to call again (idempotent).
+
+    change: quoted-phrase-search — quoted spans are literal user terms:
+    the query is split at the quoted spans (a quoted span = opening quote,
+    content, closing quote — kept as one verbatim piece) and only the
+    unquoted text between them is rewritten; a pattern can therefore never
+    splice into a phrase. Match log positions are per-segment
+    (segment offset + rewritten position) — pattern-id + offsets only,
+    as before."""
+    active = rules if rules is not None else _rules()
+    matches: List[Tuple[str, int, int]] = []
+    if not text:
+        return text, matches
+    from src.search.queryPhrase import QUOTE, split_quoted
+    spans = split_quoted(text, strict=False).spans if QUOTE in text else []
+    if not spans:
+        return _rewrite_plain(text, active)
+
+    pieces: List[str] = []
+    cursor = 0
+    for a, b in spans:
+        seg = text[cursor:a]  # unquoted text incl. the opening quote at a-1
+        if seg:
+            seg_new, seg_matches = _rewrite_plain(seg, active)
+            pieces.append(seg_new)
+            matches.extend(
+                (rid, cursor + s, cursor + e) for rid, s, e in seg_matches)
+        else:
+            pieces.append(seg)
+        pieces.append(text[a:b])  # span content incl. both quotes, verbatim
+        cursor = b
+    tail = text[cursor:]  # trailing text incl. the last closing quote
+    if tail:
+        tail_new, tail_matches = _rewrite_plain(tail, active)
+        pieces.append(tail_new)
+        matches.extend(
+            (rid, cursor + s, cursor + e) for rid, s, e in tail_matches)
+    else:
+        pieces.append(tail)
+    return "".join(pieces), matches
 
 
 def rewrite_and_log(

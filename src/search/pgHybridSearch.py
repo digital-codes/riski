@@ -6,6 +6,18 @@ Combines three candidate signals over the OParl tables:
   Vn = name vectors from `{item}_name_vecs` (pgvector cosine)
   Vc = content vectors from `contentEmbeddings` (pgvector cosine, File only)
 
+Quoted spans in the query (change: quoted-phrase-search, "die Anstoß")
+add phrase-scoped candidates to the lexical slot: names (every table) and
+— for the File table — stored TEXT that contains the phrase verbatim
+(ILIKE, wildcard-escaped, trgm-GIN-indexed on File_chunks.text by
+phrase-recall-chunk-text). Name hits score by pg_trgm `word_similarity`
+(≈1 for verbatim containment); body-text hits normalize at lexical 1.0
+(containment IS the guarantee) with newest-meeting-date tie-break, carry
+`phrase_match` + shortest-containing-chunk (`phrase_chunk`) provenance
+(refine input) and full lexical override participation. Kill switch
+`RISKI_PHRASE_RECALL=0`; parser/rules in `src/search/queryPhrase.py`
+(prompt-facing surfaces always receive the quote-free form).
+
 Signals are fused per item table by **weighted fusion** (change:
 fix-hybrid-search-ranking) and then handed to the reranker (pgTimeline),
 which remains the final ranking step — note: reranking is currently
@@ -73,6 +85,11 @@ import os
 RRF_K = 60
 DEFAULT_CANDIDATES_PER_SIGNAL = 50
 LEXICAL_SIMILARITY_THRESHOLD = 0.30
+# Quoted-phrase body-text containment score (change: phrase-recall-chunk-
+# text): verbatim hits normalize at the top of the lexical scale —
+# word_similarity(saturating) against chunks cannot discriminate, and the
+# containment IS the guarantee.
+_PHRASE_CONTAINMENT_SCORE = 1.0
 
 # table -> (name column, date column) used for lexical recall and year filters
 TABLE_NAME_COL = {
@@ -252,6 +269,138 @@ def lexical_candidates(
     # connections (change: api-latency-optimization, parity requirement)
     stmt = stmt.order_by(sa.desc("sim"), sa.asc(tbl.c.oparlKey)).limit(limit)
     return [(row.oparlKey, row[1], float(row.sim)) for row in conn.execute(stmt)]
+
+
+# ----------------------------------------------------------------------
+# Quoted-phrase candidates (change: quoted-phrase-search)
+# ----------------------------------------------------------------------
+def phrase_recall_enabled() -> bool:
+    """Kill switch for quoted-phrase recall (change: quoted-phrase-search).
+    Default ON; ``RISKI_PHRASE_RECALL=0`` treats quoted spans as plain text
+    (pre-change behaviour — the sanitizer still accepts the quote char)."""
+    return os.getenv("RISKI_PHRASE_RECALL", "1").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
+def _ilike_escape(phrase: str) -> str:
+    """Escape LIKE/ILIKE wildcards inside a phrase parameter (backslash is
+    the LIKE default escape character)."""
+    return (phrase.replace("\\", "\\\\")
+                  .replace("%", "\\%")
+                  .replace("_", "\\_"))
+
+
+@timed
+def phrase_candidates(
+    conn,
+    phrases: Sequence[str],
+    tbl,
+    limit: int = DEFAULT_CANDIDATES_PER_SIGNAL,
+    extra_where: Optional[List] = None,
+) -> List[Tuple[str, str, float, str, Optional[int]]]:
+    """Quoted-phrase candidates: names / stored text that CONTAIN the phrase.
+
+    ``phrases`` are the parsed quoted spans (raw text, whitespace-normalized)
+    — compared case-insensitively as contiguous substrings, exempt from
+    stop-term stripping (the user explicitly marked the words as one term;
+    design D2). Matching is driven by ILIKE — the trgm-GIN-accelerated
+    indexed containment semantics a user's manual ``ILIKE '%phrase%'``
+    probe reproduces.
+
+    Two arms (change: phrase-recall-chunk-text):
+
+    - **name arm** (every table): the name column contains the phrase,
+      scored by ``word_similarity`` (tightest extent wins).
+    - **body-text arm** (File only): ``File_chunks.text`` contains the
+      phrase — the primary surface for exact terms in protocols/Anträge
+      whose file names don't mention them. Scored as a verbatim hit
+      (``_PHRASE_CONTAINMENT_SCORE``: word_similarity saturates against
+      long chunks and cannot discriminate). Best chunk = shortest
+      containing chunk (tie → lowest ``chunk_index``), carried as
+      provenance and reused by the summary refine.
+
+    Returns ``(oparlKey, name, score, phrase, phrase_chunk)`` ordered by
+    descending score; the FINAL tie-break is newest attached-meeting date
+    first, then ``oparlKey`` (location-intent broad-hit convention). The
+    score flows into the lexical fusion slot, so weighting/override
+    mechanics are shared with the lexical signal."""
+    if not phrases or not phrase_recall_enabled():
+        return []
+    name_col = getattr(tbl.c, TABLE_NAME_COL[tbl.name])
+    date_col = getattr(tbl.c, TABLE_DATE_COL[tbl.name]).label("date")
+    rows: List[Tuple[float, Any, str, str, str, Optional[int]]] = []
+
+    # name arm (entity names — Paper/AgendaItem/Meeting/File titles)
+    for phrase in phrases:
+        wsim = sa.func.word_similarity(
+            sa.func.lower(phrase), sa.func.lower(name_col))
+        stmt = (
+            select(tbl.c.oparlKey, name_col, date_col, wsim.label("sim"))
+            .where(name_col.ilike(f"%{_ilike_escape(phrase)}%"))
+        )
+        for f in extra_where or []:
+            stmt = stmt.where(f)
+        stmt = (stmt.order_by(sa.desc("sim"), sa.asc(tbl.c.oparlKey))
+                    .limit(limit))
+        for row in conn.execute(stmt):
+            rows.append((float(row.sim), row.date, row.oparlKey, row[1],
+                         phrase, None))
+
+    # body-text arm (change: phrase-recall-chunk-text) — File chunks carry
+    # the phrase verbatim where names don't ("die Anstoß" case: 19 files)
+    if tbl.name == "File":
+        chunks = Table("File_chunks", MetaData(), autoload_with=conn)
+        clen = sa.func.char_length(chunks.c.text)
+        for phrase in phrases:
+            inner = (
+                select(tbl.c.oparlKey, tbl.c.name, date_col,
+                       chunks.c.chunk_index.label("chunk_index"))
+                .select_from(tbl.join(chunks, chunks.c.file_sid == tbl.c.sid))
+                .where(chunks.c.text.ilike(f"%{_ilike_escape(phrase)}%"))
+            )
+            for f in extra_where or []:
+                inner = inner.where(f)
+            # best chunk per file: shortest containing chunk, tie on index;
+            # then newest attached-meeting date first (broad-hit convention)
+            inner = (
+                inner.order_by(tbl.c.oparlKey, clen.asc(),
+                               chunks.c.chunk_index.asc())
+                .distinct(tbl.c.oparlKey)
+            ).subquery()
+            outer = (
+                select(inner.c.oparlKey, inner.c.name, inner.c.date,
+                       inner.c.chunk_index)
+                .order_by(sa.desc(inner.c.date), sa.asc(inner.c.oparlKey))
+                .limit(limit)
+            )
+            for row in conn.execute(outer):
+                rows.append((_PHRASE_CONTAINMENT_SCORE, row.date,
+                             row.oparlKey, row[1], phrase,
+                             int(row.chunk_index)))
+
+    def _date_ts(d) -> float:
+        try:
+            return d.timestamp() if d is not None else 0.0
+        except Exception:  # pragma: no cover - date objects lack .timestamp
+            return 0.0
+
+    def _sortkey(r):
+        return (-r[0], -_date_ts(r[1]), r[2])
+
+    # dedup across phrases/arms: keep the best row per key (score desc,
+    # newest date, key); at full equality prefer the row carrying chunk
+    # provenance (containment in body text beats a bare name hit)
+    best: Dict[str, Any] = {}
+    for r in rows:
+        k = r[2]
+        cur = best.get(k)
+        if cur is None or _sortkey(r) < _sortkey(cur) or (
+                _sortkey(r) == _sortkey(cur) and r[5] is not None
+                and cur[5] is None):
+            best[k] = r
+    final = sorted(best.values(), key=_sortkey)
+    return [(k, n, s, p, ch) for s, _d, k, n, p, ch in final]
 
 
 @timed
@@ -795,15 +944,18 @@ def _search_weights() -> Optional[List[float]]:
 
 def _table_recall(conn, table, query, nv_embedding, query_embedding,
                   per_signal, parsed, stop_terms,
-                  use_lexical, use_name_vecs, use_content):
+                  use_lexical, use_name_vecs, use_content,
+                  phrases: Sequence[str] = ()):
     """Per-table recall task: own connection, filters, signals, fusion and
     provenance assembly. Returns (table, fused, required, lex, nv, vc,
-    nv_dist, vc_dist, names) or raises."""
+    nv_dist, vc_dist, names, phrase_map, phrase_chunk_map) or raises."""
     tbl = Table(table, MetaData(), autoload_with=conn)
     extra, required = build_candidate_filters(tbl, parsed, conn)
 
     lex: List[str] = []
     lex_sim: Dict[str, float] = {}
+    phrase_map: Dict[str, str] = {}
+    phrase_chunk_map: Dict[str, int] = {}
     if use_lexical:
         with timed_block(f"hybrid.lexical[{table}]"):
             triples = lexical_candidates(
@@ -811,6 +963,19 @@ def _table_recall(conn, table, query, nv_embedding, query_embedding,
                 stop_terms=stop_terms)
             lex = [k for k, _n, _s in triples]
             lex_sim = {k: float(s) for k, _n, s in triples}
+            # change: quoted-phrase-search — quoted spans add phrase-scoped
+            # candidates to the lexical slot (name containment via ILIKE +
+            # chunk-text containment since phrase-recall-chunk-text);
+            # verbatim comparison, stop-term exempt
+            if phrases:
+                ptriples = phrase_candidates(
+                    conn, phrases, tbl, per_signal, extra_where=extra)
+                for k, _n, s, p, pch in ptriples:
+                    phrase_map[k] = p
+                    if pch is not None:
+                        phrase_chunk_map[k] = pch
+                    lex.append(k)
+                    lex_sim[k] = max(lex_sim.get(k, 0.0), s)
     nv: List[str] = []
     nv_dist: Dict[str, float] = {}
     if use_name_vecs:
@@ -857,7 +1022,8 @@ def _table_recall(conn, table, query, nv_embedding, query_embedding,
             [lst for _w, lst in sig],
             weights=[w for w, _ in sig] if weighted else None)
     names = _names_for(conn, tbl, list(fused)[: per_signal * 2])
-    return table, fused, required, lex_sim, nv, vc, nv_dist, vc_dist, vc_chunk, names
+    return (table, fused, required, lex_sim, nv, vc, nv_dist, vc_dist,
+            vc_chunk, names, phrase_map, phrase_chunk_map)
 
 
 @timed
@@ -907,6 +1073,15 @@ def hybrid_candidates(
           signals=signals, filter_count=len(parsed or []))
     stop_terms = load_stop_terms()
     nv_embedding = query_embedding_stripped if query_embedding_stripped is not None else query_embedding
+    # change: quoted-phrase-search — quoted spans parse once here (tolerant:
+    # stored/concatenated thread queries bypass re-validation) and ride the
+    # lexical slot; the kill switch is checked inside phrase_candidates
+    phrases: Tuple[str, ...] = ()
+    if use_lexical:
+        from src.search.queryPhrase import split_quoted
+        phrases = tuple(split_quoted(query, strict=False).phrases)
+        if phrases:
+            trace("recall", stage="phrase_parse", phrases=list(phrases))
 
     matched: List[Dict[str, Any]] = []
     file_fused: Dict[str, float] = {}
@@ -921,6 +1096,7 @@ def hybrid_candidates(
                     task_conn, table, query, nv_embedding, query_embedding,
                     per_signal, parsed, stop_terms,
                     use_lexical, use_name_vecs, use_content,
+                    phrases=phrases,
                 )
         tasks.append((f"recall[{table}]", _task))
 
@@ -929,7 +1105,8 @@ def hybrid_candidates(
     for result in results:  # submission order == CANDIDATE_TABLES order
         if result is None:
             continue  # task failed: that table contributes nothing
-        (table, fused, required, lex_sim, nv, vc, nv_dist, vc_dist, vc_chunk, names) = result
+        (table, fused, required, lex_sim, nv, vc, nv_dist, vc_dist, vc_chunk,
+         names, phrase_map, phrase_chunk_map) = result
         if required is not None:
             fused = {k: v for k, v in fused.items() if k in required}
         if not fused:
@@ -946,6 +1123,13 @@ def hybrid_candidates(
             if oparl_key in lex_set:
                 signals_hit["lexical"] = True
                 signals_hit["lexical_sim"] = round(lex_sim[oparl_key], 4)
+            if oparl_key in phrase_map:
+                # change: quoted-phrase-search — name the matched phrase
+                signals_hit["phrase_match"] = phrase_map[oparl_key]
+            if oparl_key in phrase_chunk_map:
+                # change: phrase-recall-chunk-text — shortest containing
+                # chunk; refine input (same channel as content_chunk)
+                signals_hit["phrase_chunk"] = phrase_chunk_map[oparl_key]
             if oparl_key in nv_set:
                 signals_hit["name"] = round(nv_dist[oparl_key], 4)
             if oparl_key in vc_set:

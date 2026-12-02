@@ -643,7 +643,10 @@ class ResultSummarizer:
         # user sees (excluded positions are simply absent — renumbering the
         # working set made the references point at different documents)
         full_index = {f["oparlKey"]: i for i, f in enumerate(all_files, 1)}
-        query = (result.get("query") or "").strip()
+        # change: quoted-phrase-search — the summarizer prompt sees the
+        # quote-free form (prompt-facing surfaces never receive quote chars)
+        from src.search.queryPhrase import bare_query as _bare
+        query = _bare((result.get("query") or "").strip())
         if query:
             prompt = f"Frage: {query}\n\nDokumente ({layer}):\n"
         else:  # defensive: no query in the result — generic shape
@@ -665,10 +668,16 @@ class ResultSummarizer:
         for file in context_rows:
             # matched chunk from the search phase (change: content-chunking
             # + fix-result-summarizer): the refinement reads the piece of
-            # the document that matched the query, not the stored head
+            # the document that matched the query, not the stored head.
+            # content_chunk first (vector signal), phrase_chunk second
+            # (change: phrase-recall-chunk-text — quoted-phrase hits carry
+            # the shortest containing chunk instead)
             match = file.get("match") or {}
+            ci = match.get("content_chunk")
+            if ci is None:
+                ci = match.get("phrase_chunk")
             text_, _url = self._file_text(file["oparlKey"], full=use_full_content,
-                                          chunk_index=match.get("content_chunk"))
+                                          chunk_index=ci)
             f_date = file.get("date")
             f_date_str = ""
             if f_date:

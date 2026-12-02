@@ -301,8 +301,26 @@ class TestQuerySanitation:
         assert client.post("/search", json={"query": "A" * 251}).status_code == 400
 
     def test_german_letters_numbers_punctuation_accepted(self, client):
-        q = "Digitalisierung beim Gemeinderat 2024 (Beschlüsse): Haushalt, §42 & Fußnoten!"
+        # & is deliberately blocked (allow-list, sanitize change) — it stays
+        # out of the accepted-punctuation example
+        q = "Digitalisierung beim Gemeinderat 2024 (Beschlüsse): Haushalt, §42 Fußnoten!"
         assert client.post("/search", json={"query": q}).status_code == 200
+
+    def test_quoted_phrase_accepted(self, client):
+        """change: quoted-phrase-search — a balanced quoted phrase passes
+        sanitation and runs the pipeline (recall over the live corpus)."""
+        r = client.post("/search", json={"query": 'suche "die Anstoß"', "top_k": 3})
+        assert r.status_code == 200
+
+    def test_quoted_phrase_malformed_rejected(self, client):
+        r = client.post("/search", json={"query": 'suche "die Anstoß'})
+        assert r.status_code == 400
+        assert "nicht geschlossenes" in r.json()["detail"]
+
+    def test_other_quote_characters_stay_rejected(self, client):
+        r = client.post("/search", json={"query": "suche 'die Anstoß'"})
+        assert r.status_code == 400
+        assert "unzulässige" in r.json()["detail"]
 
 
 class TestDebugTrace:

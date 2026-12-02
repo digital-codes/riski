@@ -132,3 +132,35 @@ def test_broken_registry_fails_open(monkeypatch, capsys):
     assert not matches
     qr._RULES = None
     qr._LOAD_ERROR = None
+
+
+def test_quoted_span_survives_rewrite():
+    """quoted-phrase-search — patterns never splice into a quoted phrase."""
+    out, matches = rewrite_query('welche Person trägt "die Anstoß"?')
+    assert '"die Anstoß"' in out
+    assert "welches Gremium" not in '"die Anstoß"'
+
+
+def test_quoted_prefix_untouched_followup_rewritten():
+    out, matches = rewrite_query('"Anstoß" wer leitet das')
+    assert out.startswith('"Anstoß"')
+    assert "welches Gremium" in out
+    assert matches and matches[0][0] == "wer"
+
+
+def test_rewrite_inside_prefix_segment_only():
+    out, _m = rewrite_query('Wer leitet "die Anstoß"')
+    assert out.startswith("welches Gremium")
+    assert out.endswith('"die Anstoß"')
+
+
+def test_position_preserving_example():
+    out, _m = rewrite_query('welche Person ("die Anstoß")')
+    # the span sits between the rewritten prefix and the tail punctuation
+    assert out == "welches Gremium, Amt, Fraktion oder Partei (\"die Anstoß\")"
+
+
+def test_nonmatching_quotes_pass_through():
+    out, matches = rewrite_query('einfach "irgendwas" hier')
+    assert out == 'einfach "irgendwas" hier'
+    assert matches == []

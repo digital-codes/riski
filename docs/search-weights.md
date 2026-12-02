@@ -15,10 +15,50 @@ How hybrid search weights its recall signals (change: `fix-hybrid-search-ranking
 | Signal | Key | Source | Direction |
 |---|---|---|---|
 | Lexical | `lex` | Trigram similarity over `name` columns (`lexical_candidates`) | higher similarity = better |
+| Quoted phrase | `lex` | ILIKE containment + `word_similarity` over quoted spans (`phrase_candidates`) | higher similarity = better |
 | Name vectors | `nv` | `{table}_name_vecs` pgvector cosine (`name_vector_candidates`) | lower distance = better |
 | Content vectors | `vc` | `contentEmbeddings` best chunk per file (`content_vector_candidates`) | lower distance = better |
 
 Signals run per item table (Paper, File, AgendaItem, Meeting) in parallel and produce ranked candidate lists.
+
+## Quoted-phrase recall (`search`/`ask` queries, change: quoted-phrase-search)
+
+A quoted span in the user query ("die Anstoß") is searched as one exact
+term and adds candidates to the **lexical slot** of every table:
+
+- **Match (names)**: case-insensitive containment of the phrase in the
+  name column (`name ILIKE '%<phrase>%'`, wildcards escaped) — no
+  similarity threshold: containment is the guarantee.
+- **Match (body text, change: phrase-recall-chunk-text)**: for the File
+  table the phrase additionally matches the STORED DOCUMENT TEXT
+  (`File_chunks.text ILIKE '%<phrase>%'`) — minutes/Anträge whose file
+  names don't mention the term. Best chunk = shortest containing chunk,
+  recorded as `phrase_chunk` provenance and used as the summary-refine
+  input for that file. The trigram index `idx_file_chunks_text_trgm`
+  (GIN `gin_trgm_ops`, created by pgGen + API-startup self-heal,
+  maintained by every chunk INSERT) accelerates the containment match.
+- **Score**: name hits use `word_similarity(phrase, lower(name))`
+  (≈1.0 when the name contains the phrase verbatim). Body-text hits are
+  scored as verbatim containment (norm_lex(1.0)) — `word_similarity`
+  saturates against long chunks and cannot discriminate. Both ride the
+  lexical calibration and the configured lexical weight — verbatim phrase
+  hits therefore outrank fuzzy lexical/vector matches.
+- **Ordering tie-break**: newest attached-meeting date first, then
+  `oparlKey` (location-intent broad-hit convention) — among body-text hits
+  and at equal scores.
+- **Stop terms**: quoted spans are exempt from stop-term stripping on both
+  the query side and the phrase side; the unquoted remainder is stripped
+  as usual.
+- **Provenance**: matched candidates carry `phrase_match` (the matched
+  phrase) and — for body-text hits — `phrase_chunk` next to the lexical
+  `lexical_sim`; phrase-matched Files take part in the lexical rerank
+  override.
+- **Kill switch**: `RISKI_PHRASE_RECALL=0` degrades quoted spans to plain
+  text (pre-change behaviour; the sanitizer still accepts the syntax).
+- **Surfaces**: prompt-facing stages (intent decoder, listwise/cross-encoder
+  rerank, summarizer) and the embedding inputs always receive the quote-free
+  form (`src/search/queryPhrase.bare_query`); threads and echo keep the raw
+  form so quoted phrases survive follow-up concatenation.
 
 ## Weighted RRF formula (`search.fusion_mode: "rrf"`)
 

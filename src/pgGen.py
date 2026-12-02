@@ -568,6 +568,16 @@ def ensure_project_schema(engine) -> None:
                 conn.execute(text(
                     f'CREATE INDEX IF NOT EXISTS idx_paper_papertype ON "Paper" ("{actual}")'
                 ))
+        # Body-text trigram index for quoted-phrase recall
+        # (change: phrase-recall-chunk-text): File_chunks.text carries the
+        # stored document text; the wildcard ILIKE containment queries are
+        # index-accelerated by gin_trgm_ops. Maintained automatically by
+        # every chunk INSERT (GIN fastupdate) — no update phase required.
+        if "File_chunks" in inspect(engine).get_table_names():
+            conn.execute(text(
+                'CREATE INDEX IF NOT EXISTS idx_file_chunks_text_trgm '
+                'ON "File_chunks" USING gin (text gin_trgm_ops)'
+            ))
 
     # Existing relation tables may lack uniqueness. Add only when current data validates.
     with engine.begin() as conn:

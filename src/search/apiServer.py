@@ -67,6 +67,43 @@ _kg_log = logging.getLogger("riski.kg.app")
 # kg-app-integration rollout flag (design D6 rollback path)
 app.state.kg_app_integration = os.getenv("KG_APP_INTEGRATION", "1") == "1"
 
+
+def ensure_phrase_text_index(engine=None) -> bool:
+    """Idempotent chunk-text trigram index creation (change:
+    phrase-recall-chunk-text). Returns True when the index exists (or was
+    just created); False on any failure — recall degrades to unindexed
+    ILIKE, so this must never break startup.
+    GIN indexes are maintained by every chunk INSERT (fastupdate): creation
+    is the only maintenance the pipeline needs."""
+    try:
+        from sqlalchemy import inspect as sa_inspect
+
+        engine = engine or get_engine()
+        with engine.begin() as conn:
+            if "File_chunks" not in sa_inspect(conn).get_table_names():
+                return True  # fresh DB: pgGen creates the table + index
+            conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+            conn.execute(text(
+                'CREATE INDEX IF NOT EXISTS idx_file_chunks_text_trgm '
+                'ON "File_chunks" USING gin (text gin_trgm_ops)'))
+        return True
+    except Exception:
+        _log = logging.getLogger("riski.search.phrase")
+        _log.warning("chunk-text trgm index not ensured (ILIKE degrades)",
+                     exc_info=True)
+        return False
+
+
+@app.on_event("startup")
+def _startup_ensure_phrase_index() -> None:
+    """Background one-off: build/keep the chunk-text trgm index (first run
+    against a large chunk table takes a while — deliberately not awaited by
+    anything or blocking request handling afterwards)."""
+    try:
+        ensure_phrase_text_index()
+    except Exception:  # pragma: no cover - belt & braces, never break startup
+        pass
+
 # change: ai-act-feedback-ui — file creation mode: the service's umask is
 # set in the DEPLOYMENT config (riski-api.supervisor.conf: umask=077), not
 # here — os.umask() is process-global and must not be a hidden import side
@@ -374,8 +411,12 @@ MAX_QUERY_CHARS = 250
 # quotes, backticks, semicolons, backslashes, wildcards, template/placeholder
 # and mention markers) is rejected, so payloads for prompt injection, SQL
 # injection, HTML/script injection and broken quoting cannot pass through.
-# Blocked per character: < > \ ; " ' ` „ “ « » { } [ ] $ % * # @ = + _ | ~ &
-_QUERY_ALLOWED_PUNCT = set(".,:!?()-–—/°§€")
+# Blocked per character: < > \ ; ' ` „ “ « » { } [ ] $ % * # @ = + _ | ~ &
+# EXCEPTION: the straight double quote (") is allowed exclusively as a
+# phrase delimiter (change: quoted-phrase-search) — structural rules are
+# enforced below via split_quoted; every LLM-facing surface receives the
+# quote-free form, so the prompt-injection surface is unchanged.
+_QUERY_ALLOWED_PUNCT = set(".,:!?()-–—/°§€\"")
 # character sequences that must never occur even when built from allowed
 # characters (SQL line/block comments); all other dangerous sequences are
 # already impossible because their characters are rejected individually.
@@ -413,6 +454,17 @@ def validate_user_query(query: str) -> str:
             status_code=400,
             detail="Die Suchanfrage enthält unzulässige Zeichen. Bitte nur "
                    "Buchstaben, Zahlen und übliche Satzzeichen verwenden.")
+    # change: quoted-phrase-search — straight double quotes are allowed as
+    # phrase delimiters only: balanced pairs, non-empty, non-nested, bounded
+    # span, bounded count (src.search.queryPhrase owns the rules).
+    from src.search.queryPhrase import QuotedPhraseError, split_quoted
+    try:
+        split = split_quoted(q)
+    except QuotedPhraseError as exc:
+        raise HTTPException(status_code=400, detail=exc.kind_message)
+    if not split.bare:
+        # quotes but no searchable text
+        raise HTTPException(status_code=400, detail="Die Suchanfrage ist leer.")
     return q
 
 

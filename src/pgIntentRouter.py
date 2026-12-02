@@ -1042,7 +1042,12 @@ class IntentRouter:
         an error note) whenever the decision model is unreachable.
 
         change: fix-followup-deixis — ``prev_query`` activates the
-        topic_follow slot question (follow-up vs fresh topic)."""
+        topic_follow slot question (follow-up vs fresh topic).
+        change: quoted-phrase-search — the decision-model prompt receives
+        the quote-free bare form (phrases are a recall syntax, not model
+        content); the raw query keeps travelling for threads and echo."""
+        from src.search.queryPhrase import bare_query
+        query = bare_query(query)
         engine = engine or get_engine(readonly=True)
         with engine.connect() as conn:
             gremium_intent = None

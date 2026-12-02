@@ -441,3 +441,31 @@ class TestFollowupKeepsSearchType:
         # fresh request: NOT pinned — route_ask may decode any search type
         assert "forced_intent" not in captured["ctx"]
         assert r.json().get("intent") == "ask_gremium_recent"
+
+
+class TestQuotedPhraseThreadFlow:
+    """quoted-phrase-search — raw stored queries (with quotes) flow into
+    the follow-up effective query verbatim; caps unchanged."""
+
+    def test_quotes_survive_concat(self):
+        thread = kf.new_thread()
+        kf.advance_thread(thread, 'suche "die Anstoß"', followup=False)
+        kf.advance_thread(thread, 'Details "Beteiligungsplattform"', followup=True)
+        eq = kf.effective_query(thread, "wer leitet es")
+        assert '"die Anstoß"' in eq
+        assert '"Beteiligungsplattform"' in eq
+        assert eq.endswith("wer leitet es")
+
+    def test_thread_break_resets_chain_with_quotes(self):
+        thread = kf.new_thread()
+        kf.advance_thread(thread, 'suche "die Anstoß"', followup=False)
+        kf.advance_thread(thread, "neues Thema", followup=False)
+        eq = kf.effective_query(thread, "Fortsetzung")
+        assert '"die Anstoß"' not in eq
+
+    def test_max_cap_still_applies(self):
+        thread = kf.new_thread()
+        for i in range(3):
+            kf.advance_thread(thread, f"historie{i} " + "x" * 235, followup=True)
+        eq = kf.effective_query(thread, "y" * 240)
+        assert len(eq) <= kf.THREAD_CONCAT_MAX

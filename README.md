@@ -54,6 +54,8 @@ Full DDL snapshot: `docs/riski_ddl.sql`.
 2. **Name vectors** — pgvector cosine over the `<Table>_name_vecs` tables.
 3. **Content vectors** — pgvector cosine over `contentEmbeddings` at chunk granularity; a document is recalled via its best-matching chunk (also the refiner's input).
 
+Quoted query spans (`"die Anstoß"`) are searched as exact phrases: names containing the phrase are recalled by containment (`ILIKE`, scored by `word_similarity`), and files whose stored TEXT contains the phrase are recalled via the trgm-indexed `File_chunks.text` containment (best chunk becomes the refine input). Quoted spans are stop-term exempt, matches carry `phrase_match`/`phrase_chunk` provenance (ordered newest-first among containment hits), and the rerank override protects them. Prompt-facing stages and embeddings always receive the quote-free form; the kill switch is `RISKI_PHRASE_RECALL=0`.
+
 Fusion uses score-normalized weighted blending (`fusion_mode: "scores"`) with tuned weights (lexical 1.5 > content-vectors 1.2 > name-vectors 0.8 in `config/instance.yaml`); `"rrf"` rank-only fusion stays available as a kill switch. Structured filters (`paperType`, year range, `AgendaItem.result`, consultation role, tags, district, organization) apply pre-fusion; results carry match-type provenance plus a facet listing for the filter dropdowns. With no cross-encoder configured (`RERANK_URL` unset), a single **listwise chat rerank** call over the top `listwise_window` (50) candidates surfaces reluctant matches (e.g. budget decisions buried in minutes bodies); a lexically-certain File always survives (`lexical_rerank_override`). Recall depth per signal: 100 → rerank window 60 → final `top_k`. Tuning guidance: `docs/search-weights.md` (kept in sync with the code by declared rule).
 
 ## Intent routing and request context (`POST /ask`)
@@ -146,7 +148,7 @@ City-specific knowledge lives in `config/`, not in code. Resolution order per va
 | `config/meeting_web_url.txt` | Base URL of the public meeting calendar (graph links `termin-<number>`; agenda items get `#dtop<top>` anchors). Missing → no calendar links. |
 | `config/kg_vocabulary.yaml` | Controlled vocabularies for the kg layer (consultation roles, file tags, meeting scope, outcome anchors, party variants, qualifiers, results). |
 
-Both config legacy paths (`lexical_stop_terms`, `meeting_web_url`) can also be pointed elsewhere via `private.py`/env. Logs and debug knobs: `RISKI_TIMING=1` (pipeline timings), `RISKI_API_TRACE=1` (request trace), `REMOTE_LLM_LOG`/`REMOTE_LLM_LOG_PATH` (LLM call recording), `RISKI_PROMPTS_CONFIG`, `REMOTE_PROMPT_ENFORCE`.
+Both config legacy paths (`lexical_stop_terms`, `meeting_web_url`) can also be pointed elsewhere via `private.py`/env. Logs and debug knobs: `RISKI_TIMING=1` (pipeline timings), `RISKI_API_TRACE=1` (request trace), `RISKI_PHRASE_RECALL=0` (disables quoted-phrase recall), `REMOTE_LLM_LOG`/`REMOTE_LLM_LOG_PATH` (LLM call recording), `RISKI_PROMPTS_CONFIG`, `REMOTE_PROMPT_ENFORCE`.
 
 ## Second instance
 

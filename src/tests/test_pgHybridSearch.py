@@ -329,3 +329,289 @@ class TestHybridCandidatesIntegration:
         assert isinstance(f["years"], list) and f["years"]
         assert f["result"]
         assert f["tags"].get("document-type", 0) > 0
+
+
+class _FakeRow:
+    """Row stand-in supporting attribute and positional access."""
+
+    def __init__(self, oparlKey, name, sim, date=None, chunk_index=None):
+        self.oparlKey = oparlKey
+        self.sim = sim
+        self.date = date
+        self.chunk_index = chunk_index
+        self._name = name
+
+    def __getitem__(self, i):
+        return (self.oparlKey, self._name, self.sim)[i]
+
+
+class _FakeResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __iter__(self):
+        return iter(self._rows)
+
+
+class FakeConn:
+    """Execute-capturing connector: returns canned rows per statement."""
+
+    def __init__(self, results=None):
+        self.results = list(results or [])
+        self.statements = []
+
+    def execute(self, stmt):
+        self.statements.append(stmt)
+        return _FakeResult(self.results.pop(0) if self.results else [])
+
+
+def _paper_table():
+    import sqlalchemy as sa
+    from sqlalchemy import Column, DateTime, MetaData, Table
+
+    return Table("Paper", MetaData(),
+                 Column("oparlKey", sa.String),
+                 Column("name", sa.String),
+                 Column("date", DateTime))
+
+
+class TestPhraseCandidates:
+    """Quoted-phrase recall (change: quoted-phrase-search) — the connector
+    is mocked; statement shape, escaping, limits and the kill switch are
+    asserted on the compiled SQL/params."""
+
+    def test_kill_switch_disables_recall(self, monkeypatch):
+        from src.search.pgHybridSearch import phrase_candidates
+
+        monkeypatch.setenv("RISKI_PHRASE_RECALL", "0")
+        conn = FakeConn(results=[[_FakeRow("1", "x", 1.0)]])
+        assert phrase_candidates(conn, ["die Anstoß"], _paper_table()) == []
+        assert conn.statements == []
+
+    def test_containment_query_shape(self, monkeypatch):
+        from src.search.pgHybridSearch import phrase_candidates
+
+        monkeypatch.delenv("RISKI_PHRASE_RECALL", raising=False)
+        conn = FakeConn(results=[[_FakeRow("10", "Antrag betreffend die Anstoß",
+                                           1.0)]])
+        rows = phrase_candidates(conn, ["die Anstoß"], _paper_table())
+        assert rows == [("10", "Antrag betreffend die Anstoß", 1.0, "die Anstoß", None)]
+        sql = str(conn.statements[0].compile())
+        params = conn.statements[0].compile().params
+        assert "word_similarity" in sql
+        assert any("%die Anstoß%" in str(v) for v in params.values())
+
+    def test_wildcards_in_phrase_are_escaped(self, monkeypatch):
+        from src.search.pgHybridSearch import phrase_candidates
+
+        monkeypatch.delenv("RISKI_PHRASE_RECALL", raising=False)
+        conn = FakeConn()
+        phrase_candidates(conn, ["volle_50% Rabatt", "A\\B"], _paper_table())
+        params = [str(v) for stmt in conn.statements
+                  for v in stmt.compile().params.values()]
+        assert any("%volle\\_50\\% Rabatt%" in p for p in params)
+        assert any("%A\\\\B%" in p for p in params)
+
+    def test_limit_binds_per_phrase_statement(self, monkeypatch):
+        from src.search.pgHybridSearch import phrase_candidates
+
+        monkeypatch.delenv("RISKI_PHRASE_RECALL", raising=False)
+        conn = FakeConn()
+        phrase_candidates(conn, ["a", "b"], _paper_table(), limit=7)
+        assert len(conn.statements) == 2
+        for stmt in conn.statements:
+            compiled = stmt.compile()
+            assert "LIMIT" in str(compiled)
+            assert 7 in [v for v in compiled.params.values()
+                         if isinstance(v, int)]
+
+    def test_extra_where_passthrough(self, monkeypatch):
+        import sqlalchemy as sa
+        from src.search.pgHybridSearch import phrase_candidates
+
+        monkeypatch.delenv("RISKI_PHRASE_RECALL", raising=False)
+        conn = FakeConn()
+        phrase_candidates(conn, ["p"], _paper_table(),
+                          extra_where=[sa.literal_column("papertype = 'Antrag'")])
+        assert "papertype" in str(conn.statements[0].compile())
+
+    def test_best_phrase_wins_for_shared_key(self, monkeypatch):
+        from src.search.pgHybridSearch import phrase_candidates
+
+        monkeypatch.delenv("RISKI_PHRASE_RECALL", raising=False)
+        conn = FakeConn(results=[
+            [_FakeRow("9", "Schweriner Schloss die Anstoß", 0.8)],
+            [_FakeRow("9", "Schweriner Schloss die Anstoß und mehr", 0.9)],
+        ])
+        rows = phrase_candidates(conn, ["die Anstoß", "Anstoß und mehr"],
+                                 _paper_table())
+        assert rows == [("9", "Schweriner Schloss die Anstoß und mehr",
+                         0.9, "Anstoß und mehr", None)]
+
+    def test_orders_by_score_desc_then_key(self, monkeypatch):
+        from src.search.pgHybridSearch import phrase_candidates
+
+        monkeypatch.delenv("RISKI_PHRASE_RECALL", raising=False)
+        conn = FakeConn(results=[[
+            _FakeRow("2", "b", 0.5),
+            _FakeRow("1", "a", 0.9),
+            _FakeRow("3", "c", 0.9),
+        ]])
+        rows = phrase_candidates(conn, ["p"], _paper_table())
+        assert [r[0] for r in rows] == ["1", "3", "2"]
+
+
+class TestQuotedPhraseWiring:
+    """quoted-phrase-search — hybrid_candidates parses quoted spans once and
+    threads them into the per-table recall; provenance is merged per
+    candidate (stubbed recall: the SQL path is covered by live tests)."""
+
+    def _run_hybrid(self, query, phrase_map, monkeypatch, chunk_map=None):
+        import src.search.pgHybridSearch as h
+
+        captured = {}
+
+        def fake_recall(conn, table, *a, **kw):
+            captured["phrases"] = kw.get("phrases") or ()
+            captured.setdefault("tables", []).append(table)
+            if table == "File":
+                return (table, {"K1": 1.5}, None,
+                        {"K1": 0.9}, [], [], {}, {}, {}, {}, phrase_map,
+                        chunk_map or {})
+            return (table, {}, None, {}, [], [], {}, {}, {}, {}, {}, {})
+
+        class _FakeEngine:
+            def connect(self):
+                import contextlib
+
+                return contextlib.nullcontext(None)
+
+        class _FakeConn(FakeConn):
+            @property
+            def engine(self):
+                return _FakeEngine()
+
+        monkeypatch.setattr(h, "_table_recall", fake_recall)
+        out = h.hybrid_candidates(_FakeConn(), query, [0.01] * 1024, top_k=5,
+                                  signals={"lexical": True,
+                                           "name_vectors": False,
+                                           "content_vectors": False})
+        return out, captured
+
+    def test_quoted_query_passes_phrases(self, monkeypatch):
+        out, captured = self._run_hybrid('suche "die Anstoß"', {}, monkeypatch)
+        assert captured["phrases"] == ("die Anstoß",)
+        out2, captured2 = self._run_hybrid("suche die Anstoß", {}, monkeypatch)
+        assert captured2["phrases"] == ()
+
+    def test_phrase_provenance_in_signals(self, monkeypatch):
+        out, _ = self._run_hybrid('suche "die Anstoß"',
+                                  {"K1": "die Anstoß"}, monkeypatch)
+        ent = [m for m in out["matched_entities"] if m["id"] == "File_K1"]
+        assert ent, "File candidate present"
+        sig = ent[0]["signals"]
+        assert sig["lexical"] is True
+        assert "lexical_sim" in sig
+        assert sig["phrase_match"] == "die Anstoß"
+
+    def test_plain_query_has_no_phrase_mark(self, monkeypatch):
+        out, _ = self._run_hybrid("suche die Anstoß", {}, monkeypatch)
+        for m in out["matched_entities"]:
+            assert "phrase_match" not in m["signals"]
+
+    def test_file_candidates_carry_signals(self, monkeypatch):
+        out, _ = self._run_hybrid('x "y"', {"K1": "y"}, monkeypatch)
+        fc = [c for c in out["file_candidates"] if c["oparlKey"] == "K1"]
+        assert fc and fc[0]["signals"].get("phrase_match") == "y"
+
+
+class TestPhraseChunkArm:
+    """phrase-recall-chunk-text — body-text arm for the File table: scoring,
+    newest-first ordering and chunk-provenance preference (rooted in canned
+    rows; SQL shape asserted on compiled text)."""
+
+    @staticmethod
+    def _file_table():
+        import sqlalchemy as sa
+        from sqlalchemy import Column, DateTime, Integer, MetaData, Table
+
+        return Table("File", MetaData(),
+                     Column("oparlKey", sa.String),
+                     Column("name", sa.String),
+                     Column("sid", Integer),
+                     Column("date", DateTime))
+
+    @staticmethod
+    def _patch_chunks(monkeypatch):
+        import sqlalchemy as sa
+        from sqlalchemy import Column, Integer, MetaData, Table
+
+        def fake_table(name, *a, **kw):
+            kw.pop("autoload_with", None)
+            return Table(name, MetaData(),
+                         Column("file_sid", Integer),
+                         Column("chunk_index", Integer),
+                         Column("text", sa.Text))
+        monkeypatch.setattr(
+            __import__("src.search.pgHybridSearch", fromlist=["Table"]),
+            "Table", fake_table)
+
+    def _run(self, monkeypatch, name_rows, chunk_rows):
+        from src.search.pgHybridSearch import phrase_candidates
+
+        self._patch_chunks(monkeypatch)
+        import datetime as dt
+        conn = FakeConn(results=[name_rows, chunk_rows])
+        rows = phrase_candidates(conn, ["die Anstoß"], self._file_table())
+        return rows
+
+    def test_sql_shape_distinct_on_char_length(self, monkeypatch):
+        self._patch_chunks(monkeypatch)
+        from src.search.pgHybridSearch import phrase_candidates
+
+        conn = FakeConn(results=[[], []])
+        phrase_candidates(conn, ["die Anstoß"], self._file_table())
+        assert len(conn.statements) == 2  # arm 1 = names, arm 2 = chunk text
+        sql = str(conn.statements[1].compile(
+            dialect=__import__("sqlalchemy").dialects.postgresql.dialect()))
+        assert "DISTINCT ON" in sql
+        assert "char_length" in sql
+        assert "ILIKE" in sql or "LIKE" in sql
+
+    def test_containment_hits_order_newest_first(self, monkeypatch):
+        import datetime as _dt
+        rows = self._run(monkeypatch, [],
+                         [_FakeRow("A", "alt", None,
+                                   date=_dt.datetime(2026, 1, 10), chunk_index=3),
+                          _FakeRow("B", "neu", None,
+                                   date=_dt.datetime(2026, 2, 1), chunk_index=0)])
+        assert [(r[0], r[3], r[4]) for r in rows[:2]] == \
+               [("B", "die Anstoß", 0), ("A", "die Anstoß", 3)]
+    def test_chunk_provenance_beats_equal_name_hit(self, monkeypatch):
+        import datetime as _dt
+        d = _dt.datetime(2026, 1, 10)
+        rows = self._run(monkeypatch,
+                         [_FakeRow("X", "Antrag die Anstoß", 1.0, date=d)],
+                         [_FakeRow("X", "Antrag die Anstoß", None,
+                                   date=d, chunk_index=2)])
+        assert rows == [("X", "Antrag die Anstoß", 1.0, "die Anstoß", 2)]
+
+    def test_containment_outranks_weak_name_hit(self, monkeypatch):
+        import datetime as _dt
+        rows = self._run(
+            monkeypatch,
+            [_FakeRow("N", "nur name-match", 0.6,
+                      date=_dt.datetime(2027, 1, 1))],
+            [_FakeRow("X", "Protokoll", None,
+                      date=_dt.datetime(2026, 1, 1), chunk_index=48)])
+        assert [r[0] for r in rows] == ["X", "N"]
+
+    def test_best_chunk_lower_index_on_tie(self, monkeypatch):
+        """Chunk selection happens in SQL (char_length ASC, chunk ASC); the
+        canned outer row's chunk flows into provenance unchanged."""
+        import datetime as _dt
+        rows = self._run(monkeypatch, [],
+                         [_FakeRow("X", "Protokoll", None,
+                                   date=_dt.datetime(2026, 1, 1),
+                                   chunk_index=0)])
+        assert rows[0][4] == 0

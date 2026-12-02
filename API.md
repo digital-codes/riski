@@ -119,6 +119,17 @@ stage — e.g. `"<script>"` → `"Die Suchanfrage enthält unzulässige
 Zeichen…"`, a 251-char query → `"…zu lang (maximal 250 Zeichen)…"`,
 whitespace-only → `"Die Suchanfrage ist leer."`.
 
+**Quoted phrases** (change: quoted-phrase-search): the straight double
+quote (`"`) is additionally allowed as a phrase delimiter — a quoted span
+(`"die Anstoß"`) is searched as one exact term. Rules: balanced pairs,
+non-empty spans, no nesting, at most 3 spans per query, span ≤ 150
+characters; single quotes, backticks and typographic quotes („ “ « »)
+stay rejected. Malformed quoting responds **400** with the matching German
+message (e.g. unbalanced → `"…nicht geschlossenes Anführungszeichen…"`,
+empty span → `"…leere Anführungszeichen…"`) and runs no pipeline stage.
+Prompt-facing surfaces (decoder, rerank, summarizer) and embeddings always
+receive the quote-free form; threads and the result echo keep the raw form.
+
 Response (recall only — no `timeline`, no `graph`):
 
 ```json

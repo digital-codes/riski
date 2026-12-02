@@ -20,6 +20,8 @@
       </button>
     </form>
     <p v-if="error" class="api-error">{{ error }}</p>
+    <!-- change: quoted-phrase-search — teach the phrase syntax where it is used -->
+    <p class="phrase-hint">Begriffe in "Anführungszeichen" werden als exakte Begriffe gesucht.</p>
     <!-- change: sanitize-queries-and-initial-response — canned landing view:
          visible but calm, directs to a live search for fresh results -->
     <p v-if="snapshotMode && !error" class="snapshot-hint">
@@ -942,6 +944,13 @@ onUnmounted(() => {
 .snapshot-hint {
   color: #6b7280;
   font-size: 0.82rem;
+  margin: 6px 2px 0;
+}
+
+/* change: quoted-phrase-search — phrase syntax hint */
+.phrase-hint {
+  color: #6b7280;
+  font-size: 0.8rem;
   margin: 6px 2px 0;
 }
 

@@ -618,6 +618,36 @@ def expand_top_files_by_agenda_block(related_objects, edges, top_files,
     return expanded
 
 
+def _block_expand_query_terms(query: str, stop_terms) -> List[str]:
+    """Distinctive expansion tokens for the agenda-block gate.
+
+    change: quoted-phrase-search — a quoted phrase rides as ONE term in its
+    bare form (stop-term exempt on both sides), so relevance requires the
+    contiguous phrase in the document text; the unquoted remainder keeps
+    today's stop-term-stripped token behaviour."""
+    from src.search.pgHybridSearch import _strip_terms_py
+
+    if not query:
+        return []
+    if '"' in query:
+        from src.search.queryPhrase import split_quoted
+
+        sp = split_quoted(query, strict=False)
+        if sp and sp.phrases:
+            rest_parts, cursor = [], 0
+            for a, b in sp.spans:
+                rest_parts.append(query[cursor:a])
+                cursor = b
+            rest_parts.append(query[cursor:])
+            terms = [p.lower() for p in sp.phrases if len(p) >= 3]
+            rest = " ".join(rest_parts).replace('"', " ")
+            terms += [w.lower() for w in _strip_terms_py(rest, stop_terms).split()
+                      if len(w) >= 3]
+            return terms
+    return [w.lower() for w in _strip_terms_py(query, stop_terms).split()
+            if len(w) >= 3]
+
+
 def block_expand_top_files(session, result: Dict[str, Any],
                            sess: Optional[Dict[str, Any]] = None) -> None:
     """Expand ``result["top_files"]`` with agenda-block sibling documents,
@@ -646,8 +676,9 @@ def block_expand_top_files(session, result: Dict[str, Any],
 
     from src.search.pgHybridSearch import load_stop_terms, _strip_terms_py
 
-    stripped = _strip_terms_py(result.get("query") or "", load_stop_terms())
-    query_terms = [w.lower() for w in stripped.split() if len(w) >= 3]
+    # change: quoted-phrase-search — phrase-aware term extraction
+    query_terms = _block_expand_query_terms(result.get("query") or "",
+                                            load_stop_terms())
 
     def text_provider(oparl_key: str) -> Optional[str]:
         # change: unify-file-content-in-chunks — text comes exclusively
@@ -1441,8 +1472,13 @@ def search_stage(
     # api-debug-logging: every query the API sends through recall
     trace("recall", stage="search_stage", query=query, top_k=top_k,
           filters=len(filters or []), signals=bool(signals), hybrid=hybrid)
+    # change: quoted-phrase-search — LLM/embedding surfaces always receive
+    # the quote-free bare query; recall below keeps the RAW form so the
+    # phrase parser in hybrid_candidates sees the quoted spans
+    from src.search.queryPhrase import bare_query as _bare
+    bare = _bare(query)
     # Generate embedding for the query
-    query_embedding = call_embedding_model(query, EMBEDDING_API_URL, EMBEDDING_API_KEY, EMBEDDING_MODEL)
+    query_embedding = call_embedding_model(bare, EMBEDDING_API_URL, EMBEDDING_API_KEY, EMBEDDING_MODEL)
     _ensure_log().debug(f"Generated embedding for query: {query_embedding[:5]}...")  # Debugging line
 
     matched_entities: List[Dict[str, Any]] = []
@@ -1464,10 +1500,15 @@ def search_stage(
         applied_filters = parse_filters(filters)
         # Name vectors are embedded from stop-term-stripped names, so the
         # query side of that signal must be stripped too (design decision 6).
+        # change: quoted-phrase-search — the base for stripping is the bare
+        # (quote-free) query, and quoted spans ride the lexical slot
+        # stop-term-exempt.
+        from src.search.queryPhrase import bare_query as _bare
+        bare = _bare(query)
         stop_terms = load_stop_terms()
-        stripped_query = _strip_terms_py(query, stop_terms)
+        stripped_query = _strip_terms_py(bare, stop_terms)
         query_embedding_stripped = None
-        if stripped_query and stripped_query != query:
+        if stripped_query and stripped_query != bare:
             query_embedding_stripped = call_embedding_model(
                 stripped_query, EMBEDDING_API_URL, EMBEDDING_API_KEY, EMBEDDING_MODEL
             )
@@ -1574,7 +1615,7 @@ def search_stage(
         cand = [(k, {"name": hybrid_match_info.get(k, {}).get("name")}) for k, _s in window_lw]
         try:
             listwise_scores = listwise_rerank(
-                query, cand, hybrid_chunks, lambda k, c: chunk_text(session, k, c)
+                bare, cand, hybrid_chunks, lambda k, c: chunk_text(session, k, c)
             )
         except Exception as exc:  # noqa: BLE001 - degrade to fused order
             _ensure_log().warning("listwise rerank stage failed: %s", exc)
@@ -1607,7 +1648,7 @@ def search_stage(
                 # single text store (chunk 0 = the complete small document)
                 file_content = document_text(session, oparlKey)
             if file_content:  # content exists and is not None
-                rerank_score = call_reranking_chat_model(query, file_content)
+                rerank_score = call_reranking_chat_model(bare, file_content)
                 _ensure_log().debug(f"Reranking score for file {oparlKey}: {rerank_score:.4f}")  # Debugging line
                 kept = rerank_gate_decision(
                     oparlKey, score, rerank_score, RERANK_CUTOFF,
@@ -1644,7 +1685,7 @@ def search_stage(
             else:
                 _ensure_log().debug(f"No content found for file {oparlKey}, skipping reranking")  # Debugging line
                 documents.append("")  # Append empty string to maintain order
-        rerank_scores = call_reranking_model(query, documents, top_n=len(documents))
+        rerank_scores = call_reranking_model(bare, documents, top_n=len(documents))
         # fragment B: when reranking is dropped and the listwise stage ran,
         # merge its verdicts: relevant candidates (decaying score, floored
         # at the cutoff so they pass the gate), model-decided "not relevant"
