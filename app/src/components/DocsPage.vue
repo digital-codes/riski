@@ -136,6 +136,38 @@ const related = {
   ],
 };
 
+const models = {
+  title: 'Verwendete Modelle',
+  intro: 'riski nutzt verschiedene Modelle für die Verarbeitung und Analyse von Ratsinformationen:',
+  items: [
+    // first entry from the instance config (data sources); KA default below
+    {
+      name: 'Text-Embedding-Modell',
+      type: 'BGE/M3',
+      providers: ['Ionos, Ollama'],
+      text: 'Modell zur Erzeugung von Text-Embeddings, die für semantische Suche und Ähnlichkeitsberechnungen verwendet werden.'
+    },
+    {
+     name: 'SystemOne Decision Modell',
+      type: 'Metis',
+      providers: ['GreenPT'],
+      text: 'Modell zur Einordnung der Anfrage (Intent decoding).'
+    },
+    {
+      name: 'Summary-LLM (Chat-Sprachmodell)',
+      type: 'Mistral-small',
+      providers: ['Mistral', 'Ionos'],
+      text: 'Modell zur Erzeugung der Textzusammenfassungen.'
+    },
+    {
+      name: 'Grounding-LLM (Chat-Sprachmodell)',
+      type: 'Granite-4.2-30B',
+      providers: ['Huggingface'],
+      text: 'Modell zur Extraktion relevanter Informationen aus unstrukturierten Ratstexten.'
+    },
+  ],
+};
+
 // hash router owns location.hash — section jumps must scroll manually
 // (href="#section" would navigate away to the home route)
 function scrollTo(id) {
@@ -182,6 +214,19 @@ function scrollTo(id) {
       <ul>
         <li v-for="r in related.items" :key="r.name">
           <a :href="r.url" target="_blank" rel="noopener noreferrer" class="related-name">{{ r.name }}</a>
+          — {{ r.text }}
+        </li>
+      </ul>
+    </section>
+
+    <section class="docs-model">
+      <h2>{{ models.title }}</h2>
+      <p>{{ models.intro }}</p>
+      <ul>
+        <li v-for="r in models.items" :key="r.name">
+          <strong class="model-name">{{ r.name }}</strong>
+          — <em>{{ r.type }}</em>
+          (Anbieter: {{ r.providers.join(', ') }})
           — {{ r.text }}
         </li>
       </ul>
@@ -348,4 +393,45 @@ function scrollTo(id) {
 .related-name:hover {
   text-decoration: underline;
 }
+
+.docs-model {
+  margin-top: 24px;
+}
+
+.docs-model h2 {
+  font-size: 1.05rem;
+  margin: 0 0 10px;
+  padding-bottom: 6px;
+  border-bottom: 2px solid #764ba2;
+}
+
+.docs-model p {
+  margin: 0 0 10px;
+  line-height: 1.6;
+  font-size: 0.93rem;
+  color: #6b7280;
+}
+
+.docs-model ul {
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.65;
+  font-size: 0.93rem;
+}
+
+.docs-model li {
+  margin-bottom: 8px;
+}
+
+.model-name {
+  color: #667eea;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.model-name:hover {
+  text-decoration: underline;
+}
+
+
 </style>
