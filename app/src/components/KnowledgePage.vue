@@ -12,15 +12,16 @@
 
     <section class="knowledge-card">
       <span class="badge">Zukünftige Arbeit</span>
-      <h2>Hier entsteht der Wissensgraph von riski</h2>
+      <h2>Hier entsteht der Datenbasis von riski</h2>
       <p>
         Heute beantwortet riski Fragen, indem es Dokumente findet und deren
-        Inhalte zusammenfasst. Der nächste Schritt: riski soll aus den
-        Dokumenten selbst <strong>strukturiertes Wissen extrahieren</strong> —
+        Inhalte zusammenfasst. Leider gibt es derzeit keine strukturierte Datenbasis.
+        Wir versuchen, das zu verbessern und aus den unstrukturierten Dakumenten <strong>strukturiertes Wissen zu extrahieren</strong> —
         wer beteiligt war, was wann wo beschlossen wurde, wie Akteure, Orte
-        und Themen zusammenhängen — und dieses Wissen dauerhaft als
-        Wissensgraph bereitstellen.
+        und Themen zusammenhängen — und dieses Wissen dauerhaft als als Datenbasis bereit zu stellen.
       </p>
+      <p>Idealerweise wäre das eine Wissensgraph. Aber wir starten etwas einfacher, indem wir Die Dokumente 
+        mit Kategroien versehen und eine Anzahl von Schlüsseleigenschaften ableiten, z.B. wie hoch sind die Kosten. Das nennen wir <strong>Grounding.</strong></p>
       <p>
         Ziel: eine Suche, die <strong>schneller und zuverlässiger</strong>
         wird — direkte Antworten statt Dokumentlisten, nachvollziehbare
@@ -66,7 +67,8 @@
         das <a href="https://maxliesegang.github.io/karlsruhe-oparl-viewer/" target="_blank" rel="noopener noreferrer">GemeinderatsRadar</a>
         (Vorlagen-Browse, Filter, Feeds) und das
         <a href="https://dis.delphi.tools" target="_blank" rel="noopener noreferrer">Desinformationssystem</a>
-        (Volltext-Facetten, Abstimmungs-Erkennung).
+        (Volltext-Facetten, Abstimmungs-Erkennung) oder die 
+      <a href="https://neposoft2.de/oklab/ris/start/1" target="_blank" rel="noopener noreferrer">Neposoft Ratssuche</a>
       </p>
     </section>
   </div>

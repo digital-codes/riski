@@ -7,11 +7,20 @@ const sections = [
   {
     id: 'was-ist-riski',
     title: 'Was ist riski?',
+    subtitle: 'riski ist ein Experiment!',
     paragraphs: [
       'riski macht den Inhalt des Karlsruher Ratsinformationssystems (RIS) — der Open-Data-Plattform der Stadt Karlsruhe — durchsuchbar und erklärbar. Das RIS enthält Sitzungen, Tagesordnungspunkte, Beschlussvorlagen („Papers“), Anträge, Anfragen und dazugehörige PDF-Dokumente im OParl-Format.',
       'Aus diesen Daten baut riski eine durchsuchbare Wissensbasis und beantwortet Fragen in natürlicher Sprache: „Was wurde zum Rückbau der Herrenalber Straße beschlossen?“ — mit Belegen, Zeitachse, Netzwerk und Karte.',
-    ],
-    bullets: [],
+      'riski nutzt Sprachmodelle und andere KI-Techniken, um die Inhalte zu analysieren, zu verstehen und in natürlicher Sprache zu beantworten.',
+      'Die Antworten sind nicht verlässlich! Jedenfalls noch nicht. Das wollen wir verbessern, darum bauen wir diese Plattform.',
+      'Die beiden Hauptgründe für die Unzuverlässigkeit der Antworten sind:',
+  ],
+  bullets: [
+        'Die Antworten werden von KI Modellen erzeugt. Alle KI-Methoden sind konstruktionsbedingt fehlerbehaftet. \
+        Wir merken das nicht immer, weil viele Fehler versteckt sind.',
+        'Die Dokumente aus dem RIS sind nicht strukturiert und nicht auf maschinelle Weiterverarbeitung optimiert. \
+        Die KI-Modelle müssen die Fakten erraten. Manchmal klappt das, manchmal nicht.'
+      ]
   },
   {
     id: 'oparl',
@@ -66,6 +75,7 @@ const sections = [
       'Auf die Treffermenge Ihrer Frage läuft eine fragegeleitete Zusammenfassung: ein Sprachmodell fasst ALLE gefundenen Dokumente bezogen auf Ihre Frage zusammen — mit nummerierter Dokumentenliste, Berücksichtigungsvermerk pro Dokument und Angabe, welche Dokumente nicht berücksichtigt wurden.',
       'Dazu entstehen auf einen Schlag: das Netzwerk der beteiligten OParl-Objekte, die Zeitachse der Ereignisse und die Karte der genannten Orte. Ergebnisse werden stufenweise geladen: Dokumentenliste sofort, Zeitachse und Netzwerk folgen, die Zusammenfassung wird nachgereicht.',
       'Sie können die Antwort verfeinern („Verfeinern“ = Zusammenfassung mit Volltexten neu erzeugen) und einzelne Dokumente abwählen — Netzwerk, Karte und Zusammenfassung passen sich sofort an.',
+      'Wenn Fakten aus dem Grounding oder Wissens-Graphen zur Verfügung stehen, werden sie hier eingebaut.',
     ],
     bullets: [],
   },
@@ -82,11 +92,20 @@ const sections = [
       'Verfeinern — für eine tiefere Antwort auf Basis der Volltexte.',
     ],
   },
+  {
+    id: 'mitmachen',
+    title: 'So helfen Sie mit',
+    subtitle: 'Geben Sie Feedback',
+    paragraphs: ['Am Ende der Zusammenfassungen gibt es Feedback-Möglichkeiten: War die Antwort gut oder schlecht?',
+    'Wenn der Text falsche Aussagen macht, oder Angaben zu Personen enthält, die nicht korrekt sind, markieren Sie dies mit der Privacy Checkbox.'
+    ],  
+    bullets: [],
+  },
 ];
 
 const planned = {
   title: 'Ausblick: Wissen statt nur Suche',
-  body: 'riski ist ein Forschungsprototyp — wir arbeiten an weiteren Funktionen. Insbesondere planen wir, strukturiertes Wissen aus den Dokumenten zu extrahieren, um die Suche schneller und zuverlässiger zu machen (Stichwort: Wissensgraph). Mehr dazu auf der Seite Wissen.',
+  body: 'riski ist ein Forschungsprototyp — wir arbeiten an weiteren Funktionen. Insbesondere planen wir, strukturiertes Wissen aus den Dokumenten zu extrahieren, um die Suche schneller und zuverlässiger zu machen (Stichworte: Grounding,Wissensgraph). Mehr dazu auf der Seite Wissen.',
 };
 
 const related = {
@@ -142,6 +161,7 @@ function scrollTo(id) {
 
     <section v-for="s in sections" :id="s.id" :key="s.id" class="docs-section">
       <h2>{{ s.title }}</h2>
+      <h3 v-if="s.subtitle">{{ s.subtitle }}</h3>
       <p v-for="(p, i) in s.paragraphs" :key="`p${i}`">{{ p }}</p>
       <ul v-if="s.bullets.length" class="docs-list">
         <li v-for="(b, i) in s.bullets" :key="`b${i}`">
@@ -231,6 +251,14 @@ function scrollTo(id) {
   margin: 0 0 10px;
   padding-bottom: 6px;
   border-bottom: 2px solid #667eea;
+}
+
+.docs-section h3 {
+  font-size: 1.1rem;
+  margin: 0 0 10px;
+  padding-bottom: 4px;
+  color: red;
+  font-weight: 800;
 }
 
 .docs-section p {
