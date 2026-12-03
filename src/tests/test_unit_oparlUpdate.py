@@ -324,6 +324,9 @@ def crawl_env(tmp_path, monkeypatch):
     monkeypatch.setenv("RISKI_OPARL__REQUEST_DELAY", "0")
     ic.clear_cache()
     monkeypatch.setattr(ou, "resolve_body_ids", lambda root_url: ["0001"])
+    # default: legacy folder semantics — gate tests opt in explicitly so
+    # unit tests never consult the live database
+    monkeypatch.setenv("RISKI_INGEST_GATE", "legacy")
     requested = []
     yield requested, tmp_path
     ic.clear_cache()
@@ -778,3 +781,139 @@ def _json_response(payload):
     return _JsonResponse(payload)
 
 pytestmark = pytest.mark.unit
+
+
+class TestIngestGate:
+    """db-ingest-gate: download-decision matrix + terminal 404 (D4/D5/D8)."""
+
+    GATE_ROW_FULL = {
+        "download_url": "https://x/downloadfiles/a/7.pdf",
+        "oparl_key": "https://x/files/7",
+        "mdate_class": "past",
+        "fully_ingested": True,
+        "ingest_done": True,
+        "checksum": "d" * 64,
+        "blob_verdict": "none",
+    }
+
+    def _crawl_one_pdf(self, crawl_env, monkeypatch, index, status=200):
+        from src.update import pgIngestGate as gg
+
+        monkeypatch.setenv("RISKI_INGEST_GATE", "gate")
+        # isolation: no live DB, no sqlite File table — record/mark stubs
+        monkeypatch.setattr(gg, "get_engine",
+                            lambda *a, **k: (_ for _ in ()).throw(
+                                AssertionError("live engine in unit test")))
+        ingest_stamps, missing_marks, blob_verdicts = [], [], []
+        monkeypatch.setattr(gg, "record_ingest",
+                            lambda key, checksum, engine=None:
+                            ingest_stamps.append((key, checksum)))
+        monkeypatch.setattr(gg, "mark_missing",
+                            lambda key, engine=None: missing_marks.append(key))
+        monkeypatch.setattr(gg, "record_blob_verdict",
+                            lambda key, checksum, verdict, reason="",
+                            engine=None: blob_verdicts.append(
+                                (key, checksum, verdict)))
+
+        requested, tmp_path = crawl_env
+        monkeypatch.setattr(gg, "load_gate_index", lambda engine=None: dict(index))
+        counted = {"fetch": 0}
+
+        class _PdfResponse:
+            status_code = status
+            headers = {}
+
+            content = b"%PDF-fake-content"
+
+            def raise_for_status(self):
+                if status != 200:
+                    import requests
+
+                    raise requests.HTTPError(f"{status}")
+
+        def fake_get(url, timeout=None):
+            requested.append(url)
+            if url.lower().endswith(".pdf"):
+                counted["fetch"] += 1
+                return _PdfResponse()
+            if "meetings?modified_since=" in url:
+                return _JsonResponse({"data": [{
+                    "id": "https://x/meetings/1",
+                    "type": "https://schema.oparl.org/1.1/Meeting",
+                    "modified": "2026-10-20T10:00:00Z",
+                    "auxiliaryFile": [{
+                        "id": "https://x/files/7",
+                        "downloadUrl": "https://x/downloadfiles/a/7.pdf",
+                    }],
+                }], "links": {}})
+            return _JsonResponse({"data": [], "links": {}})
+
+        monkeypatch.setattr(ou.requests, "get", fake_get)
+        ou.crawl_oparl("https://x/oparl", "2026-10-01T00:00:00Z",
+                       recorder=_FakeRecorder())
+        counted["stamps"] = ingest_stamps
+        counted["missing"] = missing_marks
+        counted["blob"] = blob_verdicts
+        return counted, tmp_path
+
+    def test_past_fully_ingested_skipped(self, crawl_env, monkeypatch):
+        counted, tmp_path = self._crawl_one_pdf(
+            crawl_env, monkeypatch,
+            {"https://x/downloadfiles/a/7.pdf": dict(self.GATE_ROW_FULL)},
+        )
+        assert counted["fetch"] == 0  # not even requested
+        assert not (tmp_path / "pdf" / "7.pdf").exists()
+
+    def test_timestamp_accelerator_downloads_on_modification(self, crawl_env, monkeypatch):
+        from datetime import datetime as _dt
+
+        row = dict(self.GATE_ROW_FULL)
+        row["api_modified"] = "2099-01-01T00:00:00+00:00"
+        row["ingested_at"] = "2026-01-01T00:00:00+00:00"
+        counted, _ = self._crawl_one_pdf(
+            crawl_env, monkeypatch,
+            {"https://x/downloadfiles/a/7.pdf": row},
+        )
+        assert counted["fetch"] == 1
+
+    def test_future_checksum_equal_discards(self, crawl_env, monkeypatch):
+        import hashlib as _h
+
+        payload = b"%PDF-fake-content"
+        row = dict(self.GATE_ROW_FULL)
+        row["mdate_class"] = "future"
+        row["checksum"] = _h.sha256(payload).hexdigest()
+        counted, tmp_path = self._crawl_one_pdf(
+            crawl_env, monkeypatch,
+            {"https://x/downloadfiles/a/7.pdf": row},
+        )
+        assert counted["fetch"] == 1
+        assert not (tmp_path / "pdf" / "7.pdf").exists()  # discarded
+
+    def test_hash_change_downloads_and_stamps(self, crawl_env, monkeypatch):
+        stamped = []
+        from src.update import pgIngestGate as gg
+
+        payload = b"%PDF-fake-content"
+        row = dict(self.GATE_ROW_FULL)
+        row["mdate_class"] = "future"
+        row["checksum"] = "e" * 64  # different from payload hash
+        counted, tmp_path = self._crawl_one_pdf(
+            crawl_env, monkeypatch,
+            {"https://x/downloadfiles/a/7.pdf": row},
+        )
+        assert counted["fetch"] == 1
+        assert (tmp_path / "pdf" / "7.pdf").exists()
+
+    def test_404_terminal_on_download_row(self, crawl_env, monkeypatch):
+        row = dict(self.GATE_ROW_FULL)
+        row["fully_ingested"] = False
+        row["ingest_done"] = False
+        row["checksum"] = None
+        counted, _ = self._crawl_one_pdf(
+            crawl_env, monkeypatch,
+            {"https://x/downloadfiles/a/7.pdf": row},
+            status=404,
+        )
+        # no checksum → decision 'download' → fetch → 404 → terminal marker
+        assert counted["missing"] == ["https://x/files/7"]

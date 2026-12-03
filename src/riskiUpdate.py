@@ -394,10 +394,14 @@ def _phase_grounding(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
 def _stage_defs(ledger: StageLedger) -> Dict[str, Dict[str, Any]]:
     engine = get_engine()
 
-    def files_with_content():
+    def files_with_chunks():
+        """Candidate universe per chunk presence — `File.content` is
+        retired (empty since the chunk unification; querying it made the
+        reconciliations silently no-op)."""
         with engine.connect() as conn:
             return [r[0] for r in conn.execute(text(
-                'SELECT "oparlKey" FROM "File" WHERE content IS NOT NULL'))]
+                'SELECT f."oparlKey" FROM "File" f WHERE EXISTS '
+                '(SELECT 1 FROM "File_chunks" fc WHERE fc."file_sid" = f.sid)'))]
 
     return {
         "summary": {
@@ -405,19 +409,21 @@ def _stage_defs(ledger: StageLedger) -> Dict[str, Dict[str, Any]]:
             "check": lambda key: (SUMS_DIR / f"{key}.md").is_file(),
         },
         "content": {
-            "candidates": files_with_content,
+            "candidates": files_with_chunks,
             "check": lambda key: _db_scalar(
-                'SELECT content IS NOT NULL FROM "File" WHERE "oparlKey" = :k',
+                'SELECT EXISTS (SELECT 1 FROM "File_chunks" fc '
+                'JOIN "File" f ON f.sid = fc."file_sid" '
+                'WHERE f."oparlKey" = :k)',
                 key, engine),
         },
         "teaser": {
-            "candidates": files_with_content,
+            "candidates": files_with_chunks,
             "check": lambda key: _db_scalar(
                 'SELECT teaser IS NOT NULL FROM "File" WHERE "oparlKey" = :k',
                 key, engine),
         },
         "geo": {
-            "candidates": files_with_content,
+            "candidates": files_with_chunks,
             "check": lambda key: _db_scalar(
                 'SELECT (SELECT count(*) FROM "Streets_items_Files" sf '
                 'JOIN "File" fl ON fl.sid = sf.file_id WHERE fl."oparlKey" = :k) + '
@@ -426,7 +432,7 @@ def _stage_defs(ledger: StageLedger) -> Dict[str, Dict[str, Any]]:
                 key, engine),
         },
         "tags": {
-            "candidates": files_with_content,
+            "candidates": files_with_chunks,
             "check": lambda key: _db_scalar(
                 'SELECT count(*) > 0 FROM file_tags_assoc_compat WHERE oparl_key = :k',
                 key, engine),

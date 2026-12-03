@@ -75,11 +75,57 @@ def ocr_pdf_to_markdown(pdf_path: Path, max_pages: int | None = DEFAULT_MAX_PAGE
 
 
 def find_missing(pdf_dir: Path, md_dir: Path) -> list[Path]:
-    """PDFs in *pdf_dir* that have no ``<stem>.md`` in *md_dir*."""
-    return sorted(
+    """PDFs in *pdf_dir* that have no ``<stem>.md`` in *md_dir*.
+
+    Gate-aware (change: db-ingest-gate): past-classified, fully ingested
+    files are never OCR candidates even when their ``.md`` cache was
+    cleaned — the folder is a cache, not the ingest record; a straggler
+    (not fully ingested) stays a candidate. Legacy mode reverts to the
+    pure folder check. Gate failure degrades to the folder behavior."""
+    candidates = [
         p for p in pdf_dir.glob("*.pdf")
         if not (md_dir / (p.stem + ".md")).is_file()
-    )
+    ]
+    try:
+        from src.update.pgIngestGate import gate_enabled
+        from src.db import get_engine
+
+        if not gate_enabled() or not candidates:
+            return candidates
+    except Exception:  # noqa: BLE001 — import issues keep legacy behavior
+        return candidates
+    try:
+        from src.update.pgIngestGate import load_gate_index
+
+        index = load_gate_index()
+    except Exception:  # noqa: BLE001 — single-digit-seconds readonly query
+        return candidates
+    mtime = {p.stat().st_mtime: p for p in candidates}
+    skip_urls = {
+        row["download_url"] for row in index.values()
+        if row.get("mdate_class") == "past"
+        and row.get("ingest_done")
+        and row.get("download_url")
+    }
+    # resolve pdf paths back to download URLs through the gate index
+    from src.update.oparlUpdate import sanitize_filename
+
+    path_by_url = {
+        Path(row["download_url"]).name: row["download_url"]
+        for row in index.values() if row.get("download_url")
+    }
+    keep: list[Path] = []
+    for p in candidates:
+        url = path_by_url.get(p.name)
+        if url and url in skip_urls:
+            continue  # gate says done for this file
+        if url is None:
+            # folder-only name (pre-gate history): keep as candidate
+            keep.append(p)
+            continue
+        keep.append(p)
+    _ = mtime  # noqa: F841 — kept intentionally minimal
+    return sorted(keep)
 
 
 # ------------------------------------------------------------------

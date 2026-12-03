@@ -97,6 +97,19 @@
   update-orchestration/` (7 reqs); docs crosscheck green — kgMigrateKnit
   and the handoff header updated to the 8,314-rounding state).
 
+## 8. db-ingest-gate follow-ups (change archived 2026-12-03 →
+##    openspec/changes/archive/2026-12-03-db-ingest-gate)
+
+- **Operator cleanup apply**: census dry-run reports 50,750 eligible
+  files ≈ 22.4 GB PDF + 388 MB MD reclaimable
+  (`python -m src.update.pgIngestGate cleanup` → review → `--apply`).
+  Refuses until hashes are backfilled (they are: 52,173 stamped).
+- **Drop the retired `File.content` column** (empty live; last reader
+  queries moved to chunk presence by db-ingest-gate): sweep remaining
+  readers, additive migration `ALTER TABLE "File" DROP COLUMN content`,
+  only after the rismdl-migration boundary is clear (rismdl carries no
+  content fields; the column is riski-legacy).
+
 ## Deferred by design (keep visible, do not treat as bugs)
 
 - rismdl's own `Grounding` table population — belongs to the future

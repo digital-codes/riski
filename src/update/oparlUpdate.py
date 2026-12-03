@@ -14,6 +14,7 @@ import hashlib
 import logging
 import requests
 from collections import deque
+from pathlib import Path
 from urllib.parse import urlparse, urlunparse, quote
 from datetime import datetime, timedelta, timezone
 
@@ -612,6 +613,27 @@ def crawl_oparl(root_url: str, start_from: str, recorder=None,
     if recorder is not None:
         recorder.start(start_from)
 
+    # db-backed download gate (change: db-ingest-gate): skips known,
+    # fully ingested past files; future/unknown files download for
+    # checksum comparison. Gate failure degrades to folder behavior.
+    from src.update.pgIngestGate import (
+        blob_path, decide_pdf_download, gate_enabled, load_gate_index,
+        mark_missing, record_blob_verdict, record_ingest,
+    )
+
+    gate_index: dict = {}
+    if gate_enabled():
+        try:
+            gate_index = load_gate_index()
+            logging.info("download gate index: %d files", len(gate_index))
+        except Exception as e:  # noqa: BLE001 — gate must never kill the crawl
+            gate_index = {}
+            logging.warning("download gate unavailable (%s) — folder behavior", e)
+    gate_stats = {"skipped_unchanged": 0, "rolling_verified": 0,
+                  "downloaded_for_checksum": 0, "hash_changed": 0,
+                  "hash_equal_discarded": 0, "new_downloads": 0,
+                  "terminal_missing": 0}
+
     while queue:
         current_url = queue.popleft()
         if current_url in visited:
@@ -620,17 +642,64 @@ def crawl_oparl(root_url: str, start_from: str, recorder=None,
 
         # PDF handling
         if current_url.lower().endswith('.pdf'):
-            logging.info("Saving PDF URL: %s", current_url)
+            # db-ingest-gate decision (checksum-first matrix, design D4/D8;
+            # folder state remains the cache speed-up, never the skip
+            # authority — legacy mode reverts to folder existence)
+            import random as _random
+
+            if gate_enabled() and gate_index:
+                decision, gate_row = decide_pdf_download(current_url, gate_index)
+            else:
+                decision, gate_row = "download", {}
+
             pdf_path = os.path.join(
                 OUTPUT_PDF_FOLDER,
                 sanitize_filename(current_url.split('/')[-1])
             )
-            if os.path.exists(pdf_path):
+
+            if decision == "skip":
+                gate_stats["skipped_unchanged"] += 1
+                # rolling re-hash verification (bounded fraction) guards the
+                # skip against silent server-side replacement (design D2)
+                frac = float(os.getenv("RISKI_GATE_VERIFY_FRACTION", "0"))
+                if frac > 0 and gate_row.get("checksum") \
+                        and _random.random() < frac:
+                    blob = fetch_pdf(current_url)
+                    if blob:
+                        digest = hashlib.sha256(blob).hexdigest()
+                        if digest == gate_row["checksum"]:
+                            gate_stats["rolling_verified"] += 1
+                        else:
+                            # drift: the standing checksum is void; the file
+                            # reprocesses through the idempotent stages
+                            record_ingest(gate_row["oparl_key"], digest)
+                            gate_stats["hash_changed"] += 1
+                            md_dir = (Path(os.getenv(
+                                "RISKI_DATA_DIR",
+                                "/mnt_ai/data/odd26/ris")) / "ko_extracted")
+                            (md_dir / (Path(current_url).stem + ".md")).unlink(
+                                missing_ok=True)
+                continue
+
+            if decision == "download_verify":
+                gate_stats["downloaded_for_checksum"] += 1
+            else:
+                gate_stats["new_downloads"] += 1
+
+            if os.path.exists(pdf_path) and decision != "download_verify":
+                # cache hit for a new/changed file — processing still needs
+                # its verdict, not a re-download
                 logging.info("Skipping existing PDF: %s", pdf_path)
                 continue
 
             pdf_data = fetch_pdf(current_url)
             if pdf_data:
+                checksum = hashlib.sha256(pdf_data).hexdigest()
+                if decision == "download_verify" \
+                        and checksum == gate_row.get("checksum"):
+                    # unchanged: discard (do not keep in the cache)
+                    gate_stats["hash_equal_discarded"] += 1
+                    continue
                 if not os.path.exists(OUTPUT_PDF_FOLDER):
                     os.makedirs(OUTPUT_PDF_FOLDER)
                 try:
@@ -638,6 +707,22 @@ def crawl_oparl(root_url: str, start_from: str, recorder=None,
                         f.write(pdf_data)
                 except IOError as e:
                     logging.error("Could not write PDF for %s: %s", current_url, e)
+                    continue
+                # stamp + blob verdict (D8); store-time hashing means the
+                # backfill stays complete for all future files
+                if gate_row.get("oparl_key"):
+                    record_ingest(gate_row["oparl_key"], checksum)
+                    _, is_pdf = blob_path(pdf_path)
+                    record_blob_verdict(
+                        gate_row["oparl_key"], checksum,
+                        "done" if is_pdf else "invalid",
+                        "" if is_pdf else "not a PDF (magic-byte check)",
+                    )
+            elif gate_row.get("oparl_key"):
+                # terminal vanished source (design D5): the deleted mirror
+               # flag ends the nightly 404 re-fetch noise
+                mark_missing(gate_row["oparl_key"])
+                gate_stats["terminal_missing"] += 1
             continue
 
         # JSON resources
@@ -714,6 +799,8 @@ def crawl_oparl(root_url: str, start_from: str, recorder=None,
             logging.debug("Skipped %d resource references from %s", skipped_refs, current_url)
 
     logging.info("Collection filter capabilities: %s", capabilities)
+    if gate_enabled():
+        logging.info("download gate decisions: %s", gate_stats)
 
     # The tracking table is the source of truth for the next run baseline.
     if recorder is not None:
