@@ -138,6 +138,23 @@ Hash-routed single-page app with a menu dropdown:
 
 Branding, legal links, map center and default query come from `GET /instance` at startup (Karlsruhe defaults as fallback).
 
+### Production serving (Apache)
+
+Apache must serve the **whole** built `app/dist/` tree (hashed bundles plus the public-derived files like `icons/`, `favicon.ico`) — a deploy that refreshes only `assets/` leaves public-derived paths 404 while the UI still loads.
+
+Ubuntu's `apache2.conf` ships a global alias that shadows docroot paths starting with `/icons/` (`Alias /icons/ "/usr/share/apache2/icons/"` — the directory-index glyph set): requests to `/icons/ai-act/….svg` are answered from the system icon directory and 404 even though the files exist in the docroot. The vhost needs the specific alias:
+
+```xml
+Alias /icons/ai-act/ /var/www/html/riski2/icons/ai-act/
+<Directory /var/www/html/riski2/icons/ai-act>
+    Options -Indexes
+    Require all granted
+</Directory>
+```
+
+Apache picks the most specific alias, so `/icons/ai-act/` wins over the global one. Apply in the site's vhost (443), then `apachectl configtest && systemctl reload apache2`; verify with `curl -I https://<host>/icons/ai-act/LABEL_AI_MODIFIED_black_transparent.svg`. Asset filenames are space-free (`LABEL_AI_MODIFIED_black_transparent.svg` — spaced names broke one serving layer; commit `c0892e7`).
+
+
 ## Configuration
 
 City-specific knowledge lives in `config/`, not in code. Resolution order per value: **environment** (`RISKI_<SECTION>__<KEY>`, double underscore nests — e.g. `RISKI_OPARL__SYSTEM_URL`, `RISKI_GEO__CITY`, `RISKI_SEARCH__FUSION_WEIGHTS`, `RISKI_PII__USE_PII_TEXT=false`) → **`config/instance.yaml`** (path override `RISKI_INSTANCE_CONFIG`) → **code defaults** (Karlsruhe).
