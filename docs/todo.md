@@ -1,0 +1,109 @@
+# Project todo — unfinished items
+
+> Working list of open items, checked by the agent on every session start
+> (see root `AGENTS.md`): if this list is non-empty, ask the user whether
+> to handle items. Every completed change must sync this list before
+> archiving (strike items or update their state). Newest evidence/commands
+> per item; keep entries thorough enough to resume cold.
+
+## 1. kgModelSelect nemotron leg on live riski pairs — DONE 2026-12-03
+
+- **Evidence**: `results/kg_model_selection.md` — nemotron leg on 6
+  hidden live pairs (statuses temporarily reset to `identified`, then
+  restored): 6/6 request + 6/6 response ok, field fill 0.708,
+  15.0 s/pair, 0 fails; crosschecks all `passed` with SystemOne noul
+  0.137–0.146 (verdict upserts refresh those 6 rows — evidence policy
+  respected). Recommendation `nvidia/NVIDIA-Nemotron-3-Super-120B-A12B`
+  consistent with the 2026-11-29 ristuning gate → flip evidence is
+  complete; `openspec/changes/nemotron-import/` is ready to archive.
+
+## 2. Cheap alternative to the SystemOne route for bulk usage
+
+- **What**: `SYSONE_*` in `src/private.py` (`SYSONE_MDL="metis"`,
+  `https://api.greenpt.ai/v1/systemone`) is the decision/verdict protocol
+  used by `pgIntentRouter` (intent decoding — **per /ask query, bulk,
+  expensive**), `kgTagSystemOne` (document tagging, nightly), the inline
+  crosscheck verdicts, and `kgTune` diagnose. Operator 2026-12-03: it is
+  expensive; find an alternative for bulk usage. **Limited sets of tests
+  may keep using SystemOne** until the alternative lands.
+- **Candidates to evaluate** (parity gates required: deterministic
+  answers, same noul/choice semantics):
+  - `OLC_SYSONE_*` ollama cloud `clef:27b-cloud` (same protocol, budget
+    already in use for kg tagging).
+  - local `d3:2b` ollama route (known: 24 s/doc, poor token packing —
+    only viable if latency budget relaxed for batch jobs).
+  - HF `HF_SYSONE` (`vllm-d3-GGUF`) — **rejected for kg** 2026-11-19:
+    truncates states >512 tokens (`docs/kg-hf-evaluation.md`); revisit
+    only with a chunk-and-aggregate wrapper.
+  - a plain chat "verdict" prompt on a cheaper cloud model (lossy:
+    loses the noul/choice score contract; needs a mapping layer).
+- **Scope**: the intent router is the priority (bulk); kg tagging can
+  follow. Do NOT touch the greenpt route for the diagnose/ccllm role.
+- **Acceptance**: parity report on a labeled sample (intent labels +
+  tagging confidences vs metis baseline), cost per 1k calls, latency;
+  documented decision in `docs/` + config switch in `private.py`.
+
+## 3. Grounding verification completion (documentation trail) — DONE 2026-12-03
+
+- **Evidence**: kgStatus.md build checklist hidden (all rows verified
+  implemented; `kg_crosschecks` 8,139 verdicts carry the inline verdicts,
+  kgModelSelect carries the deepinfra leg with a recorded live row,
+  kgExport functional, the 2026-12-03 full-flow run = end-to-end). The
+  remaining pair-only anchored grounding rows (13 of 8,314) are
+  by-design evidence carriers, not a defect; re-anchoring happens
+  automatically on pair churn via the gated upsert
+  (`kgMigrate --apply --skip-tags`) if sids ever resolve.
+
+## 4. Ops: dev-box interpreter gap for the update pipeline
+
+- **What**: on this dev box `/usr/bin/python3` lacks `pgvector` and
+  `spacy` — the `content` and `protocols` phases fail immediately if the
+  pipeline runs under it (2026-12-03 full-flow run, report
+  `update_report_2026-12-03_0206.md`).
+- **How**: run the pipeline with `/home/agent/bin/python3.14` (both
+  modules present); the production cron line in `README.md` references
+  `/srv/riski` (deployment host) and is unaffected.
+- Re-run of the failed phases is idempotent: done, exit 0
+  (`results/riskiUpdate_repair_content_protocols.log`).
+
+## 5. `test_integration_updateReport` hermeticity (pre-existing)
+
+- **What**: `src/tests/test_integration_updateReport.py::
+  test_report_collects_sync_stats_and_ledger_transitions` fails on clean
+  HEAD too (verified via `git stash` A/B, 2026-12-03): the report's
+  "Enrichment stages" summary line `teaser: done=0 failed=1 empty=0` is
+  absent because the live-DB ledger state cooks the fixture; not
+  hermetic, unrelated to any current change.
+- **Fix idea**: the fixture should use an isolated ledger stage set or
+  assert only against rows it recorded (the assertion predates the
+  pii_masks/protocols phases); also align mock list with the phase set
+  (new phases must be added to its mock tuple — done once in
+  nemotron-import via `_phase_grounding`).
+
+## 6. change archives — DONE 2026-12-03
+
+- `update-summary-log` archived to
+  `openspec/changes/archive/2026-12-03-update-summary-log/` (3/3 tasks;
+  delta synced: update-orchestration now 8 requirements; docs crosscheck
+  green — README + orchestrator docstring quote the JSONL path and
+  `RISKI_SUMMARY_LOG` override).
+
+## 7. nemotron-import archive — DONE 2026-12-03
+
+- **Evidence**: archived to
+  `openspec/changes/archive/2026-12-03-nemotron-import/` (all artifacts
+  + 23/23 tasks done; delta specs synced to `openspec/specs/
+  kg-statement-extraction/` (12 reqs) and `openspec/specs/
+  update-orchestration/` (7 reqs); docs crosscheck green — kgMigrateKnit
+  and the handoff header updated to the 8,314-rounding state).
+
+## Deferred by design (keep visible, do not treat as bugs)
+
+- rismdl's own `Grounding` table population — belongs to the future
+  generic-datamodel migration (kg-tuning-import D5/D6).
+- `Recurrent` reltype rows for recurring budget items and the deferred
+  `skos:exactMatch` party/GND bridges (kg-tuning-import-handoff optional
+  hooks; separate change).
+- `document-teasers`/`kgTagSchema` stage docs still describe the retired
+  local-tag seeding — cosmetic doc drift only (kgStatus.md pipeline
+  block cleaned up 2026-12-03).

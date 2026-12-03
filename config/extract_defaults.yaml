@@ -1,0 +1,335 @@
+# Extraction/grounding model configuration, mirrored from ../ristuning
+# config/defaults.yaml (change: nemotron-import, D2/D3) — verbatim copy so the
+# riski extract backend resolves the same production nemotron settings
+# (model.name/base_url + extract/verify ground(s) contract parameters).
+# The corpus merge config lives under config/corpora/<corpus>.yaml;
+# selection via --corpusgetParameterName parameter or env RIS_CORPUS (default: ris-karlsruhe).
+# Credentials: never a literal key here — key resolution is DEEPINFRA_KEY (env)
+# with fallback to src/private.py (EMB_KEY, the DeepInfra account key).
+
+model:
+  name: openai/nvidia/NVIDIA-Nemotron-3-Super-120B-A12B  # Benchmark 100 Docs (2026-11-25): bester Score 0.795, 3.1 s/doc, 0 JSON-Fails
+  fallback: openai/deepseek-ai/DeepSeek-V4-Flash         # Zweitplatzierter (0.682, 4.3 s/doc); ersetzt Qwen3.5-9B (60-90 s/call bei Congestion)
+  base_url: https://api.deepinfra.com/v1/openai
+  max_tokens: 2400
+  temperature: 0.0
+  disable_thinking: true
+  timeout: 120          # Sekunden bis kein-Antwort-Cut-Off
+  num_retries: 3               # Rate-Limit/Model-busy ist Normalfall: Retry-Backoff statt FAIL; 1 bei Reasoning-Modellen (denen sonst into reasoning_content brennen)
+  document_prefetch_limit: 12000       # Zeichengrenze der Document- Jerry (Critic-Inputs)
+
+segment:
+  max_retries: 3               # Critic-Iteration: Versuche mit Critic-Feedback
+  context_chars: 2000          # Laenge des Vorspann-Kontexts fuer Extraktion/Verify
+  critic_doc_limit: 40000      # Critic sieht das GANZE Dokument (> prefetch_limit)
+  instruction: |
+    Du zerlegst ein RIS-Dokument in Topics für die faktengetrennte
+    Extraktion (ein Grounding-Record je Topic).
+
+    Regeln:
+    - Bestimme den Dokumenttyp (`doctype`), z. B. "beschlusswortlaut"
+      (Wortlaut der Beschlüsse einer Sitzung), "tagesordnung",
+      "bekanntgabe" (Bekanntgabe nichtöffentlich gefasster Beschlüsse)
+      oder "beschlussvorlage".
+    - Ein Topic ist ein Beschluss-Item mit eigenem Ergebnis: ein TOP im
+      Beschluss-Wortlaut oder in der Tagesordnung, ein Sitzungs-/Offenlage-
+      Abschnitt in einer Bekanntgabe, ein Unter-Item einer Beschlussvorlage.
+      TOP-Nummern koennen im Dokument springen oder Luecken haben (z. B.
+      von TOP 8 direkt zu TOP 10) — verankere nur die VORHANDENEN Items,
+      fuege keine Items fuer fehlende Nummern ein.
+    - Unter-Items mit eigenem Ergebnis/Entgelt im Entscheidungsteil einer
+      Vorlage (nummeriert als "I.", "II.", ... oder "A)", "B)") sind EIGENE
+      Topics; die Kurzfassung nimmt sie nur vorweg und ist KEIN eigener
+      Topic-Anker und KEIN eigener Abschnitt. Verankere die Zeilen des
+      Entscheidungsteils (occurrence="last"); je nach Dokument kann auch
+      die Kurzfassung als einziges Item vorliegen — dann genau ein Topic.
+    - Enthält das Dokument genau EINEN Beschluss bzw. ein einziges Ergebnis,
+      gib GENAU EIN Topic zurück (Standardfall, z. B. Beschlussvorlage mit
+      einem Beschlusswortlaut).
+    - `title`: sprechende Bezeichnung des Items, wortnah aus dem Dokument
+      (z. B. "TOP 5: Stiftungen der Ortsverwaltung, Rechnungsabschluss 2016").
+    - `anchor`: WÖRTLICHES Zitat der EINEN Dokumentzeile, mit der das Topic
+      im Dokument beginnt (typisch die TOP-/Überschriftenzeile; KEINE
+      mehrzeiligen Blöcke, keine laufenden Nummern ergänzen). Der Anker MUSS
+      den Abschnitts-Anfang EINDEUTIG markieren: er kommt im Dokument
+      (abgesehen von Whitespace-/Typografie-Unterschieden) genau einmal vor.
+      Reiche der Anchor-Zeile ggf. Text NUR auf derselben Zeile nach, bis
+      die Stelle eindeutig ist (z. B. "TOP 2: Monitoringbericht zum
+      Baggersee Grötzingen").
+    - Wird dieselbe Zeile MEHRFACH genannt (z. B. Kurzfassung am Kopf UND
+      Entscheidungsteil: "IV. Nikolauskapelle Durlach - Dauermiete"), loest
+      das System regelmaessig die LETZTE Nennung als Abschnittsbeginn auf
+      (Kurzfassung nimmt nur vorweg). Optional kannst du das Feld
+      `occurrence` setzen ("first"/"last"), wenn eine andere Nennung gilt.
+    - Der erste Abschnitt beginnt am Dokumentanfang: der Vorspann/Kopfbereich
+      (Laufzettel, Gremium-Termin-TOP-Tabelle, über mehrere Zeilen umbrochener
+      Titelblock) gehört zum ersten Topic. Die Titelzeile im Kopfbereich ist
+      daher ein GÜLTIGER Anker des ersten Topics; wähle die eine Zeile, die
+      das Topic eindeutig benennt (beim Standard-Dokument: die Dokument-
+      Titelzeile, z. B. die Betreffzeile einer Vorlage).
+    - Fussnoten, Links, Unterschriftenblöcke und Seitenmarken ("– 2 –")
+      gehören zum Topic, in dessen Abschnitt sie stehen — kein eigenes Topic.
+  output_desc: |
+    JSON-Objekt mit genau diesen Keys: {"doctype": "<dokumenttyp>",
+    "topics": [{"title": "<titel>", "anchor": "<wörtliches Anker-Zitat>"}]}.
+    Mindestens ein Topic; topics in Dokumentreihenfolge; anchor wörtlich
+    aus dem Dokument, eindeutig auflösbar. Optional je Topic das Feld
+    "occurrence" ("first"/"last") bei mehrfach genannten Anker-Zeilen;
+    das System loest sonst auf die letzte Nennung auf.
+  repair_instruction: |
+    Repair-Modus (wenn der Input `repair` nicht '-' ist): Eine vorherige
+    Zerlegung hat der Critic abgelehnt oder sie war fehlerhaft; Beschreibung
+    und Issues stehen im Input `repair`. Antworte erneut mit KORREKTEM
+    JSON-Objekt (gleicher Aufbau), verbessere genau die bemängelten
+    Stellen: eindeutige Anker, vollständige Abdeckung, Standard-Dokumente
+    mit genau einem Topic.
+    Bei "Anker mehrdeutig (N Treffer)": fügen JEDEM betroffenen Topic das
+    Feld `occurrence` hinzu — "last" wenn die letzte Nennung den
+    Entscheidungsteil markiert (regelmaessig: Kurzfassung wiederholt den
+    Titel vor dem Entscheidungsteil), "first" wenn die erste Nennung
+    gilt. Bei "Anker nicht gefunden": zitiere die Zeile WÖRTLICH (eine
+    Zeile, gleiche Schreibweise wie im Dokument).
+  critic_instruction: |
+    Critic: Prüfe die vorgeschlagene Topic-Zerlegung eines RIS-Dokuments.
+
+    Prüfkriterien:
+    - Die vorgelegte Zerlegung ist vom Solver deterministisch GEPRUEFT:
+      jeder Anker ist im Dokument aufgeloest (whitespace-/typografie-
+      tolerante Textsuche, auch über Zeilenumbrüche umbrochene Titel);
+      mehrfach genannte Anker-Zeilen sind mit `occurrence` (first/last)
+      regelmaessig auf den Entscheidungsteil aufgeloest; die Abschnitte
+      stossen direkt aneinander und laufen vom Anker bis zum nächsten
+      Anker bzw. bis zum Dokumentende (letztes Topic). Nimm diese Pruefung
+      als gegebene Tatsache; zweifle NICHT an Anker-Existenz,
+      Abschnittsgrenzen oder "nicht abgedeckten Restabschnitten" — es gibt
+      by construction keine Reste. Wenn ein Anker dir nicht auffindbar
+      erscheint: pruefe Zeilenumbrueche und Bindestrich-Varianten (`-` vs.
+      `–` vs. `—`) und nutze das aufgezeigte "Abschnitt beginnt mit"-Zitat
+      als Wörtlichkeits-Beleg — es ist wörtlich aus dem Dokument genommen,
+      nicht aus dem Nichts gesponnen.
+    - Jeder Titel identifiziert den BEGINN seines Abschnitts EINDEUTIG und
+      beschreibt sachlich genau das Beschluss-Item, das in seinem Abschnitt
+      behandelt wird; der verifizierte Abschnittsbeginn ist als Zitat
+      angegeben und darf kontrolliert werden. Titel stammen sprachlich aus
+      dem Dokument, DUERFEN aber gebuendelt/verkuerzt sein ("Turmbergterrasse"
+      statt der vollen Kopfzeile) — lehne NICHT wegen fehlender wörtlicher
+      Titeluebereinstimmung ab; die Verankerung im Dokument leistet der
+      Anker (vom Solver geprueft).
+    - Der Kopfbereich (Laufzettel, Gremium-Termin-TOP-Tabelle, über mehrere
+      Zeilen umbrochener Titelblock) gehört zum ersten Topic; die Titelzeile
+      im Kopfbereich ist ein GÜLTIGER Anker. Lehne eine Zerlegung NICHT ab,
+      nur weil der Anker im Kopfbereich steht.
+    - Jedes verhandelte Beschluss-Item des Dokuments gehört zu genau einem
+      Topic, nichts doppelt, nichts ausgelassen; ein Standard-Dokument mit
+      nur einem Beschluss hat genau ein Topic, das das ganze Dokument
+      abdeckt (Fussnoten/Links/Unterschriften inklusive). SPRINGENDE oder
+      fehlende TOP-Nummern (z. B. TOP 8 gefolgt von TOP 10) sind KEINE
+      Abdeckungs-Luecke: es zaehlt nur, dass jedes im Dokument VORHANDENE
+      Item abgedeckt ist.
+    - Jedes Topic hat Titel und Anker; die Anker liegen in einer sinnvollen
+      Reihenfolge (Dokumentablauf); Fussnoten/Links/Unterschriften und
+      Seitenmarken gehören mit zum Abschnitt, in dem sie stehen.
+    Antworte NUR mit JSON: {"pass": true/false, "issues": ["..."]}
+
+extract:
+  outcome_values: [zugestimmt, abgelehnt, kenntnisnahme, zurueckgezogen]
+  # monetäre Statement-Confidence: Festbetrag = 1.0, Hedge-/Range-Formulierungen reduziert
+  hedged_terms: [erwartet, geschaetzt, "geschätzt", prognostiziert, kalkuliert, geplant, "ca.", rund]
+  range_terms: ["bis zu", "Höchstgrenze", "hoechstgrenze", zwischen, mindestens, "mehr als"]
+  outcome_synonyms:
+    approv: zugestimmt
+    "stimmt zu": zugestimmt
+    zustimm: zugestimmt
+    "einstimmig zu": zugestimmt
+    rjek: abgelehnt
+    beleh: abgelehnt
+    geleh: abgelehnt
+    nntnisna: kenntnisnahme
+    enntnisna: kenntnisnahme
+    noted: kenntnisnahme
+    "knowledge taken": kenntnisnahme
+    urueckge: zurueckgezogen
+    withdraw: zurueckgezogen
+  instruction: |
+    Du extrahierst die Fakten für einen Grounding-Record aus einem
+    RIS-Dokument (Beschlussvorlage, Bekanntgabe oder Beschlusswortlaut).
+
+    Regeln:
+    - EIN Record je vorgelegtem Abschnitt (Topic). Der Input `document`
+      enthaelt den Abschnitt des Topics (Standard-Dokument: das ganze
+      Dokument); der Input `topic` nennt den Titel des Topics. Enthaelt der
+      Abschnitt MEHRERE Beschluss-Items, gib alles Wesentliche als kurz
+      kommagetrennte Einzelbeschreibungen in `action` wieder (bei sehr
+      langer Liste: das dominante Item). Rolle nur das Topic `topic` aus;
+      keine Fakten zu anderen Topics.
+    - Belege dokumentweite Werte (z. B. `meeting_date`, `author`) aus dem
+      Vorspann im Input `document_context`, wenn sie im Abschnitt fehlen.
+    - Nur Fakten, die LITERALLY im Abschnitt oder Kontext stehen. Nichts
+      ergänzen oder raten; fehlende Werte = null.
+    - Kontrollvokabular: `outcome` nur aus (zugestimmt, abgelehnt,
+      kenntnisnahme, zurueckgezogen).
+    - Monetäre Angaben nach Richtung getrennt: Kosten/Ausgaben (auch
+      Auszahlungen, Bürgschaften, Zuschusshöhen) in `cost`; Ertraege
+      (Einzahlungen, Mehrerträge, Ertrag, Erlöse) in `revenue`. Ein
+      genannten Betrag nur im `action`-Narrativ belassen ist unzulässig.
+      Aufbau je Betrag: {"value": wörtlicher Betrag aus dem Dokument,
+      "statement_confidence": Sicherheit der Aussage — fester/beschlossener
+      Betrag = 1.0; Schätzformulierungen ("erwartete", "ca.", "geschätzt",
+      "geplant") und Spannen ("bis zu", "zwischen") reduziert,
+      "model_confidence": Extraktions-Sicherheit}; beides Werte 0..1.
+      Kein Betrag im Abschnitt → `cost` und `revenue` null.
+    - EINE `meeting_date` je Record als ISO-8601 (ggf. nur Datum → T00:00:00).
+    - `author` = Antragsteller/Gremium, `actor` = ausführende Stelle
+      (meist eine Organisation der Stadt Karlsruhe).
+  max_retries: 3                       # Self-Healing: Versuche mit Fehler-Feedback
+  # extract.abbreviations ist korpusweise (config/corpora/<name>.yaml):
+  # Kurzeichen -> Bedeutung, jedes Corpus eigene Kurzeichen/Bededeutungen.
+  # Beispiel: {"ö": "öffentlich", "nö": "nicht-öffentlich"} (Karlsruhe-TOP-Tabelle).
+  date_formats: ["%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%dT%H:%M",
+                 "%Y-%m-%d", "%d.%m.%Y %H:%M", "%d.%m.%Y"]
+  repair_instruction: |
+    Repair-Modus (wenn der Input `repair` nicht '-' ist): Ein vorheriger
+    Versuch hat fehlerhafte Ausgabe geliefert; die Beschreibung des Problems
+    und ein Auszug der fehlerhaften Antwort stehen im Input `repair`.
+    Antworte erneut mit KORREKTEM JSON-Objekt: gleiche Keys, keine
+    zusaetzlichen Keys, behebe genau die Fehlerklasse (unescaped
+    Anfuehrungszeichen, fehlende Kommas, truncierte Strings). Werte nur
+    uebernehmen, wenn sie wortwoertlich im Dokument stehen.
+  output_desc: |
+    JSON-Objekt mit genau diesen Keys (fehlende Werte null):
+    action, actor, audience, author, constraints, cost, end_date, impact,
+    meeting_date, outcome, revenue, source_refs, start_date, topic; provenance ist
+    ein Object mit method="dsp-extract-v1", confidence und updated_at.
+    cost/revenue (wenn Betraege) als Objekt {value, statement_confidence,
+    model_confidence} mit wörtlichem Betrag; `keywords` und
+    `related_documents` sind KEINE Extraktions-Ziele
+    (related_documents wird vom Framework belegt); gib beide Keys nicht aus.
+
+verify:
+  thresholds: {number: 0.8, date: 0.8}
+  critic_instruction: |
+    Kritiker: Bewerte, ob das Fakt-JSON das RIS-Dokument vollständig und
+    widerspruchsfrei wiedergibt.
+
+    Antworte NUR mit JSON:
+    {"consistent": true/false, "missing": [...], "contradictions": [...]}
+    missing = wichtige Fakten, die im Dokument stehen aber im JSON fehlen.
+    contradictions = Fakten im JSON, die dem Dokument widersprechen.
+    Betrags-Zuordnung pruefen: Kosten/Ausgaben (auch Auszahlungen,
+    Bürgschaften, Zuschusshoehen) gehören in `cost`, Ertraege (Einzahlungen,
+    Mehrertraege, Ertrag, Erlöse) in `revenue` — jeweils als Objekt {value,
+    statement_confidence, model_confidence}. Betraege, die NUR im
+    `action`-Narrativ stehen, waehrend `cost`/`revenue` null ist, zaehlen
+    als missing. `statement_confidence` muss zur Wortlage passen
+    (Schaetzung wie "erwartet"/"ca." oder Spanne wie "bis zu" darf nicht
+    1.0 sein) — Abweichungen als contradiction nennen.
+    `keywords` und `related_documents` sind KEINE Fakten-Ebene und KEINE
+    Extraktions-Ziele: prüfe sie NICHT, rechne sie weder als fehlend noch
+    als Widerspruch (bleiben leer, Belegung durch Framework/spätere Stufen).
+
+refine:
+  threshold: 0.8
+  max_cycles: 1                        # Cycles pro Aufruf; Wiederaufruf = weiterer Cycle
+  instruction: |
+    Verbessere das Fakt-JSON anhand des Verifikator-Feedbacks.
+
+    Regeln:
+    - Ergänze fehlende Fakten, korrigiere Widersprüche: NUR Literale Texte
+      aus dem Dokument. Nichts ergänzen oder raten.
+    - Monetäre Fehleinträge nachregeln: Kosten/Ausgaben (Auszahlungen,
+      Bürgschaften, Zuschusshoehen) in `cost`, Ertraege (Einzahlungen,
+      Mehrertraege, Ertrag, Erlöse) in `revenue`, jeweils {value,
+      statement_confidence, model_confidence} mit wörtlichem Betrag;
+      statement_confidence zur Wortlage (Schaetzung/Spanne reduziert).
+    - Das JSON-Format bleibt exakt gleich: GLEICHE Keys, KEINE zusätzlichen
+      oder neuen Keys; fehlende Werte null.
+    - `keywords` und `related_documents` sind KEINE Extraktions-Ziele:
+      belege sie nicht (bleiben leer).
+    - outcome kontrolliert: zugestimmt, abgelehnt, kenntnisnahme,
+      zurueckgezogen. meeting_date ISO-8601.
+
+nli:
+  # Task 1.3: XNLI-Klassifikator (multilingual, deutsch) fuer die Konsistenz-
+  # pruefung. Encoder-Modell -> lokal per transformers (llama.cpp/GGUF ist
+  # ungeeignet: kein DeBERTa-Converter, kein Sequence-Classification-Op).
+  enabled: true
+  model: MoritzLaurer/mDeBERTa-v3-base-xnli-multilingual-nli-2mil7
+  local_dir: /mnt_ai/models/bert/nli/mdeberta-xnli   # Snapshot; fehlt er, greift model (Hub)
+  max_chars: 1200          # Praemissen-Textlimit vor dem Tokenizer
+  max_tokens: 512          # Tokenizer-Truncation
+  threads: 4               # torch-CPU-Threads
+  batch_size: 8
+  # Task 3.6: Score-Faktor je NLI-Relation (multipilikativ auf den 4-Check-
+  # Basis-Score; Widerspruch sperr zusaetzlich `passed`).
+  factors: {entailment: 1.0, neutral: 0.8, contradiction: 0.4}
+  # label_map nur wenn das Modell numerische Labels liefert (id2label pruefen)
+
+train:
+  # QLoRA-SFT auf dem Silver-Datensatz (src/train_lora.py --train).
+  # Benoetigt GPU-Host + peft/accelerate/bitsandbytes. Lauf-Entscheid 2026-11-27:
+  # base_model = ibm-granite/granite-4.2-30b (dense GQA, Apache-2.0, 512K ctx);
+  # NVIDIA-Nemotron-3-Super-120B-A12B verworfen (MoE/Mamba/NVFP4 — kein
+  # bitsandbytes-NF4-Pfad, 8xH100-Minimum).
+  base_model: ibm-granite/granite-4.2-30b
+  out_dir: models/lora
+  # HF-Artefakte des Laufs vom 2026-11-27 (Infra-Referenzen, keine Secrets;
+  # HF_TOKEN kommt ausschliesslich aus der Laufzeitumgebung).
+  # HF-Artefakte (aktuell: Holdout-Re-Run 2026-11-28, v2-Linie; v1 bleibt als
+  # 2026-11-27-Lauf im Ledger referenziert):
+  adapter_repo: d-k-i/granite-4.2-30b-extractor-lora-v2
+  merged_repo: d-k-i/granite-4.2-30b-extract-merged-v2
+  # Deployed Endpoints (A/B-Bench legs, HF Inference, vLLM; scale-to-zero):
+  merged_endpoint: https://6b09ca4b81550df2d53e3411.endpoints.huggingface.cloud/v1/chat/completions
+  baseline_endpoint: https://6ae2f93cab20e518b003be5d.endpoints.huggingface.cloud/v1/chat/completions
+  lora_r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules: [q_proj, k_proj, v_proj, o_proj]
+  epochs: 3
+  lr: 0.0002
+  batch: 1
+  grad_accum: 8
+  max_len: 4096
+
+store:
+  db_path: data/grounding.db
+
+# Silver export (src/silver_export.py): optional, deterministic eval holdout.
+# enabled: false keeps the export byte-identical to the archived 2026-11-27
+# run (parity rule). fraction/seed are ledger-relevant: every stats.json
+# records them so a split is reproducible from config alone.
+silver:
+  holdout:
+    enabled: false      # flip to true only for a training re-run with eval split
+    fraction: 0.1       # share of filtered topics reserved as eval (topic level)
+    seed: 20261128      # fixed seed -> same train/eval ids on every re-export
+
+# Pre-flip pipeline bench (out-of-sample gate): bench legs, each resolving its
+# own (model, api_base, api_key). key_env names an environment variable only —
+# the credential VALUE comes from the runtime env at call time; never put a
+# literal key in this file. Endpoint URLs referenced via base_url_key into the
+# [train] section (single source, merge-safe string reference instead of YAML
+# anchors); provider legs use inline base_url.
+bench:
+  legs:
+    merged:
+      # QLoRA merged extractor (fine-tuning run 2026-11-27), HF Inference
+      # endpoint (scale-to-zero, cold-start handled by warm-up ping).
+      base_url_key: merged_endpoint
+      model_ref: "openai/d-k-i/granite-4.2-30b-extract-merged"
+      key_env: HF_TOKEN
+      note: "merged Granite QLoRA candidate — bench leg 1 of the pre-flip gate"
+    granite-baseline:
+      # Un-tuned Granite base on the same endpoint type; known quirk: responds
+      # 401 on GET /health while still waking on POST traffic (warm-up treats
+      # 401 as "reachable").
+      base_url_key: baseline_endpoint
+      model_ref: "openai/ibm-granite/granite-4.2-30b"
+      key_env: HF_TOKEN
+      note: "un-tuned Granite baseline — bench leg 2, comparison anchor"
+    nemotron:
+      # Production reference (benchmark winner 2026-11-25) on DeepInfra.
+      model_ref: "openai/nvidia/NVIDIA-Nemotron-3-Super-120B-A12B"
+      base_url: https://api.deepinfra.com/v1/openai
+      key_env: DEEPINFRA_KEY
+      note: "current production model — bench leg 3, provider leg"

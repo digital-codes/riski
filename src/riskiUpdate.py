@@ -36,7 +36,11 @@ Failure philosophy (amended proposal, 2026-10-25 / 2026-11-26):
   failures.
 - **Report.** A markdown report is re-rendered after every phase (an
   interrupted run still leaves a usable report) into the snapshot
-  directory.
+  directory. Additionally every run appends exactly one JSONL summary
+  record (date, exit code, sync counters, per-phase status/duration,
+  per-stage processed counts) to ``results/update_summary.jsonl``
+  (change: update-summary-log; append-only, log-only failure semantics,
+  path override ``RISKI_SUMMARY_LOG``).
 
 Usage:
     python src/riskiUpdate.py [--phases sync,enrich] [--skip teasers]
@@ -54,6 +58,7 @@ import dataclasses
 import fcntl
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -75,6 +80,11 @@ PDF_DIR = DATA_DIR / "ko_pdf"
 MD_DIR = DATA_DIR / "ko_extracted"
 SUMS_DIR = DATA_DIR / "ko_sums"
 SNAPSHOT_DIR = os.getenv("RISKI_SNAPSHOT_DIR", "/mnt_ai/data/riski/snapshots")
+# cumulative one-line-per-run summary (change: update-summary-log)
+SUMMARY_LOG = Path(os.getenv(
+    "RISKI_SUMMARY_LOG",
+    str(Path(__file__).resolve().parent.parent / "results" / "update_summary.jsonl"),
+))
 LOCK_FILE = os.getenv("RISKI_UPDATE_LOCK", "/tmp/riski-update.lock")
 
 CRITICAL = "critical"
@@ -352,6 +362,32 @@ def _phase_protocols(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     return {}
 
 
+GROUNDING_TIMEOUT = float(os.getenv("RISKI_GROUNDING_TIMEOUT", "10800"))  # 3h
+
+
+def _phase_grounding(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
+    """Run the gated kg chain (change: nemotron-import, D8; capability
+    ``kg-statement-extraction`` / ``kg-postgres-store``).
+
+    The kg stages are new-docs-only by construction: identification skips
+    pair keys already in the staging store, statement extraction resumes on
+    ``status='statements'``, SystemOne tagging skips docs with ``file_tags``
+    rows, the migration upserts. The chain runner keeps its own verification
+    gates (identify/dry-run mismatch aborts)."""
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parent.parent / "scripts" / "kgUpdateVerify.py"
+    code = subprocess.run(  # noqa: S603 - fixed repo script, no shell
+        [sys.executable, str(script)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        timeout=GROUNDING_TIMEOUT,
+    )
+    if code.returncode != 0:
+        tail = "\n".join((code.stdout or "").splitlines()[-25:])
+        raise RuntimeError(f"kgUpdateVerify exited {code.returncode}:\n{tail}")
+    return {"output": (code.stdout or "").strip()[-2000:]}
+
+
 # stage definitions for ledger integration: stage -> (candidate universe,
 # done-check). The candidate universe is derived from reality; `pending()`
 # filters it by the ledger.
@@ -471,6 +507,8 @@ def build_registry(ctx: RunContext, ledger: StageLedger,
                  lambda: _phase_pii_masks(ctx, ledger))
     registry.add("protocols", BEST_EFFORT,
                  lambda: _phase_protocols(ctx, ledger))
+    registry.add("grounding", BEST_EFFORT,
+                 lambda: _phase_grounding(ctx, ledger))
     return registry
 
 
@@ -574,9 +612,10 @@ def run_update(phases: Optional[str] = None, skip: Optional[str] = None,
         ctx.finished_at = datetime.now(timezone.utc).isoformat()
         ctx.stage_summaries = {s: ledger.summary(s) for s in ledger.stages}
         ctx.poison = ledger.poison(threshold=poison_threshold)
+        ctx.row_deltas = _row_deltas(counts_before, _row_counts(engine))
         render_report(ctx, registry, all_results, counts_before,
-                      _row_deltas(counts_before, _row_counts(engine)),
-                      ledger, poison_threshold, report_path)
+                      ctx.row_deltas, ledger, poison_threshold, report_path)
+        append_summary_log(ctx, registry, all_results)
         release_lock()
 
     print(f"report: {report_path}", flush=True)
@@ -588,6 +627,49 @@ def _row_deltas(before: Dict[str, int], after: Dict[str, int]) -> Dict[str, Dict
             for t, b, a in zip(MAIN_TABLES,
                                (before[t] for t in MAIN_TABLES),
                                (after[t] for t in MAIN_TABLES))}
+
+
+# ----------------------------------------------------------------------
+# cumulative summary log (change: update-summary-log)
+# ----------------------------------------------------------------------
+
+def append_summary_log(ctx: RunContext, registry: PhaseRegistry,
+                       all_results: Dict[str, PhaseResult]) -> None:
+    """Append exactly one JSONL record per run to ``SUMMARY_LOG``.
+
+    One line carries run date, exit code class, sync retrieval counters,
+    per-phase status/duration and per-stage processed counts (ledger
+    summaries + row deltas) — enough to audit a run from the log alone.
+    Append-only: re-runs and partial runs each add their own line, never
+    rewriting history. Failure to append is a warning, never a run error
+    (log-only semantics; the exit code is decided before the append)."""
+    try:
+        executed = {p.name: p for p in ctx.phases}
+        record = {
+            "date": (ctx.started_at or "")[:10],
+            "started_at": ctx.started_at,
+            "finished_at": ctx.finished_at,
+            "exit_code": int(ctx.exit_code),
+            "snapshot": str(ctx.snapshot) if ctx.snapshot else None,
+            "sync": dict(ctx.sync_stats or {}),
+            "phases": [
+                {"name": name, "status": p.status, "duration": p.duration}
+                for name, p in sorted(
+                    {**(all_results or {}),
+                     **{k: v for k, v in executed.items()}}.items())
+            ],
+            "stages": {s: dict(v) for s, v in (ctx.stage_summaries or {}).items()},
+        }
+        record["row_deltas"] = {
+            t: v.get("delta") for t, v in (ctx.row_deltas or {}).items()
+        }
+        log_path = Path(SUMMARY_LOG)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(log_path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        print(f"[summary-log] append failed (run continues): {exc}",
+              file=sys.stderr, flush=True)
 
 
 # ----------------------------------------------------------------------

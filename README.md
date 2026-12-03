@@ -80,11 +80,13 @@ One command, cron-safe:
 ```bash
 python src/riskiUpdate.py          # snapshot → sync → ocr → summaries →
                                    # content → teasers → geo → tags →
-                                   # pii_masks → protocols
+                                   # pii_masks → protocols → grounding
 ```
 
 - `snapshot` and `sync` are critical (run stops on failure; baseline stays put so the next run re-fetches the window); all enrichment phases are best-effort and idempotent — failed items are tracked in the stage ledger and retried next run.
+- `grounding` (change: nemotron-import) runs the gated kg chain (`scripts/kgUpdateVerify.py`: identify → chains → protocols → abstimmung → statements on the nemotron backend (`--endpoint deepinfra`) → SystemOne tags → authors → crosscheck-tune → `kgMigrate --apply`). New documents only at every layer (crawl windows; staging-store pair statuses; untagged-doc filter); its own deadline: `RISKI_GROUNDING_TIMEOUT` (default 3 h).
 - Report (markdown) is re-rendered after every phase; exit codes: `0` all done, `1` critical failure, `2` partial. Flags: `--phases`, `--skip`, `--last-date`, `--phase-timeout`, `--poison-threshold`.
+- Cumulative summary log (change: update-summary-log): every run appends one JSON line to `results/update_summary.jsonl` — run date, exit code, sync retrieval counters (new/modified/errors), per-phase status/duration, per-stage processed counts (ledger summaries, table row deltas). Append-only history (one line per run, partial runs included); a failed append is a warning, never a run error. Path override: `RISKI_SUMMARY_LOG`.
 - `python src/syncIncremental.py` runs crawl + import alone; `python src/pgGen.py /path/to/json` imports a directory of OParl JSON (must see the FULL directory — association URLs resolve within it). Import parallelism: `RISKI_IMPORT_WORKERS` (default 4).
 - Snapshots are `pg_dump -Fc` files (verified before any write); restore swaps only after a fresh verified database is restored (`src.db.db_snapshot.restore_snapshot`). Nothing in the pipeline masks raw text — geo inference needs raw street names; the masked mirrors are separate `*_pii` columns.
 - After Person imports changed names, force-rebuild the mirrors: `python -m src.update.pgPiiMask --force`.

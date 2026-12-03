@@ -1,5 +1,24 @@
 # Follow-up hand-off: nemotron statement extraction into riski (next session)
 
+> **STATUS 2026-12-03: implemented by change `nemotron-import`** (archived
+> same day). Topology **(a)** — riski calls DeepInfra directly from
+> `kgStatements` via the named `deepinfra` endpoint; model/base URL/thinking
+> parameters come from the mirrored extraction config
+> (`config/extract_defaults.yaml` + `config/corpora/ris-karlsruhe.yaml`),
+> the key chain is `DEEPINFRA_KEY` env → `private.EMB_KEY`. Only the
+> baseline model integrates; prompts stay the registry pair
+> (`kg-statement-request` / `kg-statement-response`); statements/grounding
+> carry model+provider provenance; the `--grounding-only` backfill closed
+> the 0-rows gap (8,269 backfill + 45 nemotron-extracted new-pair rows =
+> 8,314 `kg_groundings`, gated). FIX shipped with the change: the
+> emission handler's `sqlite3.Row.get("confidence")` AttributeError had
+> silently voided grounding rows on every live statement run —
+> `_pair_confidence` handles rows now. The kg chain is wired as the
+> `grounding` phase of `riskiUpdate`; `scripts/kgUpdateVerify.py` pins
+> `--statements-endpoint deepinfra` (rollback: `olc`). Flip evidence is
+> complete: the 2026-11-29 ristuning gate + the live nemotron leg
+> (`results/kg_model_selection.md`, 6 hidden pairs, 6/6+6/6 ok).
+
 Context after `kg-tuning-import` (implemented + applied 2026-12-02): the
 ris-tuning SQLite store lands in `riski_agentic` through gated phases
 (`verify_tag_counts`, `verify_grounding_counts` in `src/kg/kgMigrate.py`),

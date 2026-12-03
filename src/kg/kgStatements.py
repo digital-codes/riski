@@ -27,7 +27,14 @@ Usage::
     python -m src.kg.kgStatements --limit 10            # sample
     python -m src.kg.kgStatements --model granite4.2:8b # default
     python -m src.kg.kgStatements --skip-request        # responses only
-"""
+    python -m src.kg.kgStatements --endpoint deepinfra  # nemotron backend
+    python -m src.kg.kgStatements --grounding-only      # backfill grounding
+                                                        # rows (model-free)
+
+Endpoints come from the named registry (``--endpoint``, default
+``"ollama"``, the offline fallback); ``deepinfra`` resolves the baseline
+nemotron model from ``config/extract_defaults.yaml`` and records model //
+endpoint provenance on every statement and grounding row."""
 
 from __future__ import annotations
 
@@ -160,10 +167,14 @@ _GROUNDING_LIST_FOLDS = [
 def grounding_facts_from_stages(request_clean: dict | None,
                                 response_clean: dict | None,
                                 *,
-                                confidence: float = 0.0) -> dict:
+                                confidence: float = 0.0,
+                                model: str | None = None,
+                                provider: str | None = None) -> dict:
     """Fold the request/response stage bags into rismdl grounding facts
     (15-key vocabulary, validated — invented keys dropped with a log
-    NOTICE, matching ``validate_grounding_facts`` semantics)."""
+    NOTICE, matching ``validate_grounding_facts`` semantics). *model*/
+    *provider* stamp the run that produced the statements (change:
+    nemotron-import D4) so tuning variants stay distinguishable."""
     from src.schema import validate_grounding_facts
     import datetime as _dt
 
@@ -193,6 +204,10 @@ def grounding_facts_from_stages(request_clean: dict | None,
         "confidence": round(confidence, 3),
         "updated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
     }
+    if model:
+        facts["provenance"]["model"] = str(model)
+    if provider:
+        facts["provenance"]["provider"] = str(provider)
     return validate_grounding_facts(facts, strict=False)
 
 
@@ -233,6 +248,74 @@ class StatementExtractor:
         for key, value in meta.items():
             clean[key] = value
         return clean
+
+
+def _pair_confidence(pair: Any) -> float:
+    """Pair confidence with sqlite3.Row-safe access (fix, nemotron-import:
+    ``Row.get`` does not exist — the AttributeError swallowed by the
+    emission handler silently voided grounding emission on live runs)."""
+    try:
+        value = pair["confidence"]
+    except (KeyError, IndexError):
+        return 0.0
+    return float(value) if value is not None else 0.0
+
+
+def grounding_backfill(store: KgStore) -> dict:
+    """Emit grounding-stage rows for pairs with stored statements but no
+    grounding row (``--grounding-only``; change: nemotron-import D5).
+
+    Model-free: folds validated bags from the STORED statements, stamps
+    provenance with the original run's model (``extraction_meta.model``) or
+    ``"backfill"``, and never overwrites an existing grounding row."""
+    rows = store.conn.execute(
+        """
+        SELECT pair_key, stage, fields_json FROM statements
+        WHERE stage IN ('request', 'response')
+        ORDER BY pair_key, stage
+        """
+    ).fetchall()
+    have_grounding = {
+        r["pair_key"]
+        for r in store.conn.execute(
+            "SELECT pair_key FROM statements WHERE stage = 'grounding'"
+        )
+    }
+    bags: dict[str, dict] = {}
+    orig_model: dict[str, str] = {}
+    for r in rows:
+        if r["pair_key"] in have_grounding:
+            continue
+        try:
+            bags.setdefault(r["pair_key"], {})[r["stage"]] = json.loads(r["fields_json"])
+        except (TypeError, ValueError):
+            continue  # unparsable statement row: leave to re-extraction
+    stats = {"pairs": 0, "emitted": 0, "invalid": 0}
+    for pair_key, bag in bags.items():
+        meta = {}
+        for stage_bag in bag.values():
+            meta.update(stage_bag.get("extraction_meta") or {})
+        one = dict(meta)
+        req = bag.get("request")
+        resp = bag.get("response")
+        # the fold wants cleaned topic/author etc. with meta-owned values —
+        # stored rows already carry them merged; pass them through as-is
+        try:
+            facts = grounding_facts_from_stages(
+                req, resp,
+                confidence=0.0,
+                model=one.get("model") or "backfill",
+                provider=one.get("endpoint") or "backfill",
+            )
+        except Exception:  # noqa: BLE001 — never poison the run (rare)
+            stats["invalid"] += 1
+            continue
+        store.upsert_statement(
+            pair_key, "grounding", None, json.dumps(facts, ensure_ascii=False)
+        )
+        stats["emitted"] += 1
+    stats["pairs"] = len(bags)
+    return stats
 
 
 def _extractable_pairs(pairs: list) -> tuple[list, int]:
@@ -355,12 +438,30 @@ def main() -> int:
         help="commit the SQLite store every N pairs (checkpointing; the "
         "long bulk run must survive interruption without repeating work)",
     )
+    parser.add_argument(
+        "--grounding-only", action="store_true",
+        help="model-free backfill: fold grounding-stage rows for pairs with "
+        "stored statements but no grounding row; never overwrites "
+        "existing rows (change: nemotron-import)",
+    )
     args = parser.parse_args()
 
     engine = get_engine(readonly=True)
     conn = engine.connect()
     store = KgStore(args.store)
     vocab = load_vocab()
+
+    if args.grounding_only:
+        # model-free mode: runs before any endpoint wiring (no remote call)
+        ticker = StatusTicker()
+        ticker.section("grounding backfill")
+        stats = grounding_backfill(store)
+        store.commit()
+        ticker.tick(f"backfill done: {stats}", force=True)
+        conn.close()
+        store.close()
+        return 0
+
     remote = KgRemote(args.endpoint)
     remote.available_models()  # accessibility check
     if args.model and args.model not in remote.available_models():
@@ -369,8 +470,21 @@ def main() -> int:
             args.model, args.endpoint,
         )
         args.model = None
+    # resolved model for provenance announcements (change: nemotron-import):
+    # on config-driven cloud endpoints the model comes from the endpoint
+    # itself (extract_defaults.yaml), never invented
+    model_used = args.model or getattr(remote, "_chat_model", None) or args.endpoint
+    log.info("extraction backend: endpoint=%s model=%s", args.endpoint, model_used)
 
     extractor = StatementExtractor(remote, args.model)
+    # verdict route: the inline cross-check needs the SystemOne decision
+    # protocol; endpoints without a decision route (deepinfra) let the
+    # verdicts ride on the OLC cloud route (change: nemotron-import)
+    crosscheck_remote = remote
+    if args.endpoint == "deepinfra":
+        crosscheck_remote = KgRemote("olc")
+        log.info("crosscheck verdicts ride on endpoint 'olc' "
+                 "(decision route not available on %s)", args.endpoint)
     modification_links(store)
 
     ticker = StatusTicker()
@@ -436,6 +550,7 @@ def main() -> int:
                 "request_type": pair["request_type"] or "",
                 "document_id": "|".join(ids),
                 "file_names": ", ".join(filenames),
+                "extraction_meta": {"model": model_used, "endpoint": args.endpoint},
             }
             try:
                 out = extractor.extract("request", body)
@@ -469,6 +584,7 @@ def main() -> int:
                             "meeting_date": pair["meeting_date"] or "",
                             "outcome_db": pair["outcome"] or "",
                             "document_id": "|".join(cand_ids[:4]),
+                            "extraction_meta": {"model": model_used, "endpoint": args.endpoint},
                         },
                     )
                     clean["meeting_date"] = pair["meeting_date"] or ""
@@ -488,7 +604,9 @@ def main() -> int:
                 facts = grounding_facts_from_stages(
                     _req_clean,
                     _resp_clean,
-                    confidence=pair.get("confidence") or 0.0,
+                    confidence=_pair_confidence(pair),
+                    model=model_used,
+                    provider=args.endpoint,
                 )
                 store.upsert_statement(
                     pair["pair_key"], "grounding", None,
@@ -506,7 +624,7 @@ def main() -> int:
 
             try:
                 record = check_pair(
-                    remote, conn, store, pair["pair_key"],
+                    crosscheck_remote, conn, store, pair["pair_key"],
                     verdict_model=args.crosscheck_verdict_model,
                 )
                 if record.get("verdict") == "failed":

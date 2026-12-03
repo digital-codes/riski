@@ -114,7 +114,10 @@ def canonicalize_document_type(paper_type: Optional[str]) -> Tuple[Optional[str]
 # ----------------------------------------------------------------------
 # Derivation passes (tasks 3.1-3.3)
 # ----------------------------------------------------------------------
-DOCUMENT_TYPE_SCHEME = "document-type"
+# change: nemotron-import (D9): the unified assignment store is the tag
+# authority; Legacy name kept only as a comment. The scheme label rides
+# on TagManager's registry canonicalization (paper-types).
+DOCUMENT_TYPE_SCHEME = "paper-types"
 
 # Regex vocabularies reused from the pgAddTags analytics export.
 from src.pgAddTags import AGENDA_GROUP_PATTERNS, FILE_GROUP_PATTERNS  # noqa: E402
@@ -272,11 +275,12 @@ def derive_llm_tags(
 
     Only files whose name produced no regex match are escalated (teaser-first
     escalation keeps the prompt small). Re-runs skip already-LLM-tagged
-    files unless *force* is set.
+    files unless *force* is set. The skip reads the unified assignment store
+    (compat view ``file_tags_assoc_compat``) — the legacy ``File_tags_assoc``
+    mirror table is retired, and gating on it would re-bill every untagged
+    file on each run (change: nemotron-import D9).
     """
-    from sqlalchemy import exists as sa_exists
-
-    from src.db import table_exists
+    from sqlalchemy import text as _t
 
     stats = {"scanned": 0, "tagged_items": 0, "already_tagged": 0, "failed": 0, "tags": {}}
     vocabulary = _candidate_vocabulary()
@@ -287,17 +291,14 @@ def derive_llm_tags(
         select(file_tbl.c.sid, file_tbl.c.oparlKey, file_tbl.c.name, file_tbl.c.teaser)
         .where(file_tbl.c.teaser.isnot(None))
     )
-    if not force and table_exists("File_tags_assoc", engine=engine):
-        assoc = Table("File_tags_assoc", MetaData(), autoload_with=engine)
+    if not force:
+        # unified-store gate: files with an llm-sourced assignment row are
+        # done (new-docs-only; retired legacy tables stay out of the query)
         stmt = stmt.where(
-            ~sa_exists(
-                select(1)
-                .select_from(assoc)
-                .where(
-                    assoc.c.oparl_key == file_tbl.c.oparlKey,
-                    assoc.c.source == "llm",
-                )
-            ).correlate(file_tbl)
+            _t(
+                "NOT EXISTS (SELECT 1 FROM file_tags_assoc_compat v "
+                "WHERE v.oparl_key = \"File\".\"oparlKey\" AND v.source = 'llm')"
+            )
         )
     if count:
         stmt = stmt.limit(count)

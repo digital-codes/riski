@@ -46,6 +46,12 @@ from src.db import get_engine
 
 SNAP_DIR = "/mnt_ai/data/riski/snapshots"
 
+# statement extraction backend for the chain's statements phase
+# (change: nemotron-import). Production pin: deepinfra/nemotron — flipped
+# only after a recorded kgModelSelect comparison leg (task 4.2/4.3);
+# fallback remains `olc`.
+STATEMENTS_ENDPOINT = "deepinfra"
+
 
 def snapshot() -> str:
     """Critical phase: consistent full-DB dump, verified."""
@@ -124,6 +130,10 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--skip-statements", action="store_true",
                     help="skip the LLM statement phase (cloud cost)")
+    ap.add_argument("--statements-endpoint", default=STATEMENTS_ENDPOINT,
+                    help="statement extraction backend for the statements "
+                    "phase (named KgRemote endpoint; production reference: "
+                    "deepinfra/nemotron, fallback olc)")
     args = ap.parse_args()
 
     from sqlalchemy import text  # noqa: F401
@@ -143,7 +153,8 @@ def main() -> int:
         phase("abstimmung", [py, "-m", "src.kg.kgAbstimmung"], args.dry_run),
     ]
     if not args.skip_statements:
-        results.append(phase("statements", [py, "-m", "src.kg.kgStatements", "--endpoint", "olc"],
+        results.append(phase("statements", [py, "-m", "src.kg.kgStatements",
+                                            "--endpoint", args.statements_endpoint],
                              args.dry_run))
     results.append(phase("tags", [py, "-m", "src.kg.kgTagSystemOne", "--endpoint", "olc", "--limit", "200"],
                          args.dry_run))

@@ -1,0 +1,60 @@
+# Corpus configuration: Karlsruhe RIS (Gemeinderat/Ortschaftsräte).
+# Mirrored from ../ristuning config/corpora/ris-karlsruhe.yaml (change:
+# nemotron-import, D2/D3) — verbatim copy; overrides against
+# config/extract_defaults.yaml, only deviating keys are set.
+
+corpus:
+  name: ris-karlsruhe
+  description: >-
+    Beschlussvorlagen, Bekanntgaben und Beschlusswortlaute der Stadt Karlsruhe
+    (Gemeinderat, städtische Gesellschaften, Gemeinderat-Ortschaftsräte);
+    aktuell 100 Sample-Dokumente.
+
+extract:
+  # Kurzzeichen der Kopfzeile "Gremium | Termin | TOP | ö | nö":
+  # ein × in der Spalte ö oder nö kennzeichnet die Beratungsform des TOP
+  # (öffentlich bzw. nicht-öffentlich). Andere Instanzen können unter
+  # extract.abbreviations eigene Kurzeichen mit anderer Bedeutung haben.
+  # Die Beratungsform wird lokal (deterministisch aus der Kopftabelle)
+  # abgeleitet, NICHT vom LLM belegt und NICHT in `keywords` geschrieben
+  # (`keywords` ist kein LLM-Extraktions-Ziel).
+  abbreviations:
+    "ö": "öffentlich"
+    "nö": "nicht-öffentlich"
+  instruction: |
+    Du extrahierst die Fakten aus einem Protokoll-Dokument des Karlsruher
+    Gemeinderats/Ortschaftsrats (Beschlussvorlage, Bekanntgabe
+    nichtöffentlich gefasster Beschlüsse, Beschluss-Wortlaut öffentliche
+    Sitzung).
+
+    Regeln:
+    - EIN Record je vorgelegtem Abschnitt (Topic): Der Input `document`
+      enthaelt den Topic-Abschnitt (Standard-Dokument: das ganze Dokument),
+      der Input `topic` den Titel des Topics. Rolle nur dieses Topic aus,
+      keine Fakten zu anderen Topics.
+    - Fakten gelten wortwörtlich aus dem Abschnitt oder dem Vorspann
+      (`document_context`); fehlende Werte null.
+    - Dokumentweite Werte (meeting_date, author u. a.) aus dem Vorspann
+      belegen, wenn der Abschnitt sie nicht enthaelt.
+    - Antragssteller (author), betroffene Stellen (audience) und zuständige
+      Stelle (actor) getrennt halten; `audience` ist die betroffene
+      Personengruppe/Stelle, nicht die Beratungsform.
+    - Die Kopfzeiltabelle (Gremium | Termin | TOP | ö | nö, siehe
+      Abkuerzungen) liefert meeting_date aus der Termin-Spalte; die
+      Beratungsform wird lokal aus der ö/nö-Spalte abgeleitet (nicht vom
+      LLM).
+    - outcome-Vokabular entspricht der protokollierten Formulierung:
+      "stimmt ... zu" → zugestimmt; "kenntnisnahme" → kenntnisnahme;
+      Ablehnung → abgelehnt. Eine Vorlage ohne Beschluss → outcome null.
+    - Monetäre Angaben nach Richtung getrennt: Kosten/Ausgaben (auch
+      Auszahlungen, Bürgschaften, Zuschusshöhen wie "Zuschuss ... bis zu
+      einer Höhe von 150.000 Euro") in `cost`; Ertraege (Einzahlungen,
+      Mehrertraege, "Jährlicher Ertrag", Erlöse) in `revenue`. Nur im
+      `action`-Narrativ belassen ist unzulässig. Objekt {value, 
+      statement_confidence, model_confidence}: Betrag wörtlich;
+      statement_confidence zur Wortlage — fester/beschlossener Betrag =
+      1.0, Schätzung ("erwartete", "ca.") und Spannen ("bis zu",
+      "zwischen") reduziert; model_confidence = Extraktions-Sicherheit.
+      Kein Betrag → beides null.
+    - Bei Mehrheitsergebnissen ("mit 12 Stimmen bei einer Gegenstimme")
+      die generelle Beschlusslage als action, Ergebnis in outcome.

@@ -66,10 +66,35 @@ python -m src.kg.kgStatements --limit 5 --model mistral:latest
 # full run (default model granite4.2:8b; see kgModelSelect for QA)
 python -m src.kg.kgStatements --model mistral:latest
 
+# nemotron backend (change: nemotron-import) — model from
+# config/extract_defaults.yaml, key chain DEEPINFRA_KEY env → EMB_KEY
+python -m src.kg.kgStatements --endpoint deepinfra
+
 # responses only / requests only
 python -m src.kg.kgStatements --skip-request
 python -m src.kg.kgStatements --skip-response
+
+# model-free backfill: fold grounding rows for statement pairs that
+# have none (runs before any endpoint wiring, no remote calls, never
+# overwrites existing grounding rows)
+python -m src.kg.kgStatements --grounding-only
 ```
+
+**Endpoint registry** (change: nemotron-import): `--endpoint` selects a
+named OpenAI-compatible route — `ollama` (local, offline default),
+`olc`, `ccllm`, `hf`, and `deepinfra`. The deepinfra backend resolves
+model/base_url/thinking parameters from the mirrored extraction config
+`config/extract_defaults.yaml` (corpus overrides in
+`config/corpora/ris-karlsruhe.yaml`); verdicts for the inline
+crosscheck ride on the OLC SystemOne route (deepinfra serves no
+decision protocol).
+
+**Provenance** (change: nemotron-import): every statement row records
+`extraction_meta` (`model`, `endpoint`) and every grounding fact bag
+carries `model`/`provider` in `facts.provenance` — re-extracting a pair
+with a different backend stays distinguishable store-side. Pairs folded
+by the backfill carry `model="backfill"` plus the original run's model
+when present.
 
 **Checkpointing:** the store commits every N pairs (`--commit-every`,
 default 5) and processed pairs are skipped on restart

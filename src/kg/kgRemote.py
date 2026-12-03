@@ -1,21 +1,34 @@
-"""Ollama-bounded model client for the kg pipeline.
+"""Named-endpoint model client for the kg pipeline.
 
-Deliberately ignores the endpoint configuration from ``src/private.py``
-(model endpoints section) — the spec pins version 1 of the prototype to
-the local ollama instance. ``--endpoint`` (default ``"ollama"``) keeps
-the door open for future named endpoints without touching code.
+The kg stages select endpoints from a named registry (``--endpoint``), each
+OpenAI-compatible for chat:
 
-Models (docs/kg_building.md):
-* language models: ``granite4.2:8b``, ``qwen3.5:4b``, ``mistral:latest``
-* embedding model: ``bge-m3:latest``
-* decision model:  ``d3:2b``
+* ``ollama`` — the local instance, offline default/fallback (native
+  ``/api/chat`` route for ``num_ctx``-bounded calls; the spec's no-argument
+  default, unaffected by ``private.py`` endpoint variables).
+* ``olc``    — ollama cloud (OLC_* in ``src/private.py``; extraction chat +
+  SystemOne decision route).
+* ``ccllm``  — dedicated cross-check/failure-diagnose route (CCLLM_*).
+* ``hf``     — HF chat endpoint (HF_*; diagnose fallback role).
+* ``deepinfra`` — baseline nemotron extraction (change: nemotron-import):
+  model/base_url resolve from ``config/extract_defaults.yaml`` (``model.*``,
+  mirrored from ../ristuning so grounding extraction runs with production
+  parity); the key chain is ``DEEPINFRA_KEY`` env → ``EMB_KEY`` in
+  ``src/private.py`` (the same DeepInfra account key the embeddings route
+  uses). ``disable_thinking``/``temperature``/``max_tokens`` from the config
+  ride along in the call payload.
+
+Local ollama models (docs/kg_building.md): granite4.2:8b, qwen3.5:4b,
+mistral:latest; embeddings bge-m3:latest; decision d3:2b.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -28,6 +41,50 @@ ENDPOINTS: dict[str, str] = {
     # extraction, SystemOne route for decision verdicts
     "olc": "https://ollama.com/v1",
 }
+
+# config-driven extraction provider (change: nemotron-import, D2/D3):
+# settings come from the mirrored ristuning extraction config, never from
+# literal credentials. ``model.name`` carries dspy's ``openai/`` transport
+# prefix — the OpenAI-compatible API model id is the part after it.
+EXTRACT_DEFAULTS = Path("config/extract_defaults.yaml")
+
+
+def extract_model_config(path: str | os.PathLike | None = None) -> dict:
+    """Load the ``model`` block of the mirrored extraction config.
+
+    Returns ``{"model", "base_url", "temperature", "max_tokens",
+    "disable_thinking", "timeout"}`` with safe defaults; missing file or
+    keys fall back to the recorded production reference (nemotron on
+    DeepInfra)."""
+    cfg: dict = {
+        "model": "openai/nvidia/NVIDIA-Nemotron-3-Super-120B-A12B",
+        "base_url": "https://api.deepinfra.com/v1/openai",
+        "temperature": 0.0,
+        "max_tokens": 2400,
+        "disable_thinking": True,
+        "timeout": 120,
+    }
+    p = Path(path) if path else EXTRACT_DEFAULTS
+    try:
+        import yaml
+
+        data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except FileNotFoundError:
+        return cfg
+    model = data.get("model") or {}
+    cfg["model"] = model.get("name") or cfg["model"]
+    cfg["base_url"] = model.get("base_url") or cfg["base_url"]
+    cfg["temperature"] = float(model.get("temperature", cfg["temperature"]))
+    cfg["max_tokens"] = int(model.get("max_tokens", cfg["max_tokens"]))
+    cfg["disable_thinking"] = bool(model.get("disable_thinking", cfg["disable_thinking"]))
+    cfg["timeout"] = float(model.get("timeout", cfg["timeout"]))
+    return cfg
+
+
+def api_model_id(model_ref: str) -> str:
+    """Strip dspy's ``openai/`` transport prefix from a model ref."""
+    return model_ref.split("openai/", 1)[-1]
+
 
 CLOUD_CONFIG_ATTRS = {
     "olc": {
@@ -81,15 +138,39 @@ class KgRemote:
         timeout: float = 120.0,
         num_ctx: int = DEFAULT_NUM_CTX,
         chat_model: str | None = None,
+        extract_config: str | os.PathLike | None = None,
     ):
-        if endpoint not in ENDPOINTS and endpoint not in CLOUD_CONFIG_ATTRS:
+        if endpoint not in ENDPOINTS and endpoint not in CLOUD_CONFIG_ATTRS and endpoint != "deepinfra":
             raise ValueError(
                 f"unknown endpoint '{endpoint}'; known: "
-                f"{sorted(set(ENDPOINTS) | set(CLOUD_CONFIG_ATTRS))}"
+                f"{sorted(set(ENDPOINTS) | set(CLOUD_CONFIG_ATTRS) | {'deepinfra'})}"
             )
         self.endpoint_name = endpoint
         self._cloud = CLOUD_CONFIG_ATTRS.get(endpoint)
-        if self._cloud:
+        self._extract_cfg = None
+        if endpoint == "deepinfra":
+            # config-driven provider (change: nemotron-import D2): model &&
+            # base_url from the mirrored extraction config, key chain
+            # DEEPINFRA_KEY env -> private.EMB_KEY (the existing DeepInfra
+            # account key; no new credential attributes).
+            self._extract_cfg = extract_model_config(extract_config)
+            import src.private as pr
+
+            self.base_url = self._extract_cfg["base_url"]
+            self._chat_url = self.base_url
+            self._chat_key = (
+                os.environ.get("DEEPINFRA_KEY", "")
+                or getattr(pr, "DEEPINFRA_KEY", "")
+                or getattr(pr, "EMB_KEY", "")
+                or ""
+            )
+            self._chat_model = api_model_id(chat_model or self._extract_cfg["model"])
+            self._sysone_url = None
+            self._sysone_model = None
+            self._sysone_key = ""
+            self.native_base = None
+            timeout = float(self._extract_cfg.get("timeout") or timeout)
+        elif self._cloud:
             import src.private as pr
 
             self.base_url = getattr(pr, self._cloud["base_url"], "")
@@ -250,7 +331,7 @@ class KgRemote:
         self,
         messages: list[dict[str, str]],
         model: str | None = None,
-        temperature: float = 0.0,
+        temperature: float | None = None,
         retries: int = 3,
         prompt_id: str | None = None,
         call_id: str | None = None,
@@ -272,9 +353,20 @@ class KgRemote:
         payload: dict[str, Any] = {
             "model": model or self._chat_model or DECISION_MODEL,
             "messages": messages,
-            "temperature": temperature,
+            "temperature": float(
+                temperature
+                if temperature is not None
+                else (self._extract_cfg["temperature"] if self._extract_cfg else 0.0)
+            ),
         }
-        if self._cloud:
+        if self._extract_cfg:
+            # mirrored extraction config rides along (change: nemotron-import):
+            # Nemotron runs thinking disabled via chat_template_kwargs — same
+            # payload contract ristuning's dspy.LM uses (llm_config.py).
+            payload["max_tokens"] = self._extract_cfg["max_tokens"]
+            if self._extract_cfg.get("disable_thinking"):
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
+        if self._cloud or self._extract_cfg:
             headers = {"Authorization": f"Bearer {self._chat_key}"} if self._chat_key else {}
             url = (
                 self._chat_url
@@ -393,7 +485,7 @@ class KgRemote:
         self,
         messages: list[dict[str, str]],
         model: str | None = None,
-        temperature: float = 0.0,
+        temperature: float | None = None,
         num_ctx: int | None = None,
         prompt_id: str | None = None,
         call_id: str | None = None,
@@ -408,11 +500,11 @@ class KgRemote:
         raw = (
             self.chat(messages, model=model, temperature=temperature,
                       prompt_id=prompt_id, call_id=call_id)
-            if self._cloud
+            if (self._cloud or self._extract_cfg)
             else self.native_chat(
                 messages,
                 model=model or DECISION_MODEL,
-                temperature=temperature,
+                temperature=0.0 if temperature is None else temperature,
                 num_ctx=num_ctx,
                 json_mode=True,
                 prompt_id=prompt_id,

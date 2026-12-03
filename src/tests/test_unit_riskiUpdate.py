@@ -42,7 +42,8 @@ def env(monkeypatch, tmp_path):
     # mock every phase adapter; build_registry resolves them at call time
     for name in ("_phase_sync", "_phase_ocr", "_phase_summaries",
                  "_phase_content", "_phase_teasers", "_phase_geo",
-                 "_phase_tags", "_phase_pii_masks", "_phase_protocols"):
+                 "_phase_tags", "_phase_pii_masks", "_phase_protocols",
+                 "_phase_grounding"):
         monkeypatch.setattr(ru, name,
                             lambda *a, _n=name.removeprefix("_phase_"), **k:
                             rec.calls.append(_n) or {})
@@ -59,7 +60,7 @@ def test_registry_default_order_and_criticality():
         engine=create_engine("sqlite://")))
     assert registry.names() == ["snapshot", "sync", "ocr", "summaries",
                                 "content", "teasers", "geo", "tags",
-                                "pii_masks", "protocols"]
+                                "pii_masks", "protocols", "grounding"]
     crit = {p["name"]: p["criticality"] for p in registry._phases}
     assert crit["snapshot"] == ru.CRITICAL
     assert crit["sync"] == ru.CRITICAL
@@ -91,7 +92,7 @@ def test_default_run_executes_all_phases(env):
     # snapshot runs via create_snapshot_phase (mocked), sync via _phase_sync
     assert rec.calls == ["sync", "ocr", "summaries", "content",
                          "teasers", "geo", "tags", "pii_masks",
-                         "protocols"]
+                         "protocols", "grounding"]
     assert code == ru.EXIT_OK
 
 
@@ -132,7 +133,7 @@ def test_best_effort_failure_continues(env, monkeypatch):
     # geo and tags still ran after the teaser failure (pii_masks is
     # mock-stubbed only in the env fixture, so it ran here too)
     assert rec.calls == ["sync", "ocr", "summaries", "content", "geo",
-                         "tags", "pii_masks", "protocols"]
+                         "tags", "pii_masks", "protocols", "grounding"]
     report = next((tmp / f).name for f in tmp.iterdir()
                   if f.name.startswith("update_report_"))
     assert "llm 500" in (tmp / report).read_text()
@@ -176,7 +177,8 @@ def test_phase_timeout_recorded_and_run_continues(env, monkeypatch):
     monkeypatch.setattr(ru, "_phase_teasers", hung_teasers)
     code = ru.run_update(report_dir=str(tmp))
     assert code == ru.EXIT_PARTIAL
-    assert rec.calls[-3:] == ["tags", "pii_masks", "protocols"]  # run continued
+    assert rec.calls[-4:] == ["tags", "pii_masks", "protocols",
+                              "grounding"]  # run continued
 
 
 # ----------------------------------------------------------------------

@@ -50,6 +50,8 @@ def live_ledger(monkeypatch, tmp_path):
                      ("_phase_geo", lambda ctx, ledger: {}),
                      ("_phase_tags", lambda ctx, ledger: {})):
         monkeypatch.setattr(ru, name, fn)
+    # grounding stays mocked in tests: it would launch the full kg chain
+    monkeypatch.setattr(ru, "_phase_grounding", lambda ctx, ledger: {})
 
     ledger = StageLedger()
     yield ledger

@@ -177,28 +177,32 @@ python -m src.kg.kgTagSystemOne --min-confidence 0.6     # stricter re-run
 ## Pipeline order (all stages idempotent/resumable)
 
 ```bash
-python -m src.kg.kgIdentify          # 1. pair discovery        (DONE, 8301 pairs)
-python -m src.kg.kgEscalate --tier 2 # 1b. regex outcome fill   (DONE)
-python -m src.kg.kgChains --db       # 1c. pre_stage + links    (DONE, D10)
-python -m src.kg.kgProtocols         # 1d. verified protocols   (DONE, 230 attached)
-python -m src.kg.kgAuthors           # 2. party authors         (DONE, 5843 resolved)
-python -m src.kg.kgTagSchema         # 3a. tag table seed       (DONE, 23 tags)
+python -m src.kg.kgIdentify          # 1. pair discovery        (8301+ pairs)
+python -m src.kg.kgEscalate --tier 2 # 1b. regex outcome fill
+python -m src.kg.kgChains --db       # 1c. pre_stage + links    (D10)
+python -m src.kg.kgProtocols         # 1d. verified protocols
+python -m src.kg.kgAuthors           # 2. party authors
 python -m src.kg.kgTagSystemOne --endpoint olc  # 3b. tagging (bulk-ready)
-python -m src.kg.kgStatements        # 4. statements            (IN PROGRESS — bulk run)
-python -m src.kg.kgCrossCheck        # 5. round-trip check      (task 6.1, TODO)
-python -m src.kg.kgModelSelect       # 6. model comparison      (task 7.1, TODO)
-python -m src.kg.kgExport            # 7. JSON export           (task 8.1, TODO)
+python -m src.kg.kgStatements        # 4. statements (nemotron backend,
+                                     #    change: nemotron-import)
+python -m src.kg.kgCrossCheck        # 5. round-trip check      (inline per run)
+python -m src.kg.kgModelSelect       # 6. model comparison      (report per flip)
+python -m src.kg.kgExport            # 7. JSON export
 python -m src.kg.kgStats             # stats report refresh
 ```
 
-## Remaining tasks (openspec/changes/kg-statement-extraction/tasks.md)
+## Verification trail (completed; hides the stale build checklist)
 
-- [ ] 6.1 `kgCrossCheck.py` — render response statements to sample text,
-      fact-compat verdict vs source chunks (d3:2b first pass)
-- [ ] 7.1/7.2 `kgModelSelect.py` — granite4.2:8b vs qwen3.5:4b vs
-      mistral:latest on a fixed sample; record choice in docs
-- [ ] 8.1 `kgExport.py` — JSON export of the store
-- [ ] 8.2 End-to-end integration run + summary report
+The former building checklist (tasks 6.1/7.1/7.2/8.1/8.2 — kgCrossCheck,
+kgModelSelect, kgExport, end-to-end run) is all implemented and verified
+in production (changes kg-statement-extraction → nemotron-import; the
+2026-12-03 `riskiUpdate` full-flow run is the end-to-end evidence). The
+stale TODO rows were hidden here deliberately so the open item list is
+not duplicated: live unfinished items live in `docs/todo.md` only.
+Cross-checked 2026-12-03: kgCrossCheck runs inline per extraction run
+(PG `kg_crosschecks` 8,139 verdicts), kgModelSelect carries the
+deepinfra leg, kgExport emits the store JSON, grounding published
+8,314 records through the gated migrator.
 
 Unit tests: `/home/agent/bin/python3.14 -m pytest src/tests/test_unit_kg_*.py -q`
 (44 tests, all green at checkpoint).
@@ -253,3 +257,31 @@ tuning landing zone. Pre-retirement snapshot:
 `riski_agentic_2026-12-02_2325-pre-kgmirror-retire.dump`. Full apply
 after retirement: gates green (52,912/52,912 tag keys, `new_rows: 0`),
 `migrateTagLegacy --verify` parity True, `schema.sync check` clean.
+
+## nemotron extraction backend + full-flow wiring (2026-12-03, nemotron-import)
+
+Statement extraction integrates the baseline nemotron model
+(`NVIDIA-Nemotron-3-Super-120B-A12B`, DeepInfra — benchmark winner of
+the 2026-11-29 pipeline gate): named `deepinfra` endpoint resolving
+model/parameters from the mirrored extraction config
+(`config/extract_defaults.yaml`, corpus `config/corpora/ris-
+karlsruhe.yaml`); key chain `DEEPINFRA_KEY` env → private `EMB_KEY`.
+Smoke green (models list, JSON chat, German). Ollama stays the offline
+`--endpoint` default; OLC remains the fallback cloud route. Statements
+carry `extraction_meta`, grounding facts carry `model`/`provider`
+provenance; grounding rows for the pre-nemotron statement pairs were
+backfilled model-free (`--grounding-only`: 8,269 emitted, re-run no-op).
+Published 2026-12-03 total: **8,314 kg_groundings** — 8,269
+`backfill/backfill` + 45 nemotron rows from the first live full-flow
+run (46 new pairs extracted against the deepinfra backend; grounding
+gate green, `pair_only: 13`, failures 0). Fix shipped with the change:
+the emission handler's `sqlite3.Row.get("confidence")` AttributeError
+had silently voided grounding rows on every live statement run (tests
+used dicts) — `_pair_confidence` now handles rows. The kg chain is now the
+`grounding` phase of the one-command update flow (`src/riskiUpdate.py`
+→ `scripts/kgUpdateVerify.py`, statements pinned `--endpoint deepinfra`,
+`--statements-endpoint` overridable); new documents only at every layer.
+Tags-phase leftover removed: pgCategorise's dead `File_tags_assoc`
+existence gate replaced by the unified-store `source='llm'` skip via
+`file_tags_assoc_compat` (12,140 files that were re-classified nightly
+are skipped again).

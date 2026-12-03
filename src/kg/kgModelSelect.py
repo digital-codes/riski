@@ -86,11 +86,14 @@ def run_model(
     """Extract + cross-check each sample pair; return metrics."""
     remote = KgRemote(endpoint, chat_model=model)
     extractor = StatementExtractor(remote, model) if endpoint == "ollama" else remote
+    # verdicts need the SystemOne decision route (deepinfra has none)
+    from src.kg.kgRemote import KgRemote as _KgRemote
+    verdict_remote = remote if endpoint != "deepinfra" else _KgRemote("olc")
     from src.kg.kgCrossCheck import check_pair
     from src.kg.kgStatements import texts_for_role
 
     stats = {
-        "model": model or f"{endpoint}:default",
+        "model": model or getattr(remote, "_chat_model", None) or f"{endpoint}:default",
         "endpoint": endpoint,
         "pairs": 0, "request_ok": 0, "response_ok": 0,
         "field_fill": [], "noul": [], "failed": 0, "wall": 0.0,
@@ -136,7 +139,7 @@ def run_model(
         # cross-check the response/body verdict with SystemOne
         try:
             from src.kg.kgCrossCheck import VERDICT_SRC_AND_SUMMARY  # noqa: F401
-            record = check_pair(remote, conn, store, pair["pair_key"])
+            record = check_pair(verdict_remote, conn, store, pair["pair_key"])
             if record.get("reason", "").startswith("systemone noul="):
                 stats["noul"].append(
                     float(record["reason"].split("=")[1])
@@ -181,6 +184,11 @@ def main() -> int:
     )
     parser.add_argument("--skip-olc", action="store_true")
     parser.add_argument(
+        "--skip-deepinfra", action="store_true",
+        help="skip the deepinfra nemotron leg (change: nemotron-import; "
+        "default ON: the 2026-11-29 pipeline gate recorded nemotron as "
+        "the production reference leg)")
+    parser.add_argument(
         "--include-local",
         action="store_true",
         help="also benchmark local ollama candidates (NOT default: the "
@@ -198,8 +206,11 @@ def main() -> int:
     ticker.tick(f"sample pairs: {len(pairs)}", force=True)
 
     results = []
-    # default: OLC cloud only (user decision 2026-11-18). Local ollama
-    # candidates require --include-local (runner retired otherwise)
+    # default: OLC cloud + config-driven deepinfra nemotron leg (change:
+    # nemotron-import; local ollama candidates require --include-local —
+    # the local ollama runner is retired for kg per user decision 2026-11-18)
+    if not args.skip_deepinfra:
+        results.append(run_model(None, "deepinfra", pairs, store, conn))
     if not args.skip_olc:
         results.append(run_model(None, "olc", pairs, store, conn))
     if args.include_local:

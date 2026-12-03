@@ -64,7 +64,13 @@ python -m src.kg.kgMigrate --apply --skip-statements
   one `kg_groundings` record per pair, anchored at the pair's response
   document (fallback: first attached document; pair-only key when the
   anchor cannot resolve). Gate: `verify_grounding_counts` (prepared vs
-  imported + failures).
+  imported + failures). Provenance (change: nemotron-import):
+  `facts.provenance` carries `model` + `provider` next to the stage,
+  method, confidence, `updated_at` entries. Both backfill waves ran in
+  2026-12-03 (`--grounding-only`: 8,269 + 45 emitted; the first wave is
+  `model/provider = backfill` for pre-nemotron pairs, the second wave
+  inherited `nvidia/NVIDIA-Nemotron-3-Super-120B-A12B`/`deepinfra` from
+  the statements' `extraction_meta`) — published total 8,314.
 * **Retirement** — `deleted=true` sources and sid-resolution misses
   mark pairs `status='retired'`; evidence rows are never deleted.
 
