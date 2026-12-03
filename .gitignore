@@ -389,3 +389,6 @@ updateRiski_db.txt
 samples/
 README.pdf
 
+
+# operator story outputs (kgTopicStory)
+/stories/

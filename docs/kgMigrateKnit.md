@@ -34,6 +34,30 @@ python -m src.kg.kgMigrate --apply --skip-grounding  # no kg_groundings import
 python -m src.kg.kgMigrate --apply --skip-statements
 ```
 
+### Inspecting the kg JSONB payloads (read-only)
+
+`scripts/kgJsonbSearch.py` greps the raw JSONB payload columns
+(`kg_groundings.facts_json`, `kg_statements.fields_json`) the way one
+would write `SELECT * FROM kg_groundings WHERE facts_json ILIKE '%<term>%'`
+— a query that fails outright on JSONB. It matches
+case-insensitively anywhere in the serialized payload (keys and values
+alike, `payload::text ILIKE`), AND-combines multiple terms, connects via
+the readonly role and issues SELECTs only.
+
+```bash
+# both tables, readable blocks (default, display capped at 50)
+.venv/bin/python scripts/kgJsonbSearch.py nemotron
+
+# one table, exact totals only, machine-readable JSON Lines
+.venv/bin/python scripts/kgJsonbSearch.py --table statements Saarbrücken
+.venv/bin/python scripts/kgJsonbSearch.py --count nemotron
+.venv/bin/python scripts/kgJsonbSearch.py --raw Saarbrücken | jq .payload
+```
+
+For narrative topic reports grounded in the same kg layers plus the
+communal newsletter corpus, see `docs/kgTopicStories.md`
+(`scripts/kgTopicStory.py`).
+
 ## Semantics
 
 * **Idempotent by construction** — every import is an upsert on a
