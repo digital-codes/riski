@@ -131,11 +131,14 @@ const props = defineProps({
 
 const emit = defineEmits(['refine', 'toggle-file', 'feedback']);
 
-// change: ai-act-feedback-ui — official EU labelling icons (public assets;
-// spaces percent-encoded). Header: content is AI-reworked from council
-// documents; footer: the summary text itself is machine-written.
-const AI_MODIFIED_URL = '/icons/ai-act/LABEL_AI%20MODIFIED_black%20transparent.svg';
-const AI_GENERATED_URL = '/icons/ai-act/LABEL_AI%20GENERATED_black%20transparent.svg';
+// change: ai-act-feedback-ui — official EU labelling icons (public assets).
+// Space-free asset names: the spaced originals broke on a deployment whose
+// serving layer did not decode %20 (db-ingest-gate session, 2026-12-03);
+// the spaced originals remain for compatibility with older bundles.
+// Header: content is AI-reworked from council documents; footer: the
+// summary text itself is machine-written.
+const AI_MODIFIED_URL = '/icons/ai-act/LABEL_AI_MODIFIED_black_transparent.svg';
+const AI_GENERATED_URL = '/icons/ai-act/LABEL_AI_GENERATED_black_transparent.svg';
 
 const privacyFlag = ref(false);
 const feedbackBusy = computed(() =>
