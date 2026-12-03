@@ -11,14 +11,16 @@ writes confined to the output directory (`stories/`, git-ignored;
 ## Pipeline per term
 
 1. **Collect kg evidence (readonly):** all `kg_groundings` rows whose
-   serialized payload contains the term (like `kgJsonbSearch`, but with
-   orthographic variant expansion, see below), joined with the pairs'
+   serialized payload matches the topic (like `kgJsonbSearch`, but with
+   orthographic variant expansion per word and AND combination across the
+   words of a multi-word topic, see below), joined with the pairs'
    `kg_statements` rows (request/response/grounding stage field bags).
 2. **Collect newsletter evidence:** articles under
    `YYYY-MM-DD/*.md` of the non-authoritative communal newsletter corpus
    (default `/mnt_ai/data/ka_data/ka_aktuelles/output/`; the location and
    layout are treated as changeable — `--newsletter-dir` overrides, a
-   missing corpus only downgrades to kg-only stories).
+   missing corpus only downgrades to kg-only stories) whose text contains
+   every word of the topic.
 3. **LLM topical filter** (`prompt: story-relevance-filter`): candidates
    (pairs + newsletter articles, `--limit` cap, default 80) are judged for
    topical relation and grouped into at most `--areas` (default 3) topical
@@ -43,8 +45,24 @@ German terms are searched in all orthographic spellings by default:
 `ae↔ä`, `oe↔ö`, `ue↔ü`, `ss↔ß` in both directions plus NFKC/NFKD Unicode
 forms. Case study: `kaiserstrasse` matches 0 grounding rows on its own;
 the `kaiserstraße` variant contributed 104 rows and 87 newsletter articles.
-The per-variant match counts are printed in the run summary and recorded in
-every JSON. `--no-variants` opts out.
+`--no-variants` opts out.
+
+## Multi-word topics (AND combination)
+
+A quoted argument with several words is one AND-combined topic (umbrella +
+focus): a grounding or newsletter article counts as matched only when
+**every** word occurs, each word searched across its own orthographic
+variants. Separate plain arguments stay separate topics and run one after
+the other. Example: `sanierung` alone matches 348 of 8314 groundings
+(scattered over unrelated projects — usually too unfocused for the filter
+stage), but `"sanierung kaiserstrasse"` keeps the 14 rows mentioning both.
+
+The run summary reports a marginal (per-word) match count per token, i.e.
+`[tokens: sanierung=348, kaiserstrasse=104]` next to `matched=14` (the AND
+count) — the token counts are intentionally larger. The same token list and
+counts are recorded in every story JSON's provenance. Slug/result naming
+unchanged: the words are joined with dashes
+(`stories/sanierung-kaiserstrasse-<topic>.md`).
 
 ## LLM identification, model and fallback
 
@@ -72,6 +90,7 @@ code 1 only when nothing succeeded.
 .venv/bin/python scripts/kgTopicStory.py kaiserstrasse       # umlaut-safe
 .venv/bin/python scripts/kgTopicStory.py --from 2020-01-01 --to 2025-12-31 wildparkstadion
 .venv/bin/python scripts/kgTopicStory.py --out /tmp/stories --limit 20 kultur haushalt
+.venv/bin/python scripts/kgTopicStory.py "sanierung kaiserstrasse"  # AND topic
 ```
 
 First full run (2026-12-03): 24 story pairs across all six seed terms;

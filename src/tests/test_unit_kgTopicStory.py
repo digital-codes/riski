@@ -6,6 +6,7 @@ stubbed remote_chat, story budget gate and writers. Live-DB runs are the
 smoke task in the change's task list, not here.
 """
 
+import argparse
 import importlib.util
 import json
 import sys
@@ -81,24 +82,26 @@ def test_variants_unicode_forms_dedupe_and_noexpand():
         ["strasse"]
 
 
-def test_variant_predicates_or_chain():
-    pred = kgTopicStory._variant_predicates(["a_b", "ä"])
-    assert len(pred) == 2 and " OR " not in pred[0]
-    assert "facts_json::text ILIKE :v0 ESCAPE '\\'" in pred[0]
-    assert "ILIKE :v1" in pred[1]
+def test_token_predicates_or_within_token():
+    preds = kgTopicStory._token_predicates([["a_b", "ä"]])
+    assert len(preds) == 1
+    assert "facts_json::text ILIKE :t0v0 ESCAPE '\\'" in preds[0]
+    assert "ILIKE :t0v1" in preds[0] and " OR " in preds[0]
 
 
 def test_collect_groundings_sql_and_params():
     capture = []
-    counts = {"scanned": 8314, "matched": 45, "vvar0": 40, "vvar1": 5}
+    counts = {"scanned": 8314, "matched": 14, "tok0": 348, "tok1": 104}
     conn = _FakeConn([counts], capture=capture)
-    kgTopicStory.collect_groundings(conn, ["kaiserstrasse", "kaiserstraße"],
-                                    80)
+    kgTopicStory.collect_groundings(
+        conn, [["sanierung"], ["kaiserstrasse", "kaiserstraße"]], 80)
     count_sql, count_params = capture[0]
     assert "COUNT(*) FILTER (WHERE" in count_sql
-    assert "vvar0" in count_sql and "vvar1" in count_sql
-    assert count_params["v0"] == "%kaiserstrasse%"
-    assert count_params["v1"] == "%kaiserstraße%"
+    assert "tok0" in count_sql and "tok1" in count_sql
+    assert count_sql.count(") AND (") >= 1  # tokens AND-combined
+    assert count_params["t0v0"] == "%sanierung%"
+    assert count_params["t1v0"] == "%kaiserstrasse%"
+    assert count_params["t1v1"] == "%kaiserstraße%"
     assert "LIMIT 81" in capture[1][0]
 
 
@@ -122,18 +125,25 @@ def test_collect_newsletter_matches_variants(tmp_path, capsys):
     (tmp_path / "2021-07-28").mkdir()
     (tmp_path / "2021-07-28" / "Strasse_SPERRUNG.md").write_text(
         "Vollsperrung der Kaiserstraße am Wochenende.", encoding="utf-8")
+    (tmp_path / "2021-07-28" / "Beides.md").write_text(
+        "Sanierungsgebiet Kaiserstraße-West im Städtebauprogramm.",
+        encoding="utf-8")
     (tmp_path / "2021-07-28" / "Anderes.md").write_text(
-        "Vollsperrung woanders.", encoding="utf-8")
+        "Sanierung woanders.", encoding="utf-8")
     arts = kgTopicStory.collect_newsletter(
-        str(tmp_path), kgTopicStory.build_term_variants("kaiserstrasse"))
-    assert len(arts) == 1
-    assert arts[0]["title"] == "Strasse SPERRUNG"
-    assert "Kaiserstraße" in arts[0]["excerpt"]
+        str(tmp_path), [kgTopicStory.build_term_variants("kaiserstrasse")])
+    assert len(arts) == 2  # Kaiserstraße spelled in Umlaut or ASCII
+    assert [a["title"] for a in arts] == ["Beides", "Strasse SPERRUNG"]
+    assert "Kaiserstraße" in arts[1]["excerpt"]
+    both = kgTopicStory.collect_newsletter(
+        str(tmp_path), [kgTopicStory.build_term_variants("sanierung"),
+                        kgTopicStory.build_term_variants("kaiserstrasse")])
+    assert [a["title"] for a in both] == ["Beides"]
     turb = kgTopicStory.collect_newsletter(
-        str(tmp_path), kgTopicStory.build_term_variants("turmbergbahn"))
+        str(tmp_path), [kgTopicStory.build_term_variants("turmbergbahn")])
     assert [a["date"] for a in turb] == ["2021-07-27"]
     assert kgTopicStory.collect_newsletter(
-        str(tmp_path / "missing"), ["x"]) == []
+        str(tmp_path / "missing"), [["x"]]) == []
     assert "warning" in capsys.readouterr().err
 
 
@@ -145,7 +155,7 @@ def test_newsletter_timespan_filters_by_dir_date(tmp_path):
     (tmp_path / "2024-06-01" / "Neu.md").write_text("Kultur morgen",
                                                     encoding="utf-8")
     arts = kgTopicStory.collect_newsletter(
-        str(tmp_path), ["kultur"], from_date="2024-01-01")
+        str(tmp_path), [["kultur"]], from_date="2024-01-01")
     assert [a["title"] for a in arts] == ["Neu"]
 
 
@@ -397,6 +407,53 @@ def test_used_sources_aggregates(tmp_path):
     assert src["newsletters"][0]["date"] == "2021-08-01"
 
 
+def test_run_term_wires_tokens_and_reports(monkeypatch, tmp_path):
+    counts = {"scanned": 8314, "matched": 14, "tok0": 348, "tok1": 104}
+    rows = [{"pair_id": 347, "file_sid": 12, "updated_at": "2026-12-03",
+             "facts_json": {"topic": "Sanierung Kaiserstraße",
+                            "meeting_date": "2022-07-11"}}]
+    calls = []
+
+    def fake_collect(conn, token_variants, limit):
+        calls.append(token_variants)
+        return counts, rows
+
+    monkeypatch.setattr(kgTopicStory, "collect_groundings", fake_collect)
+    monkeypatch.setattr(kgTopicStory, "collect_statements",
+                        lambda conn, ids: {})
+    monkeypatch.setattr(kgTopicStory, "collect_newsletter",
+                        lambda directory, tv, f, t:
+                        [{"path": "/n/x.md", "date": "2022-07-11",
+                          "title": "Meldung", "excerpt": "Sanierung"}])
+
+    def fake_call_llm(stage, prompt_id, prompt, **fmt):
+        if stage == "filter":
+            return ([{"key": "pair-347", "related": True,
+                      "area": "Kaiserstrasse"}, {"key": "doc-0",
+                      "related": True, "area": "Kaiserstrasse"}], "m1")
+        if stage == "views":
+            return ({"views": ["Kosten", "Verkehr"]}, "m1")
+        return ({"story": "# Bericht", "topics": [], "tags": [],
+                 "qualifiers": [], "aspects": []}, "m1")
+
+    monkeypatch.setattr(kgTopicStory, "call_llm", fake_call_llm)
+    args = argparse.Namespace(from_date=None, to_date=None, limit=80,
+                              areas=3, no_variants=False,
+                              newsletter_dir="missing")
+    res = kgTopicStory.run_term(None, "sanierung kaiserstrasse",
+                                args, tmp_path)
+    assert res["tokens"] == ["sanierung", "kaiserstrasse"]
+    assert res["token_matches"] == {"sanierung": 348, "kaiserstrasse": 104}
+    assert res["matched"] == 14 and res["stories"] == 1
+    assert calls[0][0] == ["sanierung"]
+    assert calls[0][1] == ["kaiserstrasse", "kaiserstraße"]
+    data = json.loads((tmp_path /
+                       "sanierung-kaiserstrasse-kaiserstrasse.json"
+                       ).read_text(encoding="utf-8"))
+    assert data["provenance"]["token_matches"] == res["token_matches"]
+    assert data["term"] == "sanierung kaiserstrasse"
+
+
 def test_unique_path_collision_suffix(tmp_path):
     (tmp_path / "term.md").write_text("x", encoding="utf-8")
     first = kgTopicStory._unique_path(tmp_path, "term")
@@ -416,14 +473,17 @@ def test_summarize_run_counts():
     results = [{"term": "kultur", "status": "ok", "matched": 10,
                 "scanned": 8314, "newsletter_articles": 3, "filtered": 2,
                 "stories": 2,
-                "variant_matches": {"kultur": 10}},
-               {"term": "x", "status": "failed", "reason": "boom",
+                "token_matches": {"kultur": 10}},
+               {"term": "sanierung kaiserstrasse", "status": "empty",
                 "matched": 0, "scanned": 8314, "newsletter_articles": 0,
-                "filtered": 0, "stories": 0, "variant_matches": {"x": 0}}]
+                "filtered": 0, "stories": 0,
+                "token_matches": {"sanierung": 0, "kaiserstrasse": 0}}]
     summary = kgTopicStory.summarize_run(results)
-    assert "status=ok" in summary and "status=failed" in summary
+    assert "status=ok" in summary and "status=empty" in summary
     assert "kultur=10" in summary
-    assert "terms ok/empty: 1/2" in summary
+    assert "sanierung=0, kaiserstrasse=0" in summary
+    assert "[tokens:" in summary
+    assert "terms ok/empty: 2/2" in summary
 
 
 def test_story_prompt_carries_evidence_level_rules():

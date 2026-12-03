@@ -43,6 +43,30 @@
   tagging confidences vs metis baseline), cost per 1k calls, latency;
   documented decision in `docs/` + config switch in `private.py`.
 
+## 2. Ops: OLC (ollama.com) fallback credits exhausted — DONE 2026-12-03
+
+- **What was open**: `KgRemote("olc")` fallback (kgTopicStory fallback
+  chain; same budget serves kg tagging) returned `402 Payment Required` —
+  ollama.com credits empty.
+- **Evidence of resolution**: operator refilled ollama.com credits
+  2026-12-03 (`log/llm_debug.log` kgTopicStory.filter.olc @ 18:43:20 was
+  the failing call; change `topic-story-term-focus` task 4 noted it).
+
+## 2b. kgTopicStory filter gate: generic terms intermittently all-false — NEW 2026-12-03
+
+- **What**: for umbrella terms (`sanierung`, sometimes `kaiserstrasse`) the
+  `story-relevance-filter` LLM (mistral-small, temperature 0) sometimes
+  returns `related: false` for every candidate while still emitting one
+  ad-hoc area label per candidate (observed: 60 areas / 0 related on 160
+  candidates), yielding `stories=0` with `status=ok`. A retry of the same
+  run can produce the story (morning run: first attempt all-false, later
+  attempt related=true).
+- **Candidate fix** (separate change, not urgent): adjust
+  `PROMPT_FILTER` so the term itself defines the topical relation instead
+  of demanding one cohesive shared theme under ≤3 areas.
+- **Evidence**: `log/llm_debug.log` kgTopicStory.filter.1 @ 18:21:48
+  (sanierung: 0/160 related) and @ 18:41:58 (kaiserstrasse: 0/160).
+
 ## 3. Grounding verification completion (documentation trail) — DONE 2026-12-03
 
 - **Evidence**: kgStatus.md build checklist hidden (all rows verified

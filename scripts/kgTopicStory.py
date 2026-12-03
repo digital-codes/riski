@@ -24,6 +24,14 @@ Usage::
     .venv/bin/python scripts/kgTopicStory.py kaiserstrasse       # umlaut-safe
     .venv/bin/python scripts/kgTopicStory.py --from 2020-01-01 wildparkstadion
     .venv/bin/python scripts/kgTopicStory.py --out /tmp/stories kultur haushalt
+    .venv/bin/python scripts/kgTopicStory.py "sanierung kaiserstrasse"
+
+Each argument is one topic and the topics run separately. A quoted argument
+with several words is a single AND-combined topic: a grounding counts as
+matched only when every word matches (each word across its own orthographic
+variants), so ``"sanierung kaiserstrasse"`` keeps only groundings mentioning
+both Sanierung and Kaiserstraße. The run report lists a marginal match count
+per word (``tokens:``), while ``matched`` is the AND-combined count.
 """
 
 from __future__ import annotations
@@ -199,25 +207,33 @@ def _in_span(value: Any, from_date: str | None, to_date: str | None) -> bool:
     return True
 
 
-def _variant_predicates(variants: list[str]) -> list[str]:
+def _token_predicates(token_variants: list[list[str]]) -> list[str]:
+    """One OR-over-variants predicate per token; tokens AND outside."""
     payload = _KS._TABLES["groundings"]["payload"]
-    return [f"{payload}::text ILIKE :v{i} ESCAPE '\\'"
-            for i in range(len(variants))]
+    out = []
+    for i, variants in enumerate(token_variants):
+        preds = [f"{payload}::text ILIKE :t{i}v{j} ESCAPE '\\'"
+                 for j in range(len(variants))]
+        out.append("(" + " OR ".join(preds) + ")")
+    return out
 
 
 def collect_groundings(
-    conn: Any, variants: list[str], limit: int,
+    conn: Any, token_variants: list[list[str]], limit: int,
 ) -> tuple[Mapping[str, Any], list[Mapping[str, Any]]]:
     payload = _KS._TABLES["groundings"]["payload"]
-    pred = "(" + " OR ".join(_variant_predicates(variants)) + ")"
-    params = {f"v{i}": _KS.build_pattern(v) for i, v in enumerate(variants)}
-    per_variant = ", ".join(
-        f"COUNT(*) FILTER (WHERE {payload}::text ILIKE :v{i} ESCAPE '\\') "
-        f"AS vvar{i}" for i in range(len(variants))
+    token_preds = _token_predicates(token_variants)
+    pred = " AND ".join(token_preds)
+    params = {f"t{i}v{j}": _KS.build_pattern(v)
+              for i, variants in enumerate(token_variants)
+              for j, v in enumerate(variants)}
+    per_token = ", ".join(
+        f"COUNT(*) FILTER (WHERE {tp}) AS tok{i}"
+        for i, tp in enumerate(token_preds)
     )
     sql_count = (
         f"SELECT COUNT(*) AS scanned, COUNT(*) FILTER (WHERE {pred}) "
-        f"AS matched, {per_variant} FROM kg_groundings"
+        f"AS matched, {per_token} FROM kg_groundings"
     )
     counts = conn.execute(text(sql_count), params).mappings().first()
     sql_rows = (
@@ -244,15 +260,14 @@ def collect_statements(conn: Any, pair_ids: list[int]) -> dict[int, list[dict]]:
 
 
 def collect_newsletter(
-    directory: str, variants: list[str], from_date: str | None = None,
-    to_date: str | None = None,
+    directory: str, token_variants: list[list[str]],
+    from_date: str | None = None, to_date: str | None = None,
 ) -> list[dict[str, Any]]:
     root = Path(directory)
     if not root.is_dir():
         print(f"warning: newsletter directory missing: {directory}",
               file=sys.stderr)
         return []
-    low_map = {v.lower(): v for v in variants}
     arts: list[dict[str, Any]] = []
     for day_dir in sorted(p for p in root.iterdir()
                           if p.is_dir() and DAY_DIR_RE.fullmatch(p.name)):
@@ -266,15 +281,23 @@ def collect_newsletter(
             except OSError:
                 continue
             low = raw.lower()
-            hit = next((low_map[v] for v in low_map if v in low), None)
-            if hit is None:
-                continue
-            idx = low.find(hit.lower())
-            start = max(0, idx - 200)
-            excerpt = raw[start:start + NEWSLETTER_EXCERPT_CHARS].strip()
-            arts.append({"path": str(path), "date": day_dir.name,
-                         "title": path.stem.replace("_", " "),
-                         "excerpt": excerpt, "variant": hit})
+            positions = []
+            for variants in token_variants:
+                pos = min(
+                    (low.find(v.lower()) for v in variants
+                     if v.lower() in low),
+                    default=-1,
+                )
+                if pos < 0:
+                    break
+                positions.append(pos)
+            else:
+                idx = min(positions)
+                start = max(0, idx - 200)
+                excerpt = raw[start:start + NEWSLETTER_EXCERPT_CHARS].strip()
+                arts.append({"path": str(path), "date": day_dir.name,
+                             "title": path.stem.replace("_", " "),
+                             "excerpt": excerpt})
     return arts
 
 
@@ -571,22 +594,23 @@ def slugify(*parts: str) -> str:
 def run_term(
     conn: Any, term: str, args: argparse.Namespace, out_dir: Path,
 ) -> dict[str, Any]:
-    variants = build_term_variants(term, expand=not args.no_variants)
-    counts, rows = collect_groundings(conn, variants, args.limit)
+    tokens = term.split()
+    token_variants = [build_term_variants(tok, expand=not args.no_variants)
+                      for tok in tokens]
+    counts, rows = collect_groundings(conn, token_variants, args.limit)
     rows = rows[:args.limit]
     statements = collect_statements(conn, [r["pair_id"] for r in rows])
     cands = [c for c in gather_candidates(rows, statements)
              if _in_span(c["meeting_date"], args.from_date, args.to_date)]
-    arts_all = collect_newsletter(args.newsletter_dir, variants,
+    arts_all = collect_newsletter(args.newsletter_dir, token_variants,
                                   args.from_date, args.to_date)
     arts = arts_all[:args.limit]
     for i, art in enumerate(arts):
         art["key"] = f"doc-{i}"
-    per_variant = {v: counts[f"vvar{i}"]
-                   for i, v in enumerate(variants)}
+    per_token = {tok: counts[f"tok{i}"] for i, tok in enumerate(tokens)}
     result: dict[str, Any] = {
-        "term": term, "variants": variants,
-        "variant_matches": per_variant,
+        "term": term, "tokens": tokens,
+        "token_matches": per_token,
         "scanned": counts["scanned"], "matched": counts["matched"],
         "newsletter_articles": len(arts_all),
         "status": "ok",
@@ -647,7 +671,7 @@ def run_term(
                            "filtered": filtered,
                            "kept_pairs": len(pairs),
                            "kept_newsletters": len(doc_area)},
-                "variant_matches": per_variant,
+                "token_matches": per_token,
                 "timespan": [args.from_date, args.to_date],
             },
         })
@@ -663,14 +687,14 @@ def run_term(
 def summarize_run(results: list[dict]) -> str:
     lines = ["=== run summary ==="]
     for res in results:
-        variants_txt = ", ".join(
-            f"{v}={n}" for v, n in res.get("variant_matches", {}).items())
+        token_txt = ", ".join(
+            f"{t}={n}" for t, n in res.get("token_matches", {}).items())
         lines.append(
             f"{res['term']}: status={res['status']} matched={res.get('matched', 0)}"
             f"/scanned={res.get('scanned', 0)} "
             f"newsletter={res.get('newsletter_articles', 0)} "
             f"filtered={res.get('filtered', 0)} stories={res.get('stories', 0)} "
-            f"[variants: {variants_txt}]"
+            f"[tokens: {token_txt}]"
         )
     ok = sum(1 for r in results if r["status"] in ("ok", "empty"))
     lines.append(f"terms ok/empty: {ok}/{len(results)}")
