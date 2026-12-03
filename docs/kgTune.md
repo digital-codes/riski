@@ -84,8 +84,8 @@ already flagged are skipped on re-runs; statements without flags pass
 untouched.
 
 ```bash
-/home/agent/bin/python3.14 -m src.kg.kgFlagFailures             # dry run
-/home/agent/bin/python3.14 -m src.kg.kgFlagFailures --apply      # write
+.venv/bin/python -m src.kg.kgFlagFailures             # dry run
+.venv/bin/python -m src.kg.kgFlagFailures --apply      # write
 ```
 
 Migrate afterwards (`kgMigrate --apply`) so the PostgreSQL layer picks

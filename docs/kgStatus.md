@@ -80,7 +80,7 @@ start; new response pairs need a restart to join the front):
 ```bash
 kill $(cat results/kg_statements_run.pid)   # stops at next checkpoint
 # restart:
-nohup /home/agent/bin/python3.14 -m src.kg.kgStatements \
+nohup .venv/bin/python -m src.kg.kgStatements \
       --model mistral:latest > results/kg_statements_run4.log 2>&1 &
 ```
 
@@ -204,7 +204,7 @@ Cross-checked 2026-12-03: kgCrossCheck runs inline per extraction run
 deepinfra leg, kgExport emits the store JSON, grounding published
 8,314 records through the gated migrator.
 
-Unit tests: `/home/agent/bin/python3.14 -m pytest src/tests/test_unit_kg_*.py -q`
+Unit tests: `.venv/bin/python -m pytest src/tests/test_unit_kg_*.py -q`
 (44 tests, all green at checkpoint).
 
 ## Query threads (2026-11-20, kg-app-integration D7/D8 — implemented)

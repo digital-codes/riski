@@ -1,32 +1,85 @@
-# riski runtime + test dependencies.
-# Supported: Python 3.10 – 3.14. Lower bounds are chosen so that pip can
-# resolve the set on 3.10 while newer interpreters pick newer wheels.
-
-# --- data layer ---
-SQLAlchemy>=2.0.30
-psycopg2-binary>=2.9.9
-pgvector>=0.3.6
-
-# --- remote model access (embeddings / chat / OCR) ---
-requests>=2.32.0
-httpx>=0.27.0
-
-# --- search / analysis ---
-numpy>=2.2
-pandas>=2.2.2
-PyYAML>=6.0.1
-
-# --- geo enrichment (streets, districts) ---
-geopandas>=1.0
-shapely>=2.0.3
-fiona>=1.9.5
-pyproj>=3.6.1
-
-# --- API server ---
-fastapi>=0.111.0
-uvicorn>=0.30.0
-pydantic>=2.7.0
-
-# --- tests / tooling ---
-pytest>=7.4
-rich>=13.7
+# riski pinned dependency set (pip freeze, Python 3.12.16, linux x86_64).
+# Regenerate: .venv/bin/pip freeze --exclude pip --exclude setuptools --exclude wheel > requirements.txt
+# Install on prod (python3.12): python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# spacy model (de_core_news_md) is pinned below as a direct-URL wheel.
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+attrs==26.1.0
+beautifulsoup4==4.15.0
+blis==1.3.4
+catalogue==2.0.10
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+click-plugins==1.1.1.2
+cligj==0.7.2
+cloudpathlib==0.26.0
+cloudpickle==3.1.3
+confection==1.3.4
+cryptography==51.0.0
+cymem==2.0.16
+de_core_news_md @ https://github.com/explosion/spacy-models/releases/download/de_core_news_md-3.8.0/de_core_news_md-3.8.0-py3-none-any.whl#sha256=b903f59220f1e76dd672acdaa7fa454d6703fe056c5ccd6457820e70874116d0
+defusedxml==0.7.1
+fastapi==0.165.1
+fiona==1.10.1
+geographiclib==2.1
+geopandas==1.2.1
+geopy==2.5.0
+h11==0.16.0
+httpcore==1.0.9
+httpx==0.29.0
+idna==3.20
+iniconfig==2.3.1
+Jinja2==3.1.6
+joblib==1.6.0
+markdown-it-py==4.3.0
+MarkupSafe==3.0.4
+mdurl==0.1.2
+murmurhash==1.0.16
+nltk==3.10.4
+numpy==2.5.5
+opentelemetry-api==1.45.3
+osmium==4.3.2
+packaging==26.4
+pandas==3.1.2
+pgvector==0.5.1
+pluggy==1.7.0
+preshed==3.0.15
+psycopg2-binary==2.9.13
+pycparser==3.12
+pydantic==2.14.4
+pydantic_core==2.50.5
+Pygments==2.21.0
+pyogrio==0.13.0
+pypdf==7.2.0
+pyproj==3.8.0
+pytest==9.2.0
+python-dateutil==4.0.0
+PyYAML==6.0.4
+RapidFuzz==3.14.7
+regex==2026.12.2
+requests==2.34.2
+rich==15.0.0
+shapely==2.2.0
+shellingham==1.5.4
+smart_open==10.0.1
+soupsieve==4.1.4
+spacy==3.8.18
+spacy-legacy==3.0.12
+spacy-loggers==1.0.5
+SQLAlchemy==2.1.9
+srsly==2.5.6
+starlette==1.10.0
+thinc==8.3.14
+tqdm==4.70.1
+typer==0.29.3
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.0
+uvicorn==0.55.0
+wasabi==1.1.3
+weasel==1.0.1
+wrapt==2.5.2

@@ -30,7 +30,9 @@ Four pipeline stages on two shared layers (`src/db` — central DB access with r
 
 1. **Database**: PostgreSQL with `pgvector` and `pg_trgm`. One-time superuser bootstrap: create the `riski` role (`CREATEDB`), the database it owns, then `CREATE EXTENSION vector` (superuser while on pgvector 0.8.x; ≥ 0.10 is trusted) and `pg_trgm` (trusted, owner can do it).
 2. **Credentials**: git-ignored `src/private.py` with `DB_USER`, `DB_PWD`, `DB_HOST`, `DB_NAME`, optional read-only `RO_USER`/`RO_PWD`, and model endpoints (`EMB_*`, `SUMMARY_*`, `OCR_*`). `DB_*` / `POSTGRES_URL` / `CHAT_*` / `EMBED_*` env vars work too (env wins over `private.py`).
-3. **Dependencies**: `pip install -r requirements.txt` (SQLAlchemy, psycopg2, pgvector, fastapi, uvicorn, geopandas, …; Python 3.10–3.14).
+3. **Dependencies**: `requirements.txt` is a pinned `pip freeze` (built on Python 3.12.16 linux x86_64 — the production interpreter series; includes the spaCy model `de_core_news_md` as a direct-URL wheel). Install into a project venv:
+   `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt`
+   (use `python3 -m venv …` wherever a matching interpreter lives; the venv dir is git-ignored). To regenerate after dependency changes: `.venv/bin/pip freeze --exclude pip --exclude setuptools --exclude wheel > requirements.txt`.
 
 ## Data model (PostgreSQL)
 
@@ -93,12 +95,14 @@ python src/riskiUpdate.py          # snapshot → sync → ocr → summaries →
 - Snapshots are `pg_dump -Fc` files (verified before any write); restore swaps only after a fresh verified database is restored (`src.db.db_snapshot.restore_snapshot`). Nothing in the pipeline masks raw text — geo inference needs raw street names; the masked mirrors are separate `*_pii` columns.
 - After Person imports changed names, force-rebuild the mirrors: `python -m src.update.pgPiiMask --force`.
 
-Nightly cron pattern:
+Nightly cron pattern (deployment host `/srv/riski`, system `python3`):
 
 ```bash
 0 3 * * * flock -n /tmp/riski-update.lock \
     /usr/bin/python3 /srv/riski/src/riskiUpdate.py >> /var/log/riski-update.log 2>&1
 ```
+
+On a dev box (system `python3` may lack spacy/pgvector) run the pipeline and all module commands with the project venv instead: `.venv/bin/python src/riskiUpdate.py` (and analogously `.venv/bin/python -m …` / `.venv/bin/python scripts/…`). The `.venv` is created per the Setup section and contains the full pinned dependency set.
 
 ## Running the backend and frontend
 

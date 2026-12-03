@@ -70,6 +70,6 @@ extractor** so the pairs join the response-first queue:
 
 ```bash
 kill $(cat results/kg_statements_run.pid)
-nohup /home/agent/bin/python3.14 -m src.kg.kgStatements \
+nohup .venv/bin/python -m src.kg.kgStatements \
       --endpoint olc > results/kg_statements_run5.log 2>&1 &
 ```

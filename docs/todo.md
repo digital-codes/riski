@@ -54,17 +54,25 @@
   automatically on pair churn via the gated upsert
   (`kgMigrate --apply --skip-tags`) if sids ever resolve.
 
-## 4. Ops: dev-box interpreter gap for the update pipeline
+## 4. Ops: dev-box interpreter gap for the update pipeline — DONE 2026-12-03
 
-- **What**: on this dev box `/usr/bin/python3` lacks `pgvector` and
-  `spacy` — the `content` and `protocols` phases fail immediately if the
-  pipeline runs under it (2026-12-03 full-flow run, report
-  `update_report_2026-12-03_0206.md`).
-- **How**: run the pipeline with `/home/agent/bin/python3.14` (both
-  modules present); the production cron line in `README.md` references
-  `/srv/riski` (deployment host) and is unaffected.
-- Re-run of the failed phases is idempotent: done, exit 0
-  (`results/riskiUpdate_repair_content_protocols.log`).
+- **Evidence**: project venv `.venv` (git-ignored) created with
+  `/usr/bin/python3.12` (3.12.16 — same series as the production
+  machine), so the freeze is prod-installable by construction.
+  `requirements.txt` is now a pinned `pip freeze` (81 packages,
+  `--exclude pip/setuptools/wheel`), regenerated with
+  `.venv/bin/pip freeze --exclude pip --exclude setuptools --exclude
+  wheel > requirements.txt`. Covers the whole import surface incl. the
+  previously missing `spacy`, `nltk`, `pypdf`, `cryptography`,
+  `rapidfuzz`, `beautifulsoup4`, `geopy`, `osmium` and the spaCy model
+  `de_core_news_md` (pinned as a direct-URL wheel). Verified: all 18
+  update-pipeline/kg modules import under `.venv/bin/python` (incl.
+  `src.update.pgPiiMask` + `src.update.pgProtocolClassify` →
+  `scripts/pii_person_mask`, the two formerly failing phases), and
+  `pytest src/tests -m unit` is green (638 passed, 1 skipped).
+  README Setup + cron section and the dev-box commands in
+  `docs/kg*.md` now use `.venv/bin/python`. Prior workaround
+  (`/home/agent/bin/python3.14`) no longer needed.
 
 ## 5. `test_integration_updateReport` hermeticity (pre-existing)
 

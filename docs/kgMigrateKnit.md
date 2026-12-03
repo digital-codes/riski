@@ -100,10 +100,10 @@ report) without merging the pending `unified-update-pipeline`
 orchestrator. Run:
 
 ```bash
-/home/agent/bin/python3.14 scripts/kgUpdateVerify.py --snapshot-only
-/home/agent/bin/python3.14 scripts/kgUpdateVerify.py            # full
-/home/agent/bin/python3.14 scripts/kgUpdateVerify.py --dry-run
-/home/agent/bin/python3.14 scripts/kgUpdateVerify.py --skip-statements
+.venv/bin/python scripts/kgUpdateVerify.py --snapshot-only
+.venv/bin/python scripts/kgUpdateVerify.py            # full
+.venv/bin/python scripts/kgUpdateVerify.py --dry-run
+.venv/bin/python scripts/kgUpdateVerify.py --skip-statements
 ```
 
 Verified live 2026-11-20: snapshot 963 MB (TOC-verified), 9/9 phases ok

@@ -145,7 +145,7 @@ test suite 9/9; concat scope updated 2026-11-30 → topic chain, see
 
 ## 4. Test coverage via `scripts/test_kg_api.py`
 
-Run: `uvicorn src/search/apiServer.py:app --port 8000` then `/home/agent/bin/python3.14 scripts/test_kg_api.py`
+Run: `uvicorn src/search/apiServer.py:app --port 8000` then `.venv/bin/python scripts/test_kg_api.py`
 (`--base` for alternate host). Live output on the current build:
 
 ```
