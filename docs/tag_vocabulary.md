@@ -61,6 +61,34 @@ Environment: `RIS_DATABASE_URL` (full engine URL) overrides the default
 database is unreachable the commands fail loudly; all riski tag
 behaviour continues from the local registry and local tables.
 
+## Schema-server publishing (2026-12-04)
+
+The full public vocabulary — 8 schemes (3 riski-owned + 5 rismdl-owned),
+102 concepts, the 5 registered ontologies — is rendered into an upload
+bundle for the schema server at `https://ris-ki.de/ris/<scheme>`
+(Apache + PHP host; only `doc-types` existed there before 2026-12, and
+it carried a prototype-era lowercase scheme):
+
+```bash
+.venv/bin/python scripts/schemaExport.py            # bundle → exports/schema-server/
+python -m pytest src/tests/test_schema_export.py -q # deterministic rendering,
+                                                    # ttl/json/xml isomorphic (rdflib)
+# publish: rsync per-scheme dirs + /ris overview + parent-DirectoryIndex line
+# → see docs/schema-server-upload.md §3–§4 for the remote-server steps
+```
+
+Facts: byte-stable re-runs; riski schemes sourced from
+`src/schema/registry.py` (verbatim tag strings, paper-types closeMatch
+bridges as `skos:closeMatch` triples), rismdl schemes from the sibling
+`../rismdl/ris_schema/registry.py` (the shared-DB seeding authority)
+including their concept-level `schema:` type mappings as
+`rdfs:seeAlso`; per scheme the bundle carries `index.php` +
+`.ttl`/`.json`/`.xml`, plus a `/ris/` overview page and combined
+`schema.ttl`. The current published `doc-types` concepts are English
+(Motion, Information, Agenda, Result, Decision, Report) — the URIs the
+closeMatch bridges and the shared `ris` DB actually use. rdflib entered
+the pinned `requirements.txt` for the cross-format checks.
+
 ## Retirement (2026-12-02, applied)
 
 After full migration the legacy per-item tag tables were moved out of

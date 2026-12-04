@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:dcterms="http://purl.org/dc/terms/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:skos="http://www.w3.org/2004/02/skos/core#">
+  <skos:ConceptScheme rdf:about="https://ris-ki.de/ris/doc-types">
+    <dcterms:title xml:lang="de">RIS Dokumententypen</dcterms:title>
+    <skos:definition xml:lang="de">Fachliche Typen von Ratsdokumenten</skos:definition>
+    <rdfs:label xml:lang="de">RIS Dokumententypen</rdfs:label>
+  </skos:ConceptScheme>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/doc-types#Motion">
+    <skos:prefLabel>Motion</skos:prefLabel>
+    <skos:definition>Textual application or request by some authorized party towards the related organization to take a decision</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://schema.org/ProposedObject" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/doc-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/doc-types#Information">
+    <skos:prefLabel>Information</skos:prefLabel>
+    <skos:definition>Descriptive input. Does not request a specific decision. May be provided by external parties</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://schema.org/DigitalDocument" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/doc-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/doc-types#Agenda">
+    <skos:prefLabel>Agenda</skos:prefLabel>
+    <skos:definition>Meeting agenda document ("Tagesordnung", optionally with remarks such as "(öffentlich)") or the meeting invitation ("Einladung"). Lists the agenda items of a session without carrying decisions</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://schema.org/ItemList" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/doc-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/doc-types#Result">
+    <skos:prefLabel>Result</skos:prefLabel>
+    <skos:definition>Result of a decision process, e.g. ballot or poll. Options are like accepted, refused, deferred, delegated</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://schema.org/Action" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/doc-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/doc-types#Decision">
+    <skos:prefLabel>Decision</skos:prefLabel>
+    <skos:definition>Textual and/or factual description of a specific accepted motion. Can be composed from various motions</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://schema.org/Action" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/doc-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/doc-types#Report">
+    <skos:prefLabel>Report</skos:prefLabel>
+    <skos:definition>Minutes or summary. May contain no, one or multiple decisions</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://schema.org/Report" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/doc-types" />
+  </skos:Concept>
+</rdf:RDF>

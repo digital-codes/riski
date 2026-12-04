@@ -1,0 +1,220 @@
+{
+  "@context": {
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "dcterms": "http://purl.org/dc/terms/",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#"
+  },
+  "@graph": [
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys",
+      "@type": "skos:ConceptScheme",
+      "dcterms:title": {
+        "@value": "RIS Grounding-Keys",
+        "@language": "en"
+      },
+      "rdfs:label": {
+        "@value": "RIS Grounding-Keys",
+        "@language": "en"
+      },
+      "skos:definition": {
+        "@value": "Key-Vokabular des Grounding-Fakten-JSONB (pro Dokument), abgeleitet aus dem riski kg_statements Prototyp",
+        "@language": "en"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#topic",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "topic",
+      "skos:definition": "Subject matter of the document (kg request.topic)",
+      "skos:notation": "string",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/about"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#audience",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "audience",
+      "skos:definition": "Who is affected by the action: mostly one of the ingested organizations, but can be arbitrary text (kg request.audience)",
+      "skos:notation": "string",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/audience"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#author",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "author",
+      "skos:definition": "Who authored the document: normally one of the political parties (which change over time — a party scheme per legislative term is a future additive scheme), the administration, or the mayor; but can also be something else (kg author.author, free text with pattern provenance)",
+      "skos:notation": "string",
+      "rdfs:seeAlso": {
+        "@id": "http://purl.org/dc/terms/creator"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#action",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "action",
+      "skos:definition": "What is requested, planned or decided to be done (kg requested_action + planned_action)",
+      "skos:notation": "string",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/action"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#outcome",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "outcome",
+      "skos:definition": "Decision outcome, controlled values (zugestimmt, kenntnisnahme, abgelehnt, ...) — prefigures a future decision-status scheme (kg response_type/outcome_db/result)",
+      "skos:notation": "string",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/actionStatus"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#actor",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "actor",
+      "skos:definition": "Who is responsible to carry out the action: mostly one of the ingested organizations, but can be arbitrary text (kg request.action_actor + response.action_executor)",
+      "skos:notation": "string",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/agent"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#cost",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "cost",
+      "skos:definition": "Costs named by request or decision (kg involved_cost + expected_cost)",
+      "skos:notation": "string",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/estimatedCost"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#impact",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "impact",
+      "skos:definition": "Expected benefit / intended impact of the measure (kg expected_benefit + intended_impact)",
+      "skos:notation": "string",
+      "rdfs:seeAlso": {
+        "@id": "http://purl.org/dc/terms/description"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#constraints",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "constraints",
+      "skos:definition": "Dependencies, constraints and modifications recorded with the request or decision (kg dependencies_constraints + request_modifications)",
+      "skos:notation": "string",
+      "rdfs:seeAlso": {
+        "@id": "http://purl.org/dc/terms/description"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#start_date",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "start_date",
+      "skos:definition": "Start of the measure's window (kg start_date)",
+      "skos:notation": "date",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/startTime"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#end_date",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "end_date",
+      "skos:definition": "End of the measure's window (kg end_date)",
+      "skos:notation": "date",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/endTime"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#meeting_date",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "meeting_date",
+      "skos:definition": "Session date the document belongs to",
+      "skos:notation": "date",
+      "rdfs:seeAlso": {
+        "@id": "http://purl.org/dc/terms/date"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#source_refs",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "source_refs",
+      "skos:definition": "Extraction provenance references: drucksache numbers and our own document identifiers/urls the facts were read from",
+      "skos:notation": "list",
+      "rdfs:seeAlso": {
+        "@id": "http://purl.org/dc/terms/source"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#related_documents",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "related_documents",
+      "skos:definition": "Cross-references to our Document rows (url/identifier) the facts span (kg document_id/file_names)",
+      "skos:notation": "list",
+      "rdfs:seeAlso": {
+        "@id": "http://purl.org/dc/terms/references"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/grounding-keys#provenance",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "provenance",
+      "skos:definition": "Extraction metadata: stage, match pattern, method/model, confidence, updated_at (kg author.pattern/provenance)",
+      "skos:notation": "object",
+      "rdfs:seeAlso": {
+        "@id": "http://purl.org/dc/terms/provenance"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/grounding-keys"
+      }
+    }
+  ]
+}

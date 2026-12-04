@@ -1,6 +1,10 @@
 
 # Schema doc-types
 
+> Updated for the current schema upload: see `docs/schema-server-upload.md`
+> in the riski repo — it references this file for the server layout and
+> adds the 2026-12 export bundle (8 schemes), upload and verification steps.
+
 base url is ris-ki.de
 schemas defined at ris-ki.de/ris/<something> like ris-ki.de/ris/doc-types
 

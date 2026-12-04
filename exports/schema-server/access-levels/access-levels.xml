@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:dcterms="http://purl.org/dc/terms/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:skos="http://www.w3.org/2004/02/skos/core#">
+  <skos:ConceptScheme rdf:about="https://ris-ki.de/ris/access-levels">
+    <dcterms:title xml:lang="de">RIS Zugriffsebenen</dcterms:title>
+    <skos:definition xml:lang="de">Zugriffsschutz-Level (0 = öffentlich)</skos:definition>
+    <rdfs:label xml:lang="de">RIS Zugriffsebenen</rdfs:label>
+  </skos:ConceptScheme>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/access-levels#Public">
+    <skos:prefLabel>Public</skos:prefLabel>
+    <skos:definition>Access level 0: public/unrestricted (scraped data is public)</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://purl.org/dc/terms/accessRights" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/access-levels" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/access-levels#DefaultProtected">
+    <skos:prefLabel>Standard geschützt</skos:prefLabel>
+    <skos:definition>Access level 1: lowest protected level (column default, unclassified rows are never public by accident)</skos:definition>
+    <skos:notation>1</skos:notation>
+    <rdfs:seeAlso rdf:resource="http://purl.org/dc/terms/accessRights" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/access-levels" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/access-levels#Protected">
+    <skos:prefLabel>Geschützt</skos:prefLabel>
+    <skos:definition>Any access level &gt; 0: some level of protection; semantics are delegated to the external access handler (RLS access-level gate)</skos:definition>
+    <skos:notation>&gt;1</skos:notation>
+    <rdfs:seeAlso rdf:resource="http://purl.org/dc/terms/accessRights" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/access-levels" />
+  </skos:Concept>
+</rdf:RDF>

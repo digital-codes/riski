@@ -1,0 +1,97 @@
+{
+  "@context": {
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "dcterms": "http://purl.org/dc/terms/",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#"
+  },
+  "@graph": [
+    {
+      "@id": "https://ris-ki.de/ris/doc-types",
+      "@type": "skos:ConceptScheme",
+      "dcterms:title": {
+        "@value": "RIS Dokumententypen",
+        "@language": "de"
+      },
+      "rdfs:label": {
+        "@value": "RIS Dokumententypen",
+        "@language": "de"
+      },
+      "skos:definition": {
+        "@value": "Fachliche Typen von Ratsdokumenten",
+        "@language": "de"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/doc-types#Motion",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Motion",
+      "skos:definition": "Textual application or request by some authorized party towards the related organization to take a decision",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/ProposedObject"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/doc-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/doc-types#Information",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Information",
+      "skos:definition": "Descriptive input. Does not request a specific decision. May be provided by external parties",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/DigitalDocument"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/doc-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/doc-types#Agenda",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Agenda",
+      "skos:definition": "Meeting agenda document (\"Tagesordnung\", optionally with remarks such as \"(öffentlich)\") or the meeting invitation (\"Einladung\"). Lists the agenda items of a session without carrying decisions",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/ItemList"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/doc-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/doc-types#Result",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Result",
+      "skos:definition": "Result of a decision process, e.g. ballot or poll. Options are like accepted, refused, deferred, delegated",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/Action"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/doc-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/doc-types#Decision",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Decision",
+      "skos:definition": "Textual and/or factual description of a specific accepted motion. Can be composed from various motions",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/Action"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/doc-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/doc-types#Report",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Report",
+      "skos:definition": "Minutes or summary. May contain no, one or multiple decisions",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/Report"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/doc-types"
+      }
+    }
+  ]
+}

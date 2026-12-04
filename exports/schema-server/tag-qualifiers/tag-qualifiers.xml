@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:dcterms="http://purl.org/dc/terms/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:skos="http://www.w3.org/2004/02/skos/core#">
+  <skos:ConceptScheme rdf:about="https://ris-ki.de/ris/tag-qualifiers">
+    <dcterms:title xml:lang="de">ris-ki Tag-Qualifier</dcterms:title>
+    <skos:definition xml:lang="de">Zulässige Qualifier je Themen-Tag; jedes Qualifier-Konzept hängt per skos:broader an seinem Themen-Tag-Konzept</skos:definition>
+    <rdfs:label xml:lang="de">ris-ki Tag-Qualifier</rdfs:label>
+  </skos:ConceptScheme>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/tag-qualifiers#BuildingConstructionNeubau">
+    <skos:prefLabel>Neubau</skos:prefLabel>
+    <skos:definition>Ersterrichtung eines Gebäudes auf neuem Grund (Neubau/Erstbau).</skos:definition>
+    <skos:broader rdf:resource="https://ris-ki.de/ris/file-tags#BuildingConstruction" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/tag-qualifiers" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/tag-qualifiers#BuildingConstructionSanierung">
+    <skos:prefLabel>Sanierung</skos:prefLabel>
+    <skos:definition>Rekonstruktion/Erneuerung eines bestehenden Gebäudes (Achtung: 'Sanierung' heißt reconstruction, NICHT laufende Instandhaltung).</skos:definition>
+    <skos:broader rdf:resource="https://ris-ki.de/ris/file-tags#BuildingConstruction" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/tag-qualifiers" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/tag-qualifiers#BuildingConstructionErweiterung">
+    <skos:prefLabel>Erweiterung</skos:prefLabel>
+    <skos:definition>Anbau/Aufstockung/Erweiterung eines bestehenden Gebäudes.</skos:definition>
+    <skos:broader rdf:resource="https://ris-ki.de/ris/file-tags#BuildingConstruction" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/tag-qualifiers" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/tag-qualifiers#BuildingConstructionRueckbau">
+    <skos:prefLabel>Rückbau</skos:prefLabel>
+    <skos:definition>Abriss oder Rückbau eines Gebäudes.</skos:definition>
+    <skos:broader rdf:resource="https://ris-ki.de/ris/file-tags#BuildingConstruction" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/tag-qualifiers" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/tag-qualifiers#RoadConstructionNeubau">
+    <skos:prefLabel>Neubau</skos:prefLabel>
+    <skos:definition>Straßen-Neubau auf neuer Trasse.</skos:definition>
+    <skos:broader rdf:resource="https://ris-ki.de/ris/file-tags#RoadConstruction" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/tag-qualifiers" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/tag-qualifiers#RoadConstructionSanierung">
+    <skos:prefLabel>Sanierung</skos:prefLabel>
+    <skos:definition>Erneuerung/Rekonstruktion der bestehenden Straße.</skos:definition>
+    <skos:broader rdf:resource="https://ris-ki.de/ris/file-tags#RoadConstruction" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/tag-qualifiers" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/tag-qualifiers#RoadConstructionAusbau">
+    <skos:prefLabel>Ausbau</skos:prefLabel>
+    <skos:definition>Ausbau einer bestehenden Straße (z.B. Radweg, Querschnitt).</skos:definition>
+    <skos:broader rdf:resource="https://ris-ki.de/ris/file-tags#RoadConstruction" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/tag-qualifiers" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/tag-qualifiers#RoadConstructionErweiterung">
+    <skos:prefLabel>Erweiterung</skos:prefLabel>
+    <skos:definition>Trassen- oder Querschnittserweiterung.</skos:definition>
+    <skos:broader rdf:resource="https://ris-ki.de/ris/file-tags#RoadConstruction" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/tag-qualifiers" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/tag-qualifiers#RoadConstructionRueckbau">
+    <skos:prefLabel>Rückbau</skos:prefLabel>
+    <skos:definition>Rückbau/Abriss einer Straße oder Platzfläche.</skos:definition>
+    <skos:broader rdf:resource="https://ris-ki.de/ris/file-tags#RoadConstruction" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/tag-qualifiers" />
+  </skos:Concept>
+</rdf:RDF>

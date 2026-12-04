@@ -51,7 +51,6 @@
 - **Evidence of resolution**: operator refilled ollama.com credits
   2026-12-03 (`log/llm_debug.log` kgTopicStory.filter.olc @ 18:43:20 was
   the failing call; change `topic-story-term-focus` task 4 noted it).
-
 ## 2b. kgTopicStory filter gate: generic terms intermittently all-false — NEW 2026-12-03
 
 - **What**: for umbrella terms (`sanierung`, sometimes `kaiserstrasse`) the
@@ -141,6 +140,29 @@
   readers, additive migration `ALTER TABLE "File" DROP COLUMN content`,
   only after the rismdl-migration boundary is clear (rismdl carries no
   content fields; the column is riski-legacy).
+
+## 9. schema-server upload to ris-ki.de — NEW 2026-12-04 (operator action)
+
+- **What**: the live `https://ris-ki.de/ris/doc-types` page serves a
+  prototype-era scheme (5 lowercase German concepts). The current schema
+  (8 schemes, 102 concepts, both projects) is exported as a
+  byte-deterministic, test-validated bundle in `exports/schema-server/`
+  (per scheme: `index.php` + `.ttl`/`.json`/`.xml`; combined
+  `schema.ttl`; generator `scripts/schemaExport.py`, validation
+  `src/tests/test_schema_export.py`). Upload is a manual operator step
+  on the remote host (Apache + PHP, AlmaLinux, SELinux, webroot
+  `/var/www/html/ris-schema/ris/<scheme>/`): doc-types = single `.ttl`
+  replacement (Option A) or full 8-scheme rsync + Apache RewriteRule /
+  Directory blocks for the 7 new schemes (Option B, recommended).
+- **Steps + verification matrix**: `docs/schema-server-upload.md`
+  §3–§4 (incl. the `DirectoryIndex index.php` line for the
+  `/var/www/html/ris-schema/ris` parent block so `https://ris-ki.de/ris/`
+  stops 403ing and serves the generated overview page). Regeneration
+  loop after registry changes: §5.
+- **Acceptance**: per-scheme curl check on the live server returns the
+  expected concept counts (doc-types 6: Motion/Information/Agenda/Result/
+  Decision/Report instead of the old lowercase scheme); `https://ris-ki.de/ris/`
+  returns 200 with the scheme list.
 
 ## Deferred by design (keep visible, do not treat as bugs)
 

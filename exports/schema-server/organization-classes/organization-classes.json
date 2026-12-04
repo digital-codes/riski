@@ -1,0 +1,103 @@
+{
+  "@context": {
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "dcterms": "http://purl.org/dc/terms/",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#"
+  },
+  "@graph": [
+    {
+      "@id": "https://ris-ki.de/ris/organization-classes",
+      "@type": "skos:ConceptScheme",
+      "dcterms:title": {
+        "@value": "RIS Organization Classes",
+        "@language": "en"
+      },
+      "rdfs:label": {
+        "@value": "RIS Organization Classes",
+        "@language": "en"
+      },
+      "skos:definition": {
+        "@value": "Classification of organizations: official bodies vs third parties (parties are NOT official organizations here)",
+        "@language": "en"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/organization-classes#Official",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "official",
+      "skos:definition": "Official municipal bodies: gremien, city council, administration units (schema:GovernmentOrganization)",
+      "skos:notation": "official",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/GovernmentOrganization"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/organization-classes"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/organization-classes#PoliticalParty",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "political party",
+      "skos:definition": "A political party — not an official organization in this context (schema:PoliticalParty)",
+      "skos:notation": "political-party",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/PoliticalParty"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/organization-classes"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/organization-classes#Company",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "company",
+      "skos:definition": "A company or business (schema:Corporation, schema:LocalBusiness)",
+      "skos:notation": "company",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/Corporation"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/organization-classes"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/organization-classes#Academia",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "academia",
+      "skos:definition": "Universities, research organizations, schools (schema:EducationalOrganization, schema:ResearchOrganization)",
+      "skos:notation": "academia",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/EducationalOrganization"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/organization-classes"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/organization-classes#Association",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "association",
+      "skos:definition": "Clubs, NGOs, civic associations (schema:NGO)",
+      "skos:notation": "association",
+      "rdfs:seeAlso": {
+        "@id": "http://schema.org/NGO"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/organization-classes"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/organization-classes#Other",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "volunteer/other",
+      "skos:definition": "Volunteers, informal groups, anything not covered above",
+      "skos:notation": "other",
+      "rdfs:seeAlso": {
+        "@id": "http://www.w3.org/2004/02/skos/core#Concept"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/organization-classes"
+      }
+    }
+  ]
+}

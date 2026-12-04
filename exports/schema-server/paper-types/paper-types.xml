@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:dcterms="http://purl.org/dc/terms/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:skos="http://www.w3.org/2004/02/skos/core#">
+  <skos:ConceptScheme rdf:about="https://ris-ki.de/ris/paper-types">
+    <dcterms:title xml:lang="de">ris-ki Dokumentarten</dcterms:title>
+    <skos:definition xml:lang="de">Deutsche Dokumentarten und strukturelle Kategorien des Gemeinderatskorpus; closeMatch-Brücken zu Teilen der rismdl doc-types</skos:definition>
+    <rdfs:label xml:lang="de">ris-ki Dokumentarten</rdfs:label>
+  </skos:ConceptScheme>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Antrag">
+    <skos:prefLabel>Antrag</skos:prefLabel>
+    <skos:definition>Formeller Antrag eines Gremiums/ einer Fraktion an den Gemeinderat.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Motion" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Antraege">
+    <skos:prefLabel>Anträge</skos:prefLabel>
+    <skos:definition>Mehrzahlform von Antrag: formelle Anträge im Sitzungskontext.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Motion" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Anfrage">
+    <skos:prefLabel>Anfrage</skos:prefLabel>
+    <skos:definition>Anfrage eines Gremiums/ einer Fraktion, oft mit Kenntnisnahme.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Motion" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Anfragen">
+    <skos:prefLabel>Anfragen</skos:prefLabel>
+    <skos:definition>Mehrzahlform von Anfrage: Anfragen im Sitzungskontext.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Motion" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#AenderungsErgaenzungsantrag">
+    <skos:prefLabel>Änderungs-/Ergänzungsantrag</skos:prefLabel>
+    <skos:definition>Änderungs- oder Ergänzungsantrag zu einer Vorlage.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Motion" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Aenderungsantraege">
+    <skos:prefLabel>Änderungsanträge</skos:prefLabel>
+    <skos:definition>Mehrzahlform: Änderungsanträge im Sitzungskontext.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Motion" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Beschlussvorlage">
+    <skos:prefLabel>Beschlussvorlage</skos:prefLabel>
+    <skos:definition>Vorlage mit Beschlusscharakter für den Gemeinderat.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Motion" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Informationsvorlage">
+    <skos:prefLabel>Informationsvorlage</skos:prefLabel>
+    <skos:definition>Informationsvorlage ohne Beschlusscharakter.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Information" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Haushalt">
+    <skos:prefLabel>Haushalt</skos:prefLabel>
+    <skos:definition>Haushaltsplanung und Titelinventar (Titelhaushalt THH); Genre: informationale Unterrichtung, Gegenstand: Budgetplanung.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Information" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Offenlage">
+    <skos:prefLabel>Offenlage</skos:prefLabel>
+    <skos:definition>Veröffentlichung der Beschlussergebnisse aus nichtöffentlichen Sitzungen.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Result" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Tagesordnung">
+    <skos:prefLabel>Tagesordnung</skos:prefLabel>
+    <skos:definition>Tagesordnung einer Sitzung.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Agenda" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#TOP">
+    <skos:prefLabel>TOP</skos:prefLabel>
+    <skos:definition>Tagesordnungspunkt (strukturale Kategorie aus Dokumentnamen).</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Protokolle">
+    <skos:prefLabel>Protokolle</skos:prefLabel>
+    <skos:definition>Protokolle und Niederschriften von Sitzungen.</skos:definition>
+    <skos:closeMatch rdf:resource="https://ris-ki.de/ris/doc-types#Report" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Vorlagen">
+    <skos:prefLabel>Vorlagen</skos:prefLabel>
+    <skos:definition>Vorlagen (strukturelle Kategorie aus Dokumentnamen).</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Anlagen">
+    <skos:prefLabel>Anlagen</skos:prefLabel>
+    <skos:definition>Anlagen zu Vorlagen oder Tagesordnungen.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Beschluesse">
+    <skos:prefLabel>Beschlüsse</skos:prefLabel>
+    <skos:definition>Beschlussdokumente und -ausgänge.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Bekanntgaben">
+    <skos:prefLabel>Bekanntgaben</skos:prefLabel>
+    <skos:definition>Bekanntgaben und Veröffentlichungen im Rat.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Mitteilungen">
+    <skos:prefLabel>Mitteilungen</skos:prefLabel>
+    <skos:definition>Mitteilungen des OB / der Verwaltung.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Bebauungsplaene">
+    <skos:prefLabel>Bebauungspläne</skos:prefLabel>
+    <skos:definition>Bebauungsplan-Verfahren und -dokumente.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Bauantraege">
+    <skos:prefLabel>Bauanträge</skos:prefLabel>
+    <skos:definition>Bauanträge und bauordnungsrechtliche Verfahren.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Abstimmungen">
+    <skos:prefLabel>Abstimmungen</skos:prefLabel>
+    <skos:definition>Abstimmungen und Abstimmungsergebnisse.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Pruefung">
+    <skos:prefLabel>Prüfung</skos:prefLabel>
+    <skos:definition>Prüfungen, Prüfberichte und Controlling-Themen.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Jahresabschluss">
+    <skos:prefLabel>Jahresabschluss</skos:prefLabel>
+    <skos:definition>Jahresabschlüsse von Eigenbetrieben und Gesellschaften.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Buergerfragestunden">
+    <skos:prefLabel>Bürgerfragestunden</skos:prefLabel>
+    <skos:definition>Bürgerfragestunden in Sitzungen.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Finanzen">
+    <skos:prefLabel>Finanzen</skos:prefLabel>
+    <skos:definition>Finanzielle Themen und Zielvereinbarungen (Budget).</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Bericht">
+    <skos:prefLabel>Bericht</skos:prefLabel>
+    <skos:definition>Bericht eines Referats oder Gremiums.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Berichte">
+    <skos:prefLabel>Berichte</skos:prefLabel>
+    <skos:definition>Mehrzahlform von Bericht.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Satzungen">
+    <skos:prefLabel>Satzungen</skos:prefLabel>
+    <skos:definition>Satzungsdokumente der Stadt.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Satzung">
+    <skos:prefLabel>Satzung</skos:prefLabel>
+    <skos:definition>Eine einzelne Satzung.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Satzungsvorlage">
+    <skos:prefLabel>Satzungsvorlage</skos:prefLabel>
+    <skos:definition>Vorlage einer Satzung zur Beschlussfassung.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Satzungsaenderung">
+    <skos:prefLabel>Satzungsänderung</skos:prefLabel>
+    <skos:definition>Änderung einer bestehenden Satzung.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Vertraege">
+    <skos:prefLabel>Verträge</skos:prefLabel>
+    <skos:definition>Vertragsdokumente der Stadt.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Vergabe">
+    <skos:prefLabel>Vergabe</skos:prefLabel>
+    <skos:definition>Vergaben und Vergabeverfahren.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/paper-types#Vereinbarungen">
+    <skos:prefLabel>Vereinbarungen</skos:prefLabel>
+    <skos:definition>Vereinbarungen der Stadt mit Dritten.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/paper-types" />
+  </skos:Concept>
+</rdf:RDF>

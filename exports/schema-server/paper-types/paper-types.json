@@ -1,0 +1,367 @@
+{
+  "@context": {
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "dcterms": "http://purl.org/dc/terms/",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#"
+  },
+  "@graph": [
+    {
+      "@id": "https://ris-ki.de/ris/paper-types",
+      "@type": "skos:ConceptScheme",
+      "dcterms:title": {
+        "@value": "ris-ki Dokumentarten",
+        "@language": "de"
+      },
+      "rdfs:label": {
+        "@value": "ris-ki Dokumentarten",
+        "@language": "de"
+      },
+      "skos:definition": {
+        "@value": "Deutsche Dokumentarten und strukturelle Kategorien des Gemeinderatskorpus; closeMatch-Brücken zu Teilen der rismdl doc-types",
+        "@language": "de"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Antrag",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Antrag",
+      "skos:definition": "Formeller Antrag eines Gremiums/ einer Fraktion an den Gemeinderat.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Motion"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Antraege",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Anträge",
+      "skos:definition": "Mehrzahlform von Antrag: formelle Anträge im Sitzungskontext.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Motion"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Anfrage",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Anfrage",
+      "skos:definition": "Anfrage eines Gremiums/ einer Fraktion, oft mit Kenntnisnahme.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Motion"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Anfragen",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Anfragen",
+      "skos:definition": "Mehrzahlform von Anfrage: Anfragen im Sitzungskontext.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Motion"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#AenderungsErgaenzungsantrag",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Änderungs-/Ergänzungsantrag",
+      "skos:definition": "Änderungs- oder Ergänzungsantrag zu einer Vorlage.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Motion"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Aenderungsantraege",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Änderungsanträge",
+      "skos:definition": "Mehrzahlform: Änderungsanträge im Sitzungskontext.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Motion"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Beschlussvorlage",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Beschlussvorlage",
+      "skos:definition": "Vorlage mit Beschlusscharakter für den Gemeinderat.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Motion"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Informationsvorlage",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Informationsvorlage",
+      "skos:definition": "Informationsvorlage ohne Beschlusscharakter.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Information"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Haushalt",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Haushalt",
+      "skos:definition": "Haushaltsplanung und Titelinventar (Titelhaushalt THH); Genre: informationale Unterrichtung, Gegenstand: Budgetplanung.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Information"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Offenlage",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Offenlage",
+      "skos:definition": "Veröffentlichung der Beschlussergebnisse aus nichtöffentlichen Sitzungen.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Result"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Tagesordnung",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Tagesordnung",
+      "skos:definition": "Tagesordnung einer Sitzung.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Agenda"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#TOP",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "TOP",
+      "skos:definition": "Tagesordnungspunkt (strukturale Kategorie aus Dokumentnamen).",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Protokolle",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Protokolle",
+      "skos:definition": "Protokolle und Niederschriften von Sitzungen.",
+      "skos:closeMatch": {
+        "@id": "https://ris-ki.de/ris/doc-types#Report"
+      },
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Vorlagen",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Vorlagen",
+      "skos:definition": "Vorlagen (strukturelle Kategorie aus Dokumentnamen).",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Anlagen",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Anlagen",
+      "skos:definition": "Anlagen zu Vorlagen oder Tagesordnungen.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Beschluesse",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Beschlüsse",
+      "skos:definition": "Beschlussdokumente und -ausgänge.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Bekanntgaben",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Bekanntgaben",
+      "skos:definition": "Bekanntgaben und Veröffentlichungen im Rat.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Mitteilungen",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Mitteilungen",
+      "skos:definition": "Mitteilungen des OB / der Verwaltung.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Bebauungsplaene",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Bebauungspläne",
+      "skos:definition": "Bebauungsplan-Verfahren und -dokumente.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Bauantraege",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Bauanträge",
+      "skos:definition": "Bauanträge und bauordnungsrechtliche Verfahren.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Abstimmungen",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Abstimmungen",
+      "skos:definition": "Abstimmungen und Abstimmungsergebnisse.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Pruefung",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Prüfung",
+      "skos:definition": "Prüfungen, Prüfberichte und Controlling-Themen.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Jahresabschluss",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Jahresabschluss",
+      "skos:definition": "Jahresabschlüsse von Eigenbetrieben und Gesellschaften.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Buergerfragestunden",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Bürgerfragestunden",
+      "skos:definition": "Bürgerfragestunden in Sitzungen.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Finanzen",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Finanzen",
+      "skos:definition": "Finanzielle Themen und Zielvereinbarungen (Budget).",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Bericht",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Bericht",
+      "skos:definition": "Bericht eines Referats oder Gremiums.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Berichte",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Berichte",
+      "skos:definition": "Mehrzahlform von Bericht.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Satzungen",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Satzungen",
+      "skos:definition": "Satzungsdokumente der Stadt.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Satzung",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Satzung",
+      "skos:definition": "Eine einzelne Satzung.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Satzungsvorlage",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Satzungsvorlage",
+      "skos:definition": "Vorlage einer Satzung zur Beschlussfassung.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Satzungsaenderung",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Satzungsänderung",
+      "skos:definition": "Änderung einer bestehenden Satzung.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Vertraege",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Verträge",
+      "skos:definition": "Vertragsdokumente der Stadt.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Vergabe",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Vergabe",
+      "skos:definition": "Vergaben und Vergabeverfahren.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/paper-types#Vereinbarungen",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Vereinbarungen",
+      "skos:definition": "Vereinbarungen der Stadt mit Dritten.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/paper-types"
+      }
+    }
+  ]
+}

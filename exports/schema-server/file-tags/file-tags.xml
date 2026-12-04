@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:dcterms="http://purl.org/dc/terms/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:skos="http://www.w3.org/2004/02/skos/core#">
+  <skos:ConceptScheme rdf:about="https://ris-ki.de/ris/file-tags">
+    <dcterms:title xml:lang="de">ris-ki Datei-Tags</dcterms:title>
+    <skos:definition xml:lang="de">Die 23 Themen-Tags des ris-ki Datei-Tag-Schemas als Konzepte (prefLabel = exakte Tag-Zeichenfolge)</skos:definition>
+    <rdfs:label xml:lang="de">ris-ki Datei-Tags</rdfs:label>
+  </skos:ConceptScheme>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Mobility">
+    <skos:prefLabel>Mobility</skos:prefLabel>
+    <skos:definition>Verkehr und Mobilität: ÖPNV, Straßenbahn, Buslinien, Fahrradverkehr, Fußverkehr, Verkehrsberuhigung, Verkehrsmanagement und neue Mobilitätsangebote.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Economy">
+    <skos:prefLabel>Economy</skos:prefLabel>
+    <skos:definition>Wirtschaftsförderung, lokale Unternehmen, Handel, Gewerbe, Handwerk, Tourismus und Standortentwicklung.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Climate">
+    <skos:prefLabel>Climate</skos:prefLabel>
+    <skos:definition>Klimaschutz und Klimaanpassung: CO2-Minderung, Klimawandelfolgen, Hitzevorsorge, kommunale Klimakonzepte.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Population">
+    <skos:prefLabel>Population</skos:prefLabel>
+    <skos:definition>Bevölkerung und Einwohnerentwicklung: Zuzug, Demografie und Einwohnerstatistik der Stadtgesellschaft.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Science">
+    <skos:prefLabel>Science</skos:prefLabel>
+    <skos:definition>Wissenschaft und Forschung: Hochschulen, Forschungseinrichtungen, Studienplätze und Technologietransfer.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Education">
+    <skos:prefLabel>Education</skos:prefLabel>
+    <skos:definition>Allgemeine Bildungs- und Schulthemen: Schulen, Schulbau oder -sanierung, schulische Angebote, Erwachsenenbildung (ohne Kita - siehe Childcare).</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Culture">
+    <skos:prefLabel>Culture</skos:prefLabel>
+    <skos:definition>Kultur und Kulturveranstaltungen: Museen, Theater, Denkmalschutz und -pflege, Kulturförderung (zugehörige Bauvorhaben auch unter Building Construction).</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Politics">
+    <skos:prefLabel>Politics</skos:prefLabel>
+    <skos:definition>Politische Verfahren des Gemeinderats: Anträge, Wahlen von Beigeordneten, Sitzungen, Gremien- und Organisationsfragen, Beschlussverfahren.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Energy">
+    <skos:prefLabel>Energy</skos:prefLabel>
+    <skos:definition>Energie: Wärme- und Stromversorgung, Fernwärme, erneuerbare Energien (Solar- und Windkraft), Effizienzkonzepte und kommunale Energiekonzepte.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Health">
+    <skos:prefLabel>Health</skos:prefLabel>
+    <skos:definition>Gesundheit: Krankenhäuser, ärztliche Versorgung, Sucht- und Drogenhilfe, psychische Gesundheit, Gesundheitsschutz und Hygiene.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#BuildingConstruction">
+    <skos:prefLabel>Building Construction</skos:prefLabel>
+    <skos:definition>Hochbau und bauliche Anlagen: Neubau, Sanierung, Erweiterung und Rückbau von Gebäuden und kommunalen Einrichtungen. Achtung: 'Sanierung' heißt im Deutschen reconstruction, nicht maintenance.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Housing">
+    <skos:prefLabel>Housing</skos:prefLabel>
+    <skos:definition>Wohnen: Wohnungsbau, Wohnungswirtschaft, Mietspiegel- und Mietthemen, Wohnungslosenhilfe.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#RoadConstruction">
+    <skos:prefLabel>Road construction</skos:prefLabel>
+    <skos:definition>Straßenbau und Straßenraum: Neubau, Sanierung, Erweiterung, Rückbau und Instandsetzung von Straßen, Plätzen, Wegen und Radwegen.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#CityDevelopment">
+    <skos:prefLabel>city development</skos:prefLabel>
+    <skos:definition>Stadtentwicklung: Bebauungspläne, Planverfahren, Quartiersentwicklung, Städtebauförderung und Stadtteilmanagement.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#SmartCity">
+    <skos:prefLabel>smart city</skos:prefLabel>
+    <skos:definition>Smart City: Digitale Infrastruktur, Digitalisierungsprojekte, Datenplattformen und digitale Teilhabe (daneben oft Politics).</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Social">
+    <skos:prefLabel>Social</skos:prefLabel>
+    <skos:definition>Soziales: Sozialarbeit, Sozialleistungen, Wohnungslosenhilfe, Migrations- und Fluchtservices, Jugendhilfe (ohne Kita - eigener Tag Childcare).</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Childcare">
+    <skos:prefLabel>Childcare</skos:prefLabel>
+    <skos:definition>Kindertagesbetreuung: Kita-Plätze, Kita-Bau und -sanierung sowie Betreuungsqualität.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Seniors">
+    <skos:prefLabel>Seniors</skos:prefLabel>
+    <skos:definition>Senioren: Altenhilfe, Pflege, Seniorenangebote, Seniorenvertretung und Angebote für Ältere.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Sport">
+    <skos:prefLabel>Sport</skos:prefLabel>
+    <skos:definition>Sport: Sportstätten, Sportangebote, Vereins- und Breitensportförderung (Bauvorhaben zusätzlich Building Construction).</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Funding">
+    <skos:prefLabel>Funding</skos:prefLabel>
+    <skos:definition>Förderung und Zuwendungen: Förderprogramme, Mittel von Bund, Land, EU oder privaten Drittmittelgebern, Zuschüsse.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Volunteering">
+    <skos:prefLabel>Volunteering</skos:prefLabel>
+    <skos:definition>Ehrenamt: Vereine, bürgerschaftliches Engagement, Projektförderung aus Bürgerinitiativen.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#Elections">
+    <skos:prefLabel>Elections</skos:prefLabel>
+    <skos:definition>Wahlen: Kommunal-, Bundestags- oder Landtagswahlen, Wahlorgane und Wahlgänge, Wahllokale und Wahlrecht.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/file-tags#WorkLabour">
+    <skos:prefLabel>Work/Labour</skos:prefLabel>
+    <skos:definition>Arbeit: Arbeitsförderung, Jobcenter, Stellen der Stadtverwaltung, Aus- und Weiterbildung, Arbeitsrecht.</skos:definition>
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/file-tags" />
+  </skos:Concept>
+</rdf:RDF>

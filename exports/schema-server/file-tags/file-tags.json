@@ -1,0 +1,232 @@
+{
+  "@context": {
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "dcterms": "http://purl.org/dc/terms/",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#"
+  },
+  "@graph": [
+    {
+      "@id": "https://ris-ki.de/ris/file-tags",
+      "@type": "skos:ConceptScheme",
+      "dcterms:title": {
+        "@value": "ris-ki Datei-Tags",
+        "@language": "de"
+      },
+      "rdfs:label": {
+        "@value": "ris-ki Datei-Tags",
+        "@language": "de"
+      },
+      "skos:definition": {
+        "@value": "Die 23 Themen-Tags des ris-ki Datei-Tag-Schemas als Konzepte (prefLabel = exakte Tag-Zeichenfolge)",
+        "@language": "de"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Mobility",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Mobility",
+      "skos:definition": "Verkehr und Mobilität: ÖPNV, Straßenbahn, Buslinien, Fahrradverkehr, Fußverkehr, Verkehrsberuhigung, Verkehrsmanagement und neue Mobilitätsangebote.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Economy",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Economy",
+      "skos:definition": "Wirtschaftsförderung, lokale Unternehmen, Handel, Gewerbe, Handwerk, Tourismus und Standortentwicklung.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Climate",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Climate",
+      "skos:definition": "Klimaschutz und Klimaanpassung: CO2-Minderung, Klimawandelfolgen, Hitzevorsorge, kommunale Klimakonzepte.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Population",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Population",
+      "skos:definition": "Bevölkerung und Einwohnerentwicklung: Zuzug, Demografie und Einwohnerstatistik der Stadtgesellschaft.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Science",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Science",
+      "skos:definition": "Wissenschaft und Forschung: Hochschulen, Forschungseinrichtungen, Studienplätze und Technologietransfer.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Education",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Education",
+      "skos:definition": "Allgemeine Bildungs- und Schulthemen: Schulen, Schulbau oder -sanierung, schulische Angebote, Erwachsenenbildung (ohne Kita - siehe Childcare).",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Culture",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Culture",
+      "skos:definition": "Kultur und Kulturveranstaltungen: Museen, Theater, Denkmalschutz und -pflege, Kulturförderung (zugehörige Bauvorhaben auch unter Building Construction).",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Politics",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Politics",
+      "skos:definition": "Politische Verfahren des Gemeinderats: Anträge, Wahlen von Beigeordneten, Sitzungen, Gremien- und Organisationsfragen, Beschlussverfahren.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Energy",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Energy",
+      "skos:definition": "Energie: Wärme- und Stromversorgung, Fernwärme, erneuerbare Energien (Solar- und Windkraft), Effizienzkonzepte und kommunale Energiekonzepte.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Health",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Health",
+      "skos:definition": "Gesundheit: Krankenhäuser, ärztliche Versorgung, Sucht- und Drogenhilfe, psychische Gesundheit, Gesundheitsschutz und Hygiene.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#BuildingConstruction",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Building Construction",
+      "skos:definition": "Hochbau und bauliche Anlagen: Neubau, Sanierung, Erweiterung und Rückbau von Gebäuden und kommunalen Einrichtungen. Achtung: 'Sanierung' heißt im Deutschen reconstruction, nicht maintenance.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Housing",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Housing",
+      "skos:definition": "Wohnen: Wohnungsbau, Wohnungswirtschaft, Mietspiegel- und Mietthemen, Wohnungslosenhilfe.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#RoadConstruction",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Road construction",
+      "skos:definition": "Straßenbau und Straßenraum: Neubau, Sanierung, Erweiterung, Rückbau und Instandsetzung von Straßen, Plätzen, Wegen und Radwegen.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#CityDevelopment",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "city development",
+      "skos:definition": "Stadtentwicklung: Bebauungspläne, Planverfahren, Quartiersentwicklung, Städtebauförderung und Stadtteilmanagement.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#SmartCity",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "smart city",
+      "skos:definition": "Smart City: Digitale Infrastruktur, Digitalisierungsprojekte, Datenplattformen und digitale Teilhabe (daneben oft Politics).",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Social",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Social",
+      "skos:definition": "Soziales: Sozialarbeit, Sozialleistungen, Wohnungslosenhilfe, Migrations- und Fluchtservices, Jugendhilfe (ohne Kita - eigener Tag Childcare).",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Childcare",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Childcare",
+      "skos:definition": "Kindertagesbetreuung: Kita-Plätze, Kita-Bau und -sanierung sowie Betreuungsqualität.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Seniors",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Seniors",
+      "skos:definition": "Senioren: Altenhilfe, Pflege, Seniorenangebote, Seniorenvertretung und Angebote für Ältere.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Sport",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Sport",
+      "skos:definition": "Sport: Sportstätten, Sportangebote, Vereins- und Breitensportförderung (Bauvorhaben zusätzlich Building Construction).",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Funding",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Funding",
+      "skos:definition": "Förderung und Zuwendungen: Förderprogramme, Mittel von Bund, Land, EU oder privaten Drittmittelgebern, Zuschüsse.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Volunteering",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Volunteering",
+      "skos:definition": "Ehrenamt: Vereine, bürgerschaftliches Engagement, Projektförderung aus Bürgerinitiativen.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#Elections",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Elections",
+      "skos:definition": "Wahlen: Kommunal-, Bundestags- oder Landtagswahlen, Wahlorgane und Wahlgänge, Wahllokale und Wahlrecht.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    },
+    {
+      "@id": "https://ris-ki.de/ris/file-tags#WorkLabour",
+      "@type": "skos:Concept",
+      "skos:prefLabel": "Work/Labour",
+      "skos:definition": "Arbeit: Arbeitsförderung, Jobcenter, Stellen der Stadtverwaltung, Aus- und Weiterbildung, Arbeitsrecht.",
+      "skos:inScheme": {
+        "@id": "https://ris-ki.de/ris/file-tags"
+      }
+    }
+  ]
+}

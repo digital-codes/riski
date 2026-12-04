@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:dcterms="http://purl.org/dc/terms/" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#" xmlns:skos="http://www.w3.org/2004/02/skos/core#">
+  <skos:ConceptScheme rdf:about="https://ris-ki.de/ris/rel-types">
+    <dcterms:title xml:lang="de">RIS Relationstypen</dcterms:title>
+    <skos:definition xml:lang="de">Typen von Relationen zwischen RIS-Elementen</skos:definition>
+    <rdfs:label xml:lang="de">RIS Relationstypen</rdfs:label>
+  </skos:ConceptScheme>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/rel-types#Sequence">
+    <skos:prefLabel>Sequence</skos:prefLabel>
+    <skos:definition>Indicates temporal sequence: a newer version supersedes an older one, or newer items amend older ones</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://purl.org/dc/terms/replaces" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/rel-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/rel-types#Topic">
+    <skos:prefLabel>Topic</skos:prefLabel>
+    <skos:definition>Items relating to the same agenda item, e.g. the motion, some information, report and decision. Reports often accumulate topics, so report topics might need to be inferred later; delayed topic items get a sequence relation as well</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://purl.org/dc/terms/isPartOf" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/rel-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/rel-types#Recurrent">
+    <skos:prefLabel>Recurrent</skos:prefLabel>
+    <skos:definition>Indicates items which have (more or less) the same tags but are separate agenda items, e.g. budget planning every 2 years</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://schema.org/subEvent" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/rel-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/rel-types#Tag">
+    <skos:prefLabel>Tag</skos:prefLabel>
+    <skos:definition>Content categories</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://purl.org/dc/terms/subject" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/rel-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/rel-types#Qualifier">
+    <skos:prefLabel>Qualifier</skos:prefLabel>
+    <skos:definition>Subcategories to tags</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://www.w3.org/2004/02/skos/core#broader" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/rel-types" />
+  </skos:Concept>
+  <skos:Concept rdf:about="https://ris-ki.de/ris/rel-types#Story">
+    <skos:prefLabel>Story</skos:prefLabel>
+    <skos:definition>Items which form a story, typically over a longer period (often construction work, but not limited to), describing how things evolve over time</skos:definition>
+    <rdfs:seeAlso rdf:resource="http://www.w3.org/2004/02/skos/core#related" />
+    <skos:inScheme rdf:resource="https://ris-ki.de/ris/rel-types" />
+  </skos:Concept>
+</rdf:RDF>
