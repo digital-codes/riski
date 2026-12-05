@@ -1,9 +1,26 @@
+"""Shared PostgreSQL access layer (capability: database-access-layer).
+
+Credential resolution order: POSTGRES_URL env -> DB_*/RO_* env ->
+src/private.py -> safe defaults. Engines are process-wide singletons.
+
+Maintenance credentials (change: person-privacy-port): engines created
+with ``access_level=...`` stamp the row-level-security session setting
+``app.access_level`` on every fresh pooled connection via a connect hook
+(``set_config(..., false)`` — session-scoped, NOT transaction-local, so it
+survives the whole pooled connection; it re-issues automatically on
+recycled connections and never appears in the URL/DSN). Use ``999`` (the
+maintenance credential: update pipeline, PII masking vocabulary,
+maintenance/reveal scripts) or ``900`` (``PERSONAL_ACCESS_THRESHOLD``).
+Credentialed engines are maintenance-only; default engines stay
+credential-free (deny-by-default on gated tables).
+"""
+
 import os
 import logging
 from contextlib import contextmanager
 from typing import Any, Mapping
 
-from sqlalchemy import create_engine, inspect, Table, text
+from sqlalchemy import create_engine, event as _sa_event, inspect, Table, text
 from sqlalchemy.engine import Engine, Connection
 from sqlalchemy.orm import scoped_session, sessionmaker, declarative_base
 
@@ -14,7 +31,6 @@ from sqlalchemy.orm import scoped_session, sessionmaker, declarative_base
 #   3. src/private.py module attributes (DB_*, RO_*)
 #   4. safe local defaults
 # ----------------------------------------------------------------------
-
 
 def _load_private():
     try:
@@ -72,12 +88,38 @@ def _resolve_config() -> dict:
 globals().update(_resolve_config())
 
 _engines: dict[str, Engine] = {}
+# credentialed maintenance engines (access-level stamped, see get_engine) —
+# cached per (url, access_level) so pool reuse can never drop the grant
+_cred_engines: dict[tuple[str, str], Engine] = {}
 Session = scoped_session(sessionmaker())
 Base = declarative_base()
 
 
+def _make_access_level_hook(level: str):
+    """Connect-time hook stamping the RLS credential onto every fresh
+    pooled connection (change: person-privacy-port).
+
+    ``set_config(..., false)`` is SESSION-scoped (not transaction-local):
+    the credential survives the whole pooled connection's lifetime and is
+    re-issued on every new/recycled physical connection. The stamp is
+    committed immediately — a SET left uncommitted would be reverted by
+    the pool's reset-on-return ROLLBACK (verified on live 18.6). The
+    setting is a per-session Postgres configuration only — it never
+    appears in the connection URL/DSN."""
+    def _stamp(dbapi_conn, _record):
+        cur = dbapi_conn.cursor()
+        cur.execute("SELECT set_config('app.access_level', %s, false)", (level,))
+        cur.close()
+        # commit: a SET executed inside psycopg2's opening transaction is
+        # reverted by the pool's reset-on-return ROLLBACK — committing
+        # makes the credential SESSION-scoped (survives recycling)
+        dbapi_conn.commit()
+    return _stamp
+
+
 def get_engine(url: str | None = None, readonly: bool = False,
-               autocommit: bool | None = None) -> Engine:
+               autocommit: bool | None = None,
+               access_level: int | str | None = None) -> Engine:
     """Return a cached SQLAlchemy Engine.
 
     The optional *url* overrides the default database URL. Engines are cached
@@ -92,9 +134,39 @@ def get_engine(url: str | None = None, readonly: bool = False,
     autocommit is ENABLED for readonly engines, DISABLED for the write
     engine; pass ``True``/``False`` explicitly to override. Writes keep real
     transactions (unit-of-work semantics) regardless of this parameter.
+
+    *access_level* (change: person-privacy-port) requests a MAINTENANCE
+    engine whose fresh pooled connections carry the row-level-security
+    credential ``app.access_level`` (PostgreSQL session setting, never part
+    of the URL). Needed access-controlled rows: ``999`` = maintenance
+    credential of the update pipeline / masking / maintenance scripts,
+    ``900`` = ``PERSONAL_ACCESS_THRESHOLD`` of the ``Person_meta`` gate
+    (capability person-privacy). Credentialed engines are maintenance-only
+    (separate cache; the global ORM ``Session`` is NOT bound to them).
+    Engines created without it behave exactly as before (no credential
+    stamped, identical URLs).
     """
     if url is None:
         url = POSTGRES_RO_URL if readonly else POSTGRES_URL
+    if access_level is not None:
+        level = str(int(access_level)) if not isinstance(access_level, str) \
+            else access_level
+        cache_key = (url, level)
+        engine = _cred_engines.get(cache_key)
+        if engine is None:
+            kwargs: dict[str, object] = {"pool_pre_ping": True, "future": True}
+            if url and url.startswith("postgresql"):
+                if autocommit is None:
+                    autocommit = readonly
+                if autocommit:
+                    kwargs["isolation_level"] = "AUTOCOMMIT"
+                kwargs.update(pool_size=16, max_overflow=8)
+            engine = create_engine(url, **kwargs)
+            if url and url.startswith("postgresql"):
+                _sa_event.listen(engine, "connect",
+                                 _make_access_level_hook(level))
+            _cred_engines[cache_key] = engine
+        return engine
     engine = _engines.get(url)
     if engine is None:
         if autocommit is None:
@@ -137,9 +209,14 @@ def upsert(table: Table, pk: Mapping[str, Any], values: Mapping[str, Any]) -> No
 
 
 @contextmanager
-def db_connection(readonly: bool = False) -> Connection:
-    """Yield a raw connection that commits on success, rolls back on error."""
-    engine = get_engine(readonly=readonly)
+def db_connection(readonly: bool = False,
+                  access_level: int | str | None = None) -> Connection:
+    """Yield a raw connection that commits on success, rolls back on error.
+
+    With *access_level* the connection comes from the credentialed
+    maintenance engine (see :func:`get_engine`; e.g. 999 for the
+    personal-data gate)."""
+    engine = get_engine(readonly=readonly, access_level=access_level)
     conn = engine.connect()
     trans = conn.begin()
     try:

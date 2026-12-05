@@ -14,6 +14,14 @@ re-derived from the raw text on every run: idempotent, and street-name
 damage from the older vocabulary pass (e.g. ``XXXX-XXXXXXXXX-Straße``)
 heals automatically.
 
+Gated-table audit (change: person-privacy-port): this pipeline reads
+``District``/``Location`` stems and the raw/``*_pii`` document columns —
+it never touches ``"Person"``/``"Person_meta"`` (the RLS-gated table,
+capability person-privacy), so no ``app.access_level`` credential is
+needed here; the masking vocabulary is supplied by the two mirrored
+pass-pipeline scripts (``src.update.pgPiiMask`` /
+``pii_givenvocab_mask``), which are the credentialed decrypt-paths.
+
 How it works
   1. read raw + mirror; map previously-masked char spans (diff raw vs
      mirror; equal lengths => exact positions),

@@ -54,6 +54,14 @@ def _pg_env() -> dict:
     env = dict(os.environ)
     if DB_PWD:
         env["PGPASSWORD"] = DB_PWD
+    # person-privacy (change: person-privacy-port): FORCE RLS on
+    # "Person_meta" affects the OWNer's COPY — pg_dump refuses with
+    # "policy would affect the query" when the credential is unset.
+    # Stamp the maintenance credential as a session setting via
+    # PGOPTIONS (custom GUC `app.access_level` is always settable and
+    # ignored by dumps of databases without the gate).
+    env["PGOPTIONS"] = (env.get("PGOPTIONS", "") +
+                        " -c app.access_level=999").strip()
     return env
 
 
@@ -61,7 +69,11 @@ def _base_cmd() -> List[str]:
     # localhost → 127.0.0.1: this host's pg_hba.conf fails ::1 ident-auth
     # while 127.0.0.1 (what psycopg2 effectively uses) is password-auth
     host = "127.0.0.1" if DB_HOST in ("localhost", "::1", None) else DB_HOST
-    return ["-h", host, "-U", DB_USER]
+    # --enable-row-security: pg_dump REFUSES to dump a FORCE-RLS table by
+    # default ("policy would affect the query"); combined with the
+    # PGOPTIONS credential set in _pg_env the dump stays complete
+    # (person-privacy change; no-op on databases without the gate)
+    return ["-h", host, "-U", DB_USER, "--enable-row-security"]
 
 
 def snapshot_path(db_name: str, target_dir: Path, timestamp: Optional[datetime] = None) -> Path:

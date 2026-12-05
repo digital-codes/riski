@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict rQhsUqTM2uwxcFN9cBMVjcX2ndMUfKTgkSWYE5nNVZSG3xcYTq6cOUX9eYEjNtl
+\restrict Bfk9F0roO9HmNnzWEvJxm6cSp6Hm32agF5wXgoz7YOmT5DnwNvkVmHsnhNkLWlI
 
 -- Dumped from database version 18.6
 -- Dumped by pg_dump version 18.6
@@ -17,7 +17,7 @@ SELECT pg_catalog.set_config('search_path', '', false);
 SET check_function_bodies = false;
 SET xmloption = content;
 SET client_min_messages = warning;
-SET row_security = off;
+SET row_security = on;
 
 --
 -- Name: tag_retired; Type: SCHEMA; Schema: -; Owner: -
@@ -470,7 +470,10 @@ CREATE TABLE public."File" (
     "protocolResult" text,
     "protocolResultScope" text,
     ext_name character varying(500),
-    ext_url text
+    ext_url text,
+    checksum character varying(64),
+    checksum_algorithm character varying(16),
+    ingested_at timestamp with time zone
 );
 
 
@@ -1020,11 +1023,8 @@ CREATE TABLE public."Person" (
     modified timestamp without time zone,
     data jsonb NOT NULL,
     affix character varying(256),
-    familyname character varying(256),
     formofaddress character varying(256),
     gender character varying(256),
-    givenname character varying(256),
-    name character varying(256),
     web character varying(256),
     "bodySid" bigint,
     "locationSid" bigint,
@@ -1071,6 +1071,43 @@ CREATE TABLE public."Person__membership__Membership" (
     "srcSid" bigint NOT NULL,
     "tgtSid" bigint NOT NULL
 );
+
+
+--
+-- Name: Person_meta; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public."Person_meta" (
+    sid bigint NOT NULL,
+    created timestamp without time zone DEFAULT now() NOT NULL,
+    modified timestamp without time zone,
+    name_encrypted bytea NOT NULL,
+    algo character varying(64) DEFAULT 'RSA-OAEP-SHA256'::character varying NOT NULL,
+    key_id character varying(64),
+    access integer DEFAULT 1 NOT NULL,
+    person_sid bigint NOT NULL
+);
+
+ALTER TABLE ONLY public."Person_meta" FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: Person_meta_sid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public."Person_meta_sid_seq"
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: Person_meta_sid_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public."Person_meta_sid_seq" OWNED BY public."Person_meta".sid;
 
 
 --
@@ -1344,6 +1381,107 @@ CREATE VIEW public.file_tags_assoc_compat AS
 
 
 --
+-- Name: file_ingest_state; Type: VIEW; Schema: public; Owner: -
+--
+
+CREATE VIEW public.file_ingest_state AS
+ SELECT file_sid,
+    oparl_key,
+    download_url,
+    api_modified,
+    checksum,
+    checksum_algorithm,
+    ingested_at,
+    is_protocol,
+    has_chunks,
+    has_teaser,
+    has_tags,
+    has_protocol_scope,
+    mdate,
+    blob_entry,
+        CASE
+            WHEN (mdate IS NULL) THEN 'unlinked'::text
+            WHEN (mdate < CURRENT_DATE) THEN 'past'::text
+            ELSE 'future'::text
+        END AS mdate_class,
+        CASE
+            WHEN (blob_entry IS NULL) THEN 'none'::text
+            WHEN ((blob_entry ~~ '%|__invalid__%'::text) OR (blob_entry ~~ '% invalid%'::text)) THEN 'invalid'::text
+            WHEN (blob_entry ~~ '% empty%'::text) THEN 'empty'::text
+            ELSE 'done'::text
+        END AS blob_verdict,
+    (has_chunks AND has_teaser AND has_tags AND ((NOT COALESCE(is_protocol, false)) OR has_protocol_scope)) AS fully_ingested,
+    COALESCE(((has_chunks AND has_teaser AND has_tags AND ((NOT COALESCE(is_protocol, false)) OR has_protocol_scope)) OR (blob_entry ~~ '% invalid%'::text) OR (blob_entry ~~ '% empty%'::text)), false) AS ingest_done
+   FROM ( SELECT f.sid AS file_sid,
+            f."oparlKey" AS oparl_key,
+            f.downloadurl AS download_url,
+            f.modified AS api_modified,
+            f.checksum,
+            f.checksum_algorithm,
+            f.ingested_at,
+            COALESCE(f."isProtocoll", false) AS is_protocol,
+            (EXISTS ( SELECT 1
+                   FROM public."File_chunks" fc
+                  WHERE (fc.file_sid = f.sid))) AS has_chunks,
+            ((f.teaser IS NOT NULL) AND (f.teaser <> ''::text)) AS has_teaser,
+            (EXISTS ( SELECT 1
+                   FROM public.file_tags_assoc_compat v
+                  WHERE ((v.oparl_key)::text = (f."oparlKey")::text))) AS has_tags,
+            (COALESCE(f."protocolResultScope", ''::text) <> ''::text) AS has_protocol_scope,
+            ( SELECT min(mm.d) AS min
+                   FROM ( SELECT m0.start_date AS d
+                           FROM (public."File__meeting__Meeting" fm
+                             JOIN public."Meeting" m0 ON ((m0.sid = fm."tgtSid")))
+                          WHERE (fm."srcSid" = f.sid)
+                        UNION ALL
+                         SELECT m1.start_date
+                           FROM ((public."AgendaItem__auxiliaryFile__File" aa
+                             JOIN public."AgendaItem" a1 ON ((a1.sid = aa."srcSid")))
+                             JOIN public."Meeting" m1 ON ((m1.sid = a1."meetingSid")))
+                          WHERE (aa."tgtSid" = f.sid)
+                        UNION ALL
+                         SELECT m2.start_date
+                           FROM ((public."AgendaItem__consultation__Consultation" ac
+                             JOIN public."Consultation" c2 ON ((c2.sid = ac."tgtSid")))
+                             JOIN public."Meeting" m2 ON ((m2.sid = c2."meetingSid")))
+                          WHERE (ac."srcSid" = f.sid)
+                        UNION ALL
+                         SELECT m3.start_date
+                           FROM (((public."Paper__auxiliaryFile__File" pa
+                             JOIN public."Paper__consultation__Consultation" pc ON ((pc."srcSid" = pa."srcSid")))
+                             JOIN public."Consultation" c3 ON ((c3.sid = pc."tgtSid")))
+                             JOIN public."Meeting" m3 ON ((m3.sid = c3."meetingSid")))
+                          WHERE (pa."tgtSid" = f.sid)
+                        UNION ALL
+                         SELECT m4.start_date
+                           FROM (public."Meeting__auxiliaryFile__File" ma
+                             JOIN public."Meeting" m4 ON ((m4.sid = ma."srcSid")))
+                          WHERE (ma."tgtSid" = f.sid)
+                        UNION ALL
+                         SELECT m5.start_date
+                           FROM (public."Meeting__resultsProtocol__File" rp
+                             JOIN public."Meeting" m5 ON ((m5.sid = rp."srcSid")))
+                          WHERE (rp."tgtSid" = f.sid)
+                        UNION ALL
+                         SELECT m6.start_date
+                           FROM (public."Meeting__verbatimProtocol__File" vp
+                             JOIN public."Meeting" m6 ON ((m6.sid = vp."srcSid")))
+                          WHERE (vp."tgtSid" = f.sid)
+                        UNION ALL
+                         SELECT m7.start_date
+                           FROM (public."Meeting__invitation__File" iv
+                             JOIN public."Meeting" m7 ON ((m7.sid = iv."srcSid")))
+                          WHERE (iv."tgtSid" = f.sid)) mm
+                  WHERE (mm.d IS NOT NULL)) AS mdate,
+            ( SELECT (((lb.status)::text || '|'::text) || (lb.reason)::text)
+                   FROM public."fileStageStatus" lb
+                  WHERE (((lb."oparlKey")::text = (f."oparlKey")::text) AND ((lb.stage)::text = 'blob'::text) AND (f.checksum IS NOT NULL) AND ((lb.reason)::text ~~ ((f.checksum)::text || '%'::text)))
+                  ORDER BY lb."updatedAt" DESC
+                 LIMIT 1) AS blob_entry
+           FROM public."File" f) g;
+
+
+--
 -- Name: kg_crosschecks; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1356,25 +1494,24 @@ CREATE TABLE public.kg_crosschecks (
 
 
 --
--- Name: kg_doc_qualifiers; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.kg_doc_qualifiers (
-    file_sid integer NOT NULL,
-    tag character varying(255) NOT NULL,
-    qualifier character varying(255) NOT NULL,
-    confidence real NOT NULL,
-    provenance character varying(32) DEFAULT 'sysone'::character varying NOT NULL
-);
-
-
---
 -- Name: kg_file_meta; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.kg_file_meta (
     file_sid integer NOT NULL,
     chunk_count integer NOT NULL
+);
+
+
+--
+-- Name: kg_groundings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.kg_groundings (
+    pair_id bigint NOT NULL,
+    file_sid integer,
+    facts_json jsonb NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
@@ -1455,17 +1592,6 @@ ALTER SEQUENCE public.kg_pairs_pair_id_seq OWNED BY public.kg_pairs.pair_id;
 
 
 --
--- Name: kg_qualifiers; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.kg_qualifiers (
-    tag character varying(255) NOT NULL,
-    qualifier character varying(255) NOT NULL,
-    description text NOT NULL
-);
-
-
---
 -- Name: kg_statements; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1496,17 +1622,6 @@ CREATE SEQUENCE public.kg_statements_id_seq
 --
 
 ALTER SEQUENCE public.kg_statements_id_seq OWNED BY public.kg_statements.id;
-
-
---
--- Name: kg_tags; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.kg_tags (
-    tag character varying(255) NOT NULL,
-    description text NOT NULL,
-    active boolean DEFAULT true NOT NULL
-);
 
 
 --
@@ -1637,13 +1752,97 @@ ALTER SEQUENCE public.tag_assignments_id_seq OWNED BY public.tag_assignments.id;
 
 
 --
--- Name: test_items_name_vecs; Type: TABLE; Schema: public; Owner: -
+-- Name: test_kgmix; Type: TABLE; Schema: public; Owner: -
 --
 
-CREATE TABLE public.test_items_name_vecs (
-    oparl_key character varying(500) NOT NULL,
-    embedding public.vector(1024) NOT NULL
+CREATE TABLE public.test_kgmix (
+    sid integer NOT NULL,
+    "oparlKey" character varying(500)
 );
+
+
+--
+-- Name: test_kgmix_sid_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.test_kgmix_sid_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: test_kgmix_sid_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.test_kgmix_sid_seq OWNED BY public.test_kgmix.sid;
+
+
+--
+-- Name: test_kgmix_tags; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.test_kgmix_tags (
+    id integer NOT NULL,
+    tag character varying(255) NOT NULL
+);
+
+
+--
+-- Name: test_kgmix_tags_assoc; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.test_kgmix_tags_assoc (
+    id integer NOT NULL,
+    tag_id integer NOT NULL,
+    oparl_key character varying(500) NOT NULL,
+    scheme character varying(64),
+    source character varying(32),
+    confidence double precision DEFAULT '1'::double precision NOT NULL
+);
+
+
+--
+-- Name: test_kgmix_tags_assoc_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.test_kgmix_tags_assoc_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: test_kgmix_tags_assoc_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.test_kgmix_tags_assoc_id_seq OWNED BY public.test_kgmix_tags_assoc.id;
+
+
+--
+-- Name: test_kgmix_tags_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.test_kgmix_tags_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: test_kgmix_tags_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.test_kgmix_tags_id_seq OWNED BY public.test_kgmix_tags.id;
 
 
 --
@@ -1906,6 +2105,41 @@ ALTER SEQUENCE tag_retired."Paper_tags_id_seq" OWNED BY tag_retired."Paper_tags"
 
 
 --
+-- Name: kg_doc_qualifiers; Type: TABLE; Schema: tag_retired; Owner: -
+--
+
+CREATE TABLE tag_retired.kg_doc_qualifiers (
+    file_sid integer NOT NULL,
+    tag character varying(255) NOT NULL,
+    qualifier character varying(255) NOT NULL,
+    confidence real NOT NULL,
+    provenance character varying(32) DEFAULT 'sysone'::character varying NOT NULL
+);
+
+
+--
+-- Name: kg_qualifiers; Type: TABLE; Schema: tag_retired; Owner: -
+--
+
+CREATE TABLE tag_retired.kg_qualifiers (
+    tag character varying(255) NOT NULL,
+    qualifier character varying(255) NOT NULL,
+    description text NOT NULL
+);
+
+
+--
+-- Name: kg_tags; Type: TABLE; Schema: tag_retired; Owner: -
+--
+
+CREATE TABLE tag_retired.kg_tags (
+    tag character varying(255) NOT NULL,
+    description text NOT NULL,
+    active boolean DEFAULT true NOT NULL
+);
+
+
+--
 -- Name: AgendaItem sid; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -2004,6 +2238,13 @@ ALTER TABLE ONLY public."Person" ALTER COLUMN sid SET DEFAULT nextval('public."P
 
 
 --
+-- Name: Person_meta sid; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public."Person_meta" ALTER COLUMN sid SET DEFAULT nextval('public."Person_meta_sid_seq"'::regclass);
+
+
+--
 -- Name: Street id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -2078,6 +2319,27 @@ ALTER TABLE ONLY public."oparlUpdateRuns" ALTER COLUMN id SET DEFAULT nextval('p
 --
 
 ALTER TABLE ONLY public.tag_assignments ALTER COLUMN id SET DEFAULT nextval('public.tag_assignments_id_seq'::regclass);
+
+
+--
+-- Name: test_kgmix sid; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.test_kgmix ALTER COLUMN sid SET DEFAULT nextval('public.test_kgmix_sid_seq'::regclass);
+
+
+--
+-- Name: test_kgmix_tags id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.test_kgmix_tags ALTER COLUMN id SET DEFAULT nextval('public.test_kgmix_tags_id_seq'::regclass);
+
+
+--
+-- Name: test_kgmix_tags_assoc id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.test_kgmix_tags_assoc ALTER COLUMN id SET DEFAULT nextval('public.test_kgmix_tags_assoc_id_seq'::regclass);
 
 
 --
@@ -2569,6 +2831,22 @@ ALTER TABLE ONLY public."Person__membership__Membership"
 
 
 --
+-- Name: Person_meta Person_meta_person_sid_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public."Person_meta"
+    ADD CONSTRAINT "Person_meta_person_sid_key" UNIQUE (person_sid);
+
+
+--
+-- Name: Person_meta Person_meta_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public."Person_meta"
+    ADD CONSTRAINT "Person_meta_pkey" PRIMARY KEY (sid);
+
+
+--
 -- Name: Person Person_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2649,19 +2927,19 @@ ALTER TABLE ONLY public.kg_crosschecks
 
 
 --
--- Name: kg_doc_qualifiers kg_doc_qualifiers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.kg_doc_qualifiers
-    ADD CONSTRAINT kg_doc_qualifiers_pkey PRIMARY KEY (file_sid, tag, qualifier);
-
-
---
 -- Name: kg_file_meta kg_file_meta_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.kg_file_meta
     ADD CONSTRAINT kg_file_meta_pkey PRIMARY KEY (file_sid);
+
+
+--
+-- Name: kg_groundings kg_groundings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.kg_groundings
+    ADD CONSTRAINT kg_groundings_pkey PRIMARY KEY (pair_id);
 
 
 --
@@ -2705,27 +2983,11 @@ ALTER TABLE ONLY public.kg_pairs
 
 
 --
--- Name: kg_qualifiers kg_qualifiers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.kg_qualifiers
-    ADD CONSTRAINT kg_qualifiers_pkey PRIMARY KEY (tag, qualifier);
-
-
---
 -- Name: kg_statements kg_statements_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.kg_statements
     ADD CONSTRAINT kg_statements_pkey PRIMARY KEY (id);
-
-
---
--- Name: kg_tags kg_tags_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.kg_tags
-    ADD CONSTRAINT kg_tags_pkey PRIMARY KEY (tag);
 
 
 --
@@ -2785,11 +3047,35 @@ ALTER TABLE ONLY public.tag_concept_labels
 
 
 --
--- Name: test_items_name_vecs test_items_name_vecs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: test_kgmix test_kgmix_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.test_items_name_vecs
-    ADD CONSTRAINT test_items_name_vecs_pkey PRIMARY KEY (oparl_key);
+ALTER TABLE ONLY public.test_kgmix
+    ADD CONSTRAINT test_kgmix_pkey PRIMARY KEY (sid);
+
+
+--
+-- Name: test_kgmix_tags_assoc test_kgmix_tags_assoc_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.test_kgmix_tags_assoc
+    ADD CONSTRAINT test_kgmix_tags_assoc_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: test_kgmix_tags test_kgmix_tags_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.test_kgmix_tags
+    ADD CONSTRAINT test_kgmix_tags_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: test_kgmix_tags test_kgmix_tags_tag_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.test_kgmix_tags
+    ADD CONSTRAINT test_kgmix_tags_tag_key UNIQUE (tag);
 
 
 --
@@ -2902,6 +3188,30 @@ ALTER TABLE ONLY tag_retired."Paper_tags"
 
 ALTER TABLE ONLY tag_retired."Paper_tags"
     ADD CONSTRAINT "Paper_tags_tag_key" UNIQUE (tag);
+
+
+--
+-- Name: kg_doc_qualifiers kg_doc_qualifiers_pkey; Type: CONSTRAINT; Schema: tag_retired; Owner: -
+--
+
+ALTER TABLE ONLY tag_retired.kg_doc_qualifiers
+    ADD CONSTRAINT kg_doc_qualifiers_pkey PRIMARY KEY (file_sid, tag, qualifier);
+
+
+--
+-- Name: kg_qualifiers kg_qualifiers_pkey; Type: CONSTRAINT; Schema: tag_retired; Owner: -
+--
+
+ALTER TABLE ONLY tag_retired.kg_qualifiers
+    ADD CONSTRAINT kg_qualifiers_pkey PRIMARY KEY (tag, qualifier);
+
+
+--
+-- Name: kg_tags kg_tags_pkey; Type: CONSTRAINT; Schema: tag_retired; Owner: -
+--
+
+ALTER TABLE ONLY tag_retired.kg_tags
+    ADD CONSTRAINT kg_tags_pkey PRIMARY KEY (tag);
 
 
 --
@@ -4135,6 +4445,14 @@ ALTER TABLE ONLY public."Person"
 
 
 --
+-- Name: Person_meta Person_meta_person_sid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public."Person_meta"
+    ADD CONSTRAINT "Person_meta_person_sid_fkey" FOREIGN KEY (person_sid) REFERENCES public."Person"(sid) ON UPDATE CASCADE ON DELETE CASCADE;
+
+
+--
 -- Name: kg_crosschecks kg_crosschecks_pair_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4143,27 +4461,27 @@ ALTER TABLE ONLY public.kg_crosschecks
 
 
 --
--- Name: kg_doc_qualifiers kg_doc_qualifiers_file_sid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.kg_doc_qualifiers
-    ADD CONSTRAINT kg_doc_qualifiers_file_sid_fkey FOREIGN KEY (file_sid) REFERENCES public."File"(sid);
-
-
---
--- Name: kg_doc_qualifiers kg_doc_qualifiers_tag_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.kg_doc_qualifiers
-    ADD CONSTRAINT kg_doc_qualifiers_tag_fkey FOREIGN KEY (tag) REFERENCES public.kg_tags(tag);
-
-
---
 -- Name: kg_file_meta kg_file_meta_file_sid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.kg_file_meta
     ADD CONSTRAINT kg_file_meta_file_sid_fkey FOREIGN KEY (file_sid) REFERENCES public."File"(sid);
+
+
+--
+-- Name: kg_groundings kg_groundings_file_sid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.kg_groundings
+    ADD CONSTRAINT kg_groundings_file_sid_fkey FOREIGN KEY (file_sid) REFERENCES public."File"(sid);
+
+
+--
+-- Name: kg_groundings kg_groundings_pair_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.kg_groundings
+    ADD CONSTRAINT kg_groundings_pair_id_fkey FOREIGN KEY (pair_id) REFERENCES public.kg_pairs(pair_id);
 
 
 --
@@ -4215,14 +4533,6 @@ ALTER TABLE ONLY public.kg_pairs
 
 
 --
--- Name: kg_qualifiers kg_qualifiers_tag_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.kg_qualifiers
-    ADD CONSTRAINT kg_qualifiers_tag_fkey FOREIGN KEY (tag) REFERENCES public.kg_tags(tag);
-
-
---
 -- Name: kg_statements kg_statements_doc_sid_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4252,6 +4562,14 @@ ALTER TABLE ONLY public."oparlUpdateRunItems"
 
 ALTER TABLE ONLY public."oparlUpdateRunTypeCounts"
     ADD CONSTRAINT "oparlUpdateRunTypeCounts_run_id_fkey" FOREIGN KEY (run_id) REFERENCES public."oparlUpdateRuns"(id) ON DELETE CASCADE;
+
+
+--
+-- Name: test_kgmix_tags_assoc test_kgmix_tags_assoc_tag_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.test_kgmix_tags_assoc
+    ADD CONSTRAINT test_kgmix_tags_assoc_tag_id_fkey FOREIGN KEY (tag_id) REFERENCES public.test_kgmix_tags(id) ON DELETE CASCADE;
 
 
 --
@@ -4287,8 +4605,49 @@ ALTER TABLE ONLY tag_retired."Paper_tags_assoc"
 
 
 --
+-- Name: kg_doc_qualifiers kg_doc_qualifiers_file_sid_fkey; Type: FK CONSTRAINT; Schema: tag_retired; Owner: -
+--
+
+ALTER TABLE ONLY tag_retired.kg_doc_qualifiers
+    ADD CONSTRAINT kg_doc_qualifiers_file_sid_fkey FOREIGN KEY (file_sid) REFERENCES public."File"(sid);
+
+
+--
+-- Name: kg_doc_qualifiers kg_doc_qualifiers_tag_fkey; Type: FK CONSTRAINT; Schema: tag_retired; Owner: -
+--
+
+ALTER TABLE ONLY tag_retired.kg_doc_qualifiers
+    ADD CONSTRAINT kg_doc_qualifiers_tag_fkey FOREIGN KEY (tag) REFERENCES tag_retired.kg_tags(tag);
+
+
+--
+-- Name: kg_qualifiers kg_qualifiers_tag_fkey; Type: FK CONSTRAINT; Schema: tag_retired; Owner: -
+--
+
+ALTER TABLE ONLY tag_retired.kg_qualifiers
+    ADD CONSTRAINT kg_qualifiers_tag_fkey FOREIGN KEY (tag) REFERENCES tag_retired.kg_tags(tag);
+
+
+--
+-- Name: Person_meta; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public."Person_meta" ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: Person_meta personal_data_gate; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY personal_data_gate ON public."Person_meta" USING (
+CASE
+    WHEN (current_setting('app.access_level'::text, true) ~ '^[0-9]+$'::text) THEN ((current_setting('app.access_level'::text, true))::integer >= 900)
+    ELSE false
+END);
+
+
+--
 -- PostgreSQL database dump complete
 --
 
-\unrestrict rQhsUqTM2uwxcFN9cBMVjcX2ndMUfKTgkSWYE5nNVZSG3xcYTq6cOUX9eYEjNtl
+\unrestrict Bfk9F0roO9HmNnzWEvJxm6cSp6Hm32agF5wXgoz7YOmT5DnwNvkVmHsnhNkLWlI
 

@@ -30,6 +30,7 @@ Four pipeline stages on two shared layers (`src/db` — central DB access with r
 
 1. **Database**: PostgreSQL with `pgvector` and `pg_trgm`. One-time superuser bootstrap: create the `riski` role (`CREATEDB`), the database it owns, then `CREATE EXTENSION vector` (superuser while on pgvector 0.8.x; ≥ 0.10 is trusted) and `pg_trgm` (trusted, owner can do it).
 2. **Credentials**: git-ignored `src/private.py` with `DB_USER`, `DB_PWD`, `DB_HOST`, `DB_NAME`, optional read-only `RO_USER`/`RO_PWD`, and model endpoints (`EMB_*`, `SUMMARY_*`, `OCR_*`). `DB_*` / `POSTGRES_URL` / `CHAT_*` / `EMBED_*` env vars work too (env wins over `private.py`).
+   **Person-privacy keys** (change: person-privacy-port): the shared RSA pair with rismdl at `~/.ris-keys/` — cron/update + API server need `PERSON_NAME_PUBLIC_KEY` (import) and `PERSON_NAME_PRIVATE_KEY` (masking vocabulary, PII guard, reveal); without the private key the masking/guard layers degrade loudly (mirrors stay verbatim → configure it before the first update run). Runbook incl. fresh-pair generation: `docs/dataprotection.md`.
 3. **Dependencies**: `requirements.txt` is a pinned `pip freeze` (built on Python 3.12.16 linux x86_64 — the production interpreter series; includes the spaCy model `de_core_news_md` as a direct-URL wheel). Install into a project venv:
    `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt`
    (use `python3 -m venv …` wherever a matching interpreter lives; the venv dir is git-ignored). To regenerate after dependency changes: `.venv/bin/pip freeze --exclude pip --exclude setuptools --exclude wheel > requirements.txt`.
@@ -45,6 +46,7 @@ Four pipeline stages on two shared layers (`src/db` — central DB access with r
 - **Protocols** — `File.isProtocoll` (tri-state), `protocolResult`, `protocolResultScope`; details in `docs/protocol-file-identification.md`.
 - **Knowledge-graph layer** — `kg_pairs` (paper×meeting with verified outcomes), `kg_statements` (per-field failure flags; includes a validated rismdl-contract `grounding` stage row per pair — 15-key `grounding.facts` vocabulary with folded fields), `kg_groundings` (one grounded-facts record per pair, anchored at the response document), `kg_crosschecks`, `kg_ingestion_runs` (per-stage cursor, mirrors the `oparlUpdateRuns` pattern); kg topic tags live in the unified assignment store (registry `file-tags` scheme; the former `kg_*` tag mirrors are retired to schema `tag_retired`); see `docs/kg-integration-flow.md` and `docs/tag_vocabulary.md`.
 - **Bookkeeping** — `oparlUpdateRuns` (crawl baseline/fallback visibility) and the per-File stage ledger (`File_fileStageStatus`: per stage `done`/`failed`/`empty` + reason + attempts) for resumable updates.
+- **Person privacy** — person display names live ONLY encrypted in `"Person_meta"` (RSA-OAEP-SHA256 ciphertext + `algo`/`key_id`, one row per person), behind a deny-by-default FORCE-RLS gate (`app.access_level` credential; the `wiski` read-only role holds no privileges on the table). Cutover removes the `"Person".name/givenname/familyname` columns and redacts the name keys from the `data` JSONB; import encrypts, masking/guard/reveal decrypt with the private key (shared pair with rismdl, `PERSON_NAME_*` env vars). Details, trust matrix and key runbook: `docs/dataprotection.md`.
 
 Full DDL snapshot: `docs/riski_ddl.sql`.
 
@@ -93,7 +95,7 @@ python src/riskiUpdate.py          # snapshot → sync → ocr → summaries →
 - New-entity reporting is per-run and per-type — including **new persons**: the crawler writes `oparlUpdateRunTypeCounts` (`element_type='Person'` with `new_count`/`modified_count`) and per-item rows in `oparlUpdateRunItems`; the update report's row-deltas table additionally carries the `Person` row count before/after every run. No separate detection step needed.
 - `python src/syncIncremental.py` runs crawl + import alone; `python src/pgGen.py /path/to/json` imports a directory of OParl JSON (must see the FULL directory — association URLs resolve within it). Import parallelism: `RISKI_IMPORT_WORKERS` (default 4).
 - Snapshots are `pg_dump -Fc` files (verified before any write); restore swaps only after a fresh verified database is restored (`src.db.db_snapshot.restore_snapshot`). Nothing in the pipeline masks raw text — geo inference needs raw street names; the masked mirrors are separate `*_pii` columns.
-- After Person imports changed names, force-rebuild the mirrors: `python -m src.update.pgPiiMask --force`.
+- After Person imports changed names, force-rebuild the mirrors: `python -m src.update.pgPiiMask --force`. Post person-privacy cutover the masking vocabulary is decrypted from `"Person_meta"` (needs `PERSON_NAME_PRIVATE_KEY` in the cron env — without it the mirrors degrade loudly to verbatim copies; `docs/dataprotection.md`).
 
 Nightly cron pattern (deployment host `/srv/riski`, system `python3`):
 
@@ -103,6 +105,51 @@ Nightly cron pattern (deployment host `/srv/riski`, system `python3`):
 ```
 
 On a dev box (system `python3` may lack spacy/pgvector) run the pipeline and all module commands with the project venv instead: `.venv/bin/python src/riskiUpdate.py` (and analogously `.venv/bin/python -m …` / `.venv/bin/python scripts/…`). The `.venv` is created per the Setup section and contains the full pinned dependency set.
+
+## Person privacy: encryption & decryption workflow
+
+Person display names are stored ONLY encrypted (`"Person_meta"`, RSA-OAEP-SHA256 + `key_id`, RLS-gated; the `wiski` RO role sees no ciphertext). Use the workflows below whenever encrypted/decrypted person information is required — full details (attacker model, trust matrix, SQL-console trap): `docs/dataprotection.md`.
+
+**Env vars / use-case split** (shared pair with rismdl; PEM path, `file://` path or inline PEM — `_FILE` aliases accepted). Two supported modes, enforced by the DB either way:
+- **Public website serving** — NO keys needed: the `wiski` RO role cannot reach `"Person_meta"` and `"Person"` carries no name columns; the guard runs in *mirrors-only* mode (INFO in the log; prompts come from the public-readable `File.text_pii`/`File.teaser_pii` mirrors, which contain no names). This is the default in `riski-api.supervisor.conf`.
+- **Internal / bookkeeping serving** — add `PERSON_NAME_PRIVATE_KEY` (+ `PERSON_NAME_PUBLIC_KEY` for later imports) to enable in-memory person-name matching: full pre/post-generation guard (prompt scrubbing + output redaction for hallucinated names).
+The update pipeline (`pii_masks` phase) always needs `PERSON_NAME_PRIVATE_KEY` in the cron env.
+
+```bash
+# 0. keys — verify the shared pair loads and is coherent (private decrypts public)
+.venv/bin/python - <<'PY'
+import os
+os.environ["PERSON_NAME_PUBLIC_KEY"] = "/home/agent/.ris-keys/person_names_public.pem"
+os.environ["PERSON_NAME_PRIVATE_KEY"] = "/home/agent/.ris-keys/person_names_private.pem"
+from src import privacy
+ct, kid = privacy.encrypt_name("Check")
+assert privacy.decrypt_name(ct) == "Check"
+print("shared pair coherent, key_id:", kid)
+PY
+# fresh pair / rotation: see docs/dataprotection.md (openssl genpkey / openssl pkey -pubout)
+
+# 1. encrypt at ingest — automatic: src/pgGen imports store names ONLY as
+#    ciphertext; without PERSON_NAME_PUBLIC_KEY the import FAILS LOUDLY
+#    (post-cutover privacy mode; no plaintext ever lands in the DB)
+
+# 2. decrypt for masking/guard — automatic in the update pipeline and
+#    apiServer (both need PERSON_NAME_PRIVATE_KEY); decrypted names exist
+#    strictly in memory, never in tables/logs/reports:
+.venv/bin/python -m src.update.pgPiiMask --limit 50   # vocabulary smoke (needs private key)
+
+# 3. reveal names (the ONLY plaintext-output path; credential + private key)
+.venv/bin/python -m scripts.person_reveal --limit 10 \
+    --private-key-file ~/.ris-keys/person_names_private.pem   # without key: ids only
+
+# 4. verify the access gate on the live database
+.venv/bin/python -m scripts.person_rls_gate_verify   # exit 0 = deny-by-default intact
+
+# 5. one-off migration of a legacy database (encrypt-then-drop, snapshot first)
+.venv/bin/python -m scripts.person_privacy_migrate --dry-run
+.venv/bin/python -m scripts.person_privacy_migrate            # --force = drop without encryption
+```
+
+Key rotation is a CROSS-project concern (the pair is shared with rismdl — identical `key_id`): generate a new pair, switch `PERSON_NAME_*` in BOTH projects, archive the old private key while any row still references it, re-ingest (`key_id` stays traceable per row).
 
 ## Running the backend and frontend
 
@@ -173,7 +220,7 @@ City-specific knowledge lives in `config/`, not in code. Resolution order per va
 | `config/meeting_web_url.txt` | Base URL of the public meeting calendar (graph links `termin-<number>`; agenda items get `#dtop<top>` anchors). Missing → no calendar links. |
 | `config/kg_vocabulary.yaml` | Controlled vocabularies for the kg layer (consultation roles, file tags, meeting scope, outcome anchors, party variants, qualifiers, results). |
 
-Both config legacy paths (`lexical_stop_terms`, `meeting_web_url`) can also be pointed elsewhere via `private.py`/env. Logs and debug knobs: `RISKI_TIMING=1` (pipeline timings), `RISKI_API_TRACE=1` (request trace), `RISKI_PHRASE_RECALL=0` (disables quoted-phrase recall), `REMOTE_LLM_LOG`/`REMOTE_LLM_LOG_PATH` (LLM call recording), `RISKI_PROMPTS_CONFIG`, `REMOTE_PROMPT_ENFORCE`.
+Both config legacy paths (`lexical_stop_terms`, `meeting_web_url`) can also be pointed elsewhere via `private.py`/env. Logs and debug knobs: `RISKI_TIMING=1` (pipeline timings), `RISKI_API_TRACE=1` (request trace), `RISKI_PHRASE_RECALL=0` (disables quoted-phrase recall), `REMOTE_LLM_LOG`/`REMOTE_LLM_LOG_PATH` (LLM call recording), `RISKI_PROMPTS_CONFIG`, `REMOTE_PROMPT_ENFORCE`. Person-privacy keys: `PERSON_NAME_PUBLIC_KEY` / `PERSON_NAME_PRIVATE_KEY` (see the workflow section above and `docs/dataprotection.md`).
 
 ## Second instance
 
@@ -201,7 +248,7 @@ Integration tests touch only `test_*`-prefixed tables and skip automatically whe
 ## Further reading
 
 - `API.md` — deployment, monitoring, endpoint contract, debug trace.
-- `docs/` — module documentation: `search-weights.md`, `request-thread.md`, `prompt-registry.md`, `protocol-file-identification.md`, `ai-transparency.md`, `kg-integration-flow.md`, `tag_vocabulary.md` (registry + sync), `schema-server-upload.md` (publishing the vocabulary to ris-ki.de/ris), DDL (`riski_ddl.sql`) and kg exploration notes.
+- `docs/` — module documentation: `search-weights.md`, `request-thread.md`, `prompt-registry.md`, `protocol-file-identification.md`, `ai-transparency.md`, `dataprotection.md` (person-privacy: keys, RLS gate, trust matrix, rotation), `kg-integration-flow.md`, `tag_vocabulary.md` (registry + sync), `schema-server-upload.md` (publishing the vocabulary to ris-ki.de/ris), DDL (`riski_ddl.sql`) and kg exploration notes.
 - `openspec/specs/` — capability specs per module; `openspec/changes/archive/` — full implementation history.
 - `docs/20261023-hermes/` — cross-repo analysis of related Karlsruhe-RIS projects.
 - `utils/` — auxiliary tooling (video trailer, kg experiments, street geometry helpers).

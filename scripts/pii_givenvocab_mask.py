@@ -9,6 +9,13 @@ unambiguous person evidence (unlike surnames, which collide with
 street/common words), so a vocabulary regex outside street compounds is
 low-risk. Surnames stay with the NER/LLM pipeline (documented residual).
 
+Person-privacy mode (change: person-privacy-port): after the DB migration
+dropped the legacy name columns, the vocabulary is built from the
+DECRYPTED "Person_meta" display names on a CREDENTIALED connection
+(app.access_level = 999 + PERSON_NAME_PRIVATE_KEY); given-name mode uses
+the first display token, family-name mode the last one. Decrypted names
+exist only in memory.
+
 Write policy (unchanged): only *_pii mirrors are updated, 1:1 length.
 Usage:
   /home/agent/bin/python scripts/pii_givenvocab_mask.py --chunk --apply --csv out.csv
@@ -16,6 +23,7 @@ Usage:
 """
 import argparse
 import csv
+import os
 import re
 import sys
 from pathlib import Path
@@ -25,7 +33,98 @@ sys.path.insert(0, "/mnt_ai/agent/riski")
 import pii_person_mask as ppm
 
 
+def _person_has_name_columns(conn) -> bool:
+    """True while the legacy plaintext name columns exist (pre-cutover).
+    Accepts raw psycopg2 connections (production) and SQLAlchemy test
+    connections."""
+    cur_factory = getattr(conn, "cursor", None)
+    if cur_factory is not None:
+        cur = cur_factory()
+        cur.execute("SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'Person'")
+        return "name" in {r[0] for r in cur.fetchall()}
+    from sqlalchemy import inspect
+    insp = inspect(conn)
+    if not insp.has_table("Person"):
+        return False
+    return "name" in {c["name"] for c in insp.get_columns("Person")}
+
+
+def load_display_names(conn) -> list[str]:
+    """Person-privacy mode (change: person-privacy-port): the only person
+    name source is the DECRYPTED ``"Person_meta"`` display names. The
+    connection is stamped with the personal-data credential (FORCE RLS
+    binds the owner too); decrypted values exist ONLY in memory — no log
+    or file ever receives them."""
+    from src import privacy
+    from sqlalchemy import text as sa_text
+
+    def _fetch(cur_exec):
+        cur_exec("SELECT set_config('app.access_level', '999', false)")
+        return cur_exec('SELECT m.name_encrypted, p.deleted FROM '
+                        '"Person_meta" m JOIN "Person" p ON p.sid = '
+                        'm."person_sid"').fetchall()
+
+    cur_factory = getattr(conn, "cursor", None)
+    if cur_factory is not None:  # raw psycopg2 (production)
+        cur = cur_factory()
+        rows = _fetch(cur.execute)
+    else:  # SQLAlchemy test connection
+        if conn.dialect.name == "postgresql":
+            rows = _fetch(conn.execute)
+        else:
+
+            def _skip(_sql):
+                return conn  # sqlite: no credential machinery
+
+            rows = conn.execute(sa_text(
+                'SELECT m.name_encrypted, p.deleted FROM "Person_meta" m '
+                'JOIN "Person" p ON p.sid = m."person_sid"')).all()
+    env = dict(os.environ)
+    names: list[str] = []
+    for ct, _deleted in rows:
+        name = privacy.decrypt_name(ct, env)
+        if name:
+            names.append(name)
+    return names
+
+
+def _strip_titles(display: str) -> str:
+    """Repeated leading address/title tokens (same conventions as the
+    masking vocabulary)."""
+    from src.update.pgPiiMask import _TITLE_STRIP_RE
+    full = display.strip()
+    prev = None
+    while prev != full:
+        prev, full = full, (_TITLE_STRIP_RE.sub("", full) or full)
+    return full
+
+
+def _privacy_vocab_parts(conn, family_mode: bool, label: str) -> list[str]:
+    """Vocabulary parts from decrypted display names: the FIRST
+    title-cased token is the given-name candidate (>= 2 tokens only —
+    single-token displays are family-only, mirroring the structured
+    columns' semantics), the LAST token the family-name candidate
+    (particles like 'van der Berg' reduce to their capitalized piece,
+    exactly like the structured familyname split did)."""
+    parts: set[str] = set()
+    piece_re = re.compile(r"[A-ZÄÖÜ][a-zäöüß-]{2,}\Z")
+    for display in load_display_names(conn):
+        tokens = [t for t in re.split(r"[\s/,]+", _strip_titles(display)) if t]
+        if family_mode:
+            candidates = tokens[-1:] if tokens else []
+        else:
+            candidates = tokens[:1] if len(tokens) >= 2 else []
+        for piece in candidates:
+            if piece_re.fullmatch(piece):
+                parts.add(piece)
+    print(f"[givenvocab] privacy-mode {label} vocabulary parts: {len(parts)}")
+    return sorted(parts, key=len, reverse=True)
+
+
 def build_vocab(conn):
+    if not _person_has_name_columns(conn):
+        return _privacy_vocab_parts(conn, family_mode=False, label="given")
     cur = conn.cursor()
     cur.execute('SELECT givenname FROM "Person" '
                 "WHERE givenname IS NOT NULL AND length(givenname) >= 3")
@@ -42,6 +141,8 @@ def build_vocab_family(conn):
     """Vocabulary from structured family names (incl. tolerated junk:
     stray institution nouns amount to a handful of occurrences and the
     erasure policy prefers masking)."""
+    if not _person_has_name_columns(conn):
+        return _privacy_vocab_parts(conn, family_mode=True, label="family")
     cur = conn.cursor()
     cur.execute('SELECT familyname FROM "Person" WHERE familyname IS NOT NULL '
                 "AND familyname <> '' AND (deleted IS NOT TRUE)")

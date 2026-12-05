@@ -42,6 +42,14 @@ sudo -u postgres pg_restore -1 -d riski2 \
 sudo -u postgres psql -d riski2 -c \
   "GRANT CONNECT ON DATABASE riski2 TO wiski; GRANT ALL ON SCHEMA public TO riski;"
 
+# 3b. person-privacy exception (change: person-privacy-port) — the RLS
+# gate survives the dump, but the default privileges recipe re-grants
+# SELECT to wiski on restored tables; "Person_meta" must stay revoked:
+sudo -u postgres psql -d riski2 -c \
+  'REVOKE ALL ON public."Person_meta" FROM wiski;'
+# (after any future "Person_meta" recreation the import self-heals via
+# src.db.rls.apply_rls; check with scripts/person_rls_gate_verify)
+
 # 4. planner statistics
 sudo -u postgres psql -d riski2 -c "ANALYZE;"
 ```

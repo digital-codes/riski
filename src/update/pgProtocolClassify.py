@@ -1,6 +1,13 @@
 #!/usr/bin/env python
 """Protocol file classification + result extraction (File table).
 
+Gated-table audit (change: person-privacy-port): this module reads the
+masked chunk text (``File_chunks.text_pii``) and writes only the
+``File.isProtocoll``/``protocolResult``/``protocolResultScope`` columns —
+it never touches the RLS-gated ``"Person_meta"`` table (capability
+person-privacy), so no ``app.access_level`` credential is needed for its
+``ppm._open_conn()`` connection.
+
 Change: protocol-detection-handling — implements the
 `protocol-classification` capability: tri-state `File.isProtocoll`
 (true / false known-not-protocol / NULL unknown), `File.protocolResult`,

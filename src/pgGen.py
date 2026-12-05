@@ -61,6 +61,60 @@ IMPORT_WORKERS = max(1, int(os.environ.get('RISKI_IMPORT_WORKERS', '4')))
 STRING_SIZE = 256
 
 # ----------------------------
+# PERSON PRIVACY (change: person-privacy-port)
+# ----------------------------
+# Legacy plaintext name columns exist only pre-cutover. In privacy mode
+# (detected once per import via information_schema): the stored JSONB
+# payload is name-redacted, the scalar name columns are skipped in row
+# building / table creation / column convergence, and the display name is
+# encrypted into "Person_meta" (RSA-OAEP-SHA256, see src/privacy.py).
+PERSON_NAME_COLUMNS = frozenset({'name', 'givenname', 'familyname'})
+
+
+def person_privacy_mode(engine) -> bool:
+    """True when person names must NOT land in plaintext: the legacy
+    ``"Person".name`` column is gone (post-cutover) or not yet created
+    (fresh database) — capability person-privacy."""
+    insp = inspect(engine)
+    if not insp.has_table('Person'):
+        return True  # fresh database: create name-free from the start
+    cols = {c['name'] for c in insp.get_columns('Person')}
+    return 'name' not in cols
+
+
+def _upsert_person_meta(session, ent, env: Dict[str, str]) -> str:
+    """Encrypt-and-upsert the display name into ``"Person_meta"`` — the
+    ingest side of the person-privacy boundary (port of rismdl's
+    ``upsert_person_name``; idempotent: same person converges to the
+    current ciphertext/key_id).
+
+    Returns 'encrypted' | 'no-name' | 'no-key' | 'missing-person'.
+    """
+    from src import privacy
+
+    display = privacy.person_display_name(ent.raw)
+    if not display:
+        return 'no-name'
+    result = privacy.encrypt_name(display, env)
+    if result is None:
+        return 'no-key'
+    encrypted, kid = result
+    sid = session.execute(sa_text(
+        'SELECT sid FROM "Person" WHERE "oparlId" = :o'),
+        {'o': ent.key.oparl_id}).scalar()
+    if sid is None:
+        return 'missing-person'
+    session.execute(sa_text(
+        'INSERT INTO "Person_meta" ("person_sid", name_encrypted, algo, '
+        'key_id, access, modified) VALUES (:pid, :enc, :algo, :kid, 1, '
+        'CURRENT_TIMESTAMP) '
+        'ON CONFLICT ("person_sid") DO UPDATE SET '
+        'name_encrypted = EXCLUDED.name_encrypted, algo = EXCLUDED.algo, '
+        'key_id = EXCLUDED.key_id, modified = CURRENT_TIMESTAMP'),
+        {'pid': sid, 'enc': encrypted, 'algo': privacy.ALGO, 'kid': kid})
+    return 'encrypted'
+
+# ----------------------------
 # HELPERS
 # ----------------------------
 def parse_datetime_maybe(value: Any) -> Optional[datetime]:
@@ -409,6 +463,7 @@ def make_main_tables(
     scalar_types: Dict[str, Dict[str, Any]],
     scalar_colnames: Dict[str, Dict[str, str]],
     scalar_quote: Dict[str, Dict[str, bool]],
+    person_privacy: bool = False,
 ) -> Dict[str, Table]:
     tables: Dict[str, Table] = {}
     for t in sorted(all_tables):
@@ -425,6 +480,11 @@ def make_main_tables(
         # scalar columns
         for orig_key, sa_type in sorted(scalar_types.get(t, {}).items()):
             colname = scalar_colnames[t][orig_key]
+            if person_privacy and t == 'Person' and \
+                    colname in PERSON_NAME_COLUMNS:
+                # person-privacy: a plaintext name column must never exist
+                # (fresh databases are created name-free from the start)
+                continue
             quote = scalar_quote[t][orig_key]
             cols.append(Column(colname, sa_type, nullable=True, quote=quote))
         # special content and teaser columns for File
@@ -647,6 +707,8 @@ def build_base_row(
     scalar_types: Dict[str, Dict[str, Any]],
     scalar_colnames: Dict[str, Dict[str, str]],
     non_text_db_cols: Optional[Dict[str, set]] = None,
+    skip_scalar_cols: Optional[frozenset] = None,
+    redact_person: bool = False,
 ) -> Dict[str, Any]:
     raw = ent.raw
     oparl_key = ent.key.oparl_key
@@ -663,6 +725,8 @@ def build_base_row(
     t = ent.key.table
     for orig_key, sa_type in scalar_types.get(t, {}).items():
         colname = scalar_colnames[t][orig_key]
+        if skip_scalar_cols and t == 'Person' and colname in skip_scalar_cols:
+            continue  # legacy name columns do not exist post-cutover
         v = ent.raw.get(orig_key)
         if v is None:
             row[colname] = None
@@ -679,6 +743,9 @@ def build_base_row(
             row[colname] = parse_datetime_maybe(v)
         else:
             row[colname] = v
+    if redact_person:
+        from src import privacy
+        row['data'] = privacy.redact_person_data_keys(row['data'])
     return row
 
 
@@ -722,6 +789,14 @@ def insert_all(
     # (information_schema — used to coerce OParl "" stubs to NULL)
     non_text_db_cols = {tn: _non_text_db_columns(engine, tn)
                         for tn in main_tables}
+    # person-privacy mode: legacy name columns gone (post-cutover) or fresh
+    # database — names are redacted and encrypted into "Person_meta"
+    privacy_mode = person_privacy_mode(engine)
+    print(f'  Person privacy: {"ENCRYPTED (privacy mode)" if privacy_mode else "LEGACY plaintext (pre-cutover)"}')
+    if privacy_mode:
+        # the meta table must exist before the first person upsert
+        ensure_person_privacy_schema(engine)
+    env = dict(os.environ)
 
     progress_lock = threading.Lock()
     progress_count = [0]
@@ -740,9 +815,13 @@ def insert_all(
         try:
             for _, ent in partition:
                 t = main_tables[ent.key.table]
+                skip_name_cols = PERSON_NAME_COLUMNS \
+                    if privacy_mode and ent.key.table == 'Person' else None
                 row = build_base_row(
                     ent, scalar_types, scalar_colnames,
-                    non_text_db_cols=non_text_db_cols)
+                    non_text_db_cols=non_text_db_cols,
+                    skip_scalar_cols=skip_name_cols,
+                    redact_person=skip_name_cols is not None)
                 stmt = insert(t).values(**row)
                 # On conflict on oparlId, update when incoming modified is newer
                 stmt = stmt.on_conflict_do_update(
@@ -766,6 +845,17 @@ def insert_all(
                     raise RuntimeError(
                         f"Base upsert failed for table={ent.key.table} oparlId={ent.key.oparl_id}"
                     ) from e
+                if skip_name_cols is not None:
+                    meta_state = _upsert_person_meta(worker_session, ent, env)
+                    if meta_state == 'no-key':
+                        worker_session.rollback()
+                        raise RuntimeError(
+                            "person-privacy: PERSON_NAME_PUBLIC_KEY is not "
+                            "configured — refusing to import name-bearing "
+                            f"person {ent.key.oparl_id} in privacy mode; set "
+                            "the env var (public PEM path or inline PEM, see "
+                            "docs/dataprotection.md) before re-running the "
+                            "import")
                 _track_progress(1)
             worker_session.commit()
         finally:
@@ -907,7 +997,8 @@ def insert_all(
 # ----------------------------
 # POST-CREATION MIGRATION (add missing scalar columns)
 # ----------------------------
-def add_missing_scalar_columns(engine, metadata, scalar_colnames, scalar_types, scalar_quote):
+def add_missing_scalar_columns(engine, metadata, scalar_colnames, scalar_types, scalar_quote,
+                               person_privacy: bool = False):
     insp = inspect(engine)
     for table_name, table in metadata.tables.items():
         existing_cols = {col['name'] for col in insp.get_columns(table_name)}
@@ -915,6 +1006,10 @@ def add_missing_scalar_columns(engine, metadata, scalar_colnames, scalar_types, 
         print(f"  Existing columns: {existing_cols}")
         print(f"  Expected scalar columns: {set(scalar_colnames.get(table_name, {}).values())}")
         for orig_key, colname in scalar_colnames.get(table_name, {}).items():
+            if person_privacy and table_name == 'Person' and \
+                    colname in PERSON_NAME_COLUMNS:
+                # person-privacy: never re-add dropped name columns
+                continue
             if colname not in existing_cols:
                 print(f"  Adding missing column '{colname}' (original key: '{orig_key}') to table '{table_name}'")
                 sa_type = scalar_types[table_name][orig_key]
@@ -951,14 +1046,18 @@ def main(directory: str) -> None:
     #print('  -> Scalar columns detected',scalar_colnames)
 
     before_snapshot = migration_preservation_snapshot(engine)
+    person_privacy = person_privacy_mode(engine)
     print('Building schema ...')
-    main_tables = make_main_tables(metadata, all_tables, single_fk_fields, scalar_types, scalar_colnames, scalar_quote)
+    main_tables = make_main_tables(metadata, all_tables, single_fk_fields, scalar_types, scalar_colnames, scalar_quote,
+                                   person_privacy=person_privacy)
     # create also assoc tables for single FKs to allow later migration from single to many without downtime
     assoc_tables = make_assoc_tables(metadata, many_fields, single_fk_fields)
     metadata.create_all(engine)  # creates only missing tables
     # Add any scalar columns that were not present at creation time
-    add_missing_scalar_columns(engine, metadata, scalar_colnames, scalar_types, scalar_quote)
+    add_missing_scalar_columns(engine, metadata, scalar_colnames, scalar_types, scalar_quote,
+                               person_privacy=person_privacy)
     ensure_project_schema(engine)
+    ensure_person_privacy_schema(engine)
     after_schema_snapshot = migration_preservation_snapshot(engine)
     verify_preservation(before_snapshot, after_schema_snapshot)
     print('Inserting data ...')
@@ -972,6 +1071,19 @@ def main(directory: str) -> None:
     print('Done.')
 
 
+def ensure_person_privacy_schema(engine) -> None:
+    """Best-effort idempotent provisioning of the person-privacy boundary
+    (`"Person_meta"` DDL + FORCE RLS + RO-role REVOKE — change:
+    person-privacy-port). Re-run on every import/self-heals the RO role
+    grant state (default privileges would re-grant SELECT to wiski)."""
+    from src.db.rls import ensure_person_privacy
+
+    try:
+        ensure_person_privacy(engine)
+    except Exception as exc:  # noqa: BLE001 - never block the import run
+        print(f"  Warning: person-privacy provisioning failed: {exc}")
+
+
 def migrate_project_schema_only() -> None:
     """Apply only additive RIS-KI-owned OParl schema/index changes.
 
@@ -983,6 +1095,7 @@ def migrate_project_schema_only() -> None:
     engine = get_engine()
     before = migration_preservation_snapshot(engine)
     ensure_project_schema(engine)
+    ensure_person_privacy_schema(engine)
     after = migration_preservation_snapshot(engine)
     verify_preservation(before, after)
     print(json.dumps({

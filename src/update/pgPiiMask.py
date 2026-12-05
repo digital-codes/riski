@@ -19,6 +19,13 @@ parts of >= 4 characters; generic address forms (``formofaddress``: "Herr",
 "Erste Bürgermeisterin" — the OParl affix field carries role strings in this
 dataset, not name particles) are excluded as non-identifying.
 
+Person-privacy mode (change: person-privacy-port): after the DB migration
+drops the legacy name columns, the vocabulary is built from the DECRYPTED
+``"Person_meta"`` display names instead (credentialed connection +
+``PERSON_NAME_PRIVATE_KEY``, decrypted strictly in memory). Neither the
+table nor the reveal key available → verbatim-copy mirrors (fail open)
+with a LOUD degradation warning.
+
 Pipeline purity (unified-update-pipeline D11): the update path keeps
 consuming and writing RAW text — the mirrors are derived copies consumed
 only by the result summarizer when ``pii.use_pii_text`` is enabled.
@@ -207,9 +214,33 @@ def mask_text(source: str | None, vocabulary: list[str]) -> str | None:
     return pattern.sub(lambda m: "X" * (m.end() - m.start()), source)
 
 
+def _person_has_name_columns(conn) -> bool:
+    """True when the legacy plaintext name columns still exist (pre- or
+    post-privacy-cutover vocabulary source switch)."""
+    inspector = inspect(conn)
+    if not inspector.has_table("Person"):
+        return False
+    cols = {c["name"] for c in inspector.get_columns("Person")}
+    return "name" in cols
+
+
 def load_vocabulary(conn) -> list[str]:
     """Person name-field rows → masking vocabulary (empty on an empty
-    table → mirrors become verbatim copies, fail open)."""
+    table → mirrors become verbatim copies, fail open).
+
+    Dual mode (change: person-privacy-port): with the legacy plaintext
+    columns the SQL read stays as before; after the migration cutover the
+    vocabulary comes from the DECRYPTED ``"Person_meta"`` display names
+    (credentialed read + private key, strictly in-memory)."""
+    if not _person_has_name_columns(conn):
+        from src.db.rls import person_display_names
+
+        names = person_display_names(conn)
+        vocab = build_vocabulary([(n, None, None) for n in names])
+        if not vocab:
+            log.warning("pgPiiMask: empty Person_meta vocabulary — mirrors "
+                        "are verbatim copies (fail open)")
+        return vocab
     rows = conn.execute(text(
         'SELECT "name", givenname, familyname FROM "Person"')).all()
     vocab = build_vocabulary([tuple(r) for r in rows])

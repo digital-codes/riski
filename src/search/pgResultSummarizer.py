@@ -203,11 +203,60 @@ def _sub_keep_geo(text: str, name: str, replace_fn,
     return re.sub(pattern, _sub, text)
 
 
-def _person_names_rows():
-    from src.db import get_engine
-    with get_engine(readonly=True).connect() as c:
-        return [r[0] for r in c.execute(
-            text('SELECT name FROM "Person"')).all() if r[0]]
+def _person_names_rows() -> list[str]:
+    """Person display names for the PII guard (capability person-privacy).
+
+    Dual mode (change: person-privacy-port): while the legacy plaintext
+    ``"Person".name`` column exists, the read-only read stays as before.
+    Post-cutover, names exist ONLY as ciphertext in ``"Person_meta"``
+    (invisible to the RO role by privilege) — the guard reads them via a
+    credentialed maintenance engine (``app.access_level = 999``) and
+    decrypts with the reveal key, strictly IN MEMORY: decrypted names are
+    never logged, persisted, or returned beyond this module's cache that
+    feeds the scrubbing/redaction calls."""
+    from sqlalchemy import inspect as sa_inspect
+
+    from src.db import get_engine, get_logger
+    from src.db.rls import MAINTENANCE_ACCESS_LEVEL
+
+    ro = get_engine(readonly=True)
+    insp = sa_inspect(ro)
+    has_name = False
+    if insp.has_table("Person"):
+        has_name = "name" in {c["name"] for c in insp.get_columns("Person")}
+    if has_name:  # legacy mode (pre-cutover)
+        with ro.connect() as c:
+            return [r[0] for r in c.execute(
+                text('SELECT name FROM "Person"')).all() if r[0]]
+    # privacy mode: ciphertext-only vocabulary, credentialed + private key.
+    # Two modes (capability person-privacy): a PUBLIC serving process has
+    # no reveal key by design — the guard runs MIRRORS-ONLY (masked mirrors
+    # are public-readable via wiski and carry no names); an INTERNAL /
+    # bookkeeping process sets PERSON_NAME_PRIVATE_KEY (+ automatically a
+    # credentialed maintenance engine) for full in-memory matching.
+    from src.db.rls import person_display_names
+
+    engine = get_engine(access_level=MAINTENANCE_ACCESS_LEVEL)
+    with engine.connect() as c:
+        names = person_display_names(c)
+    if not names:
+        from src.db import get_logger
+
+        if _use_pii_text():
+            get_logger("pgResultSummarizer").info(
+                "pii guard: public mirrors-only mode (no reveal key on this "
+                "process) — prompt context comes from the masked mirrors "
+                "(person-name-free via wiski); pre/post-generation "
+                "person-name matching disabled here by design")
+        else:
+            # dangerous combination: raw columns would reach prompts
+            # without the masked mirrors AND without the guard
+            get_logger("pgResultSummarizer").warning(
+                "pii guard: person-name matching unavailable (no reveal "
+                "key) AND pii.use_pii_text is disabled — prompts can now "
+                "carry RAW columns with person names; enable "
+                "pii.use_pii_text or configure PERSON_NAME_PRIVATE_KEY")
+    return names
 
 
 def person_names() -> list[str]:

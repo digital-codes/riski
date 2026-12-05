@@ -139,7 +139,9 @@
   queries moved to chunk presence by db-ingest-gate): sweep remaining
   readers, additive migration `ALTER TABLE "File" DROP COLUMN content`,
   only after the rismdl-migration boundary is clear (rismdl carries no
-  content fields; the column is riski-legacy).
+  content fields; the column is riski-legacy). **Boundary now clear**:
+  person-privacy cutover complete 2026-12-04 (todo §10) — the drop is
+  unblocked, run as its own small change.
 
 ## 9. schema-server upload to ris-ki.de — NEW 2026-12-04 (operator action)
 
@@ -163,6 +165,51 @@
   expected concept counts (doc-types 6: Motion/Information/Agenda/Result/
   Decision/Report instead of the old lowercase scheme); `https://ris-ki.de/ris/`
   returns 200 with the scheme list.
+
+## 10. person-privacy live cutover (change `person-privacy-port`, task 7.3) — DONE 2026-12-04
+
+- **Evidence**: `riski_agentic_2026-12-04_1728.dump` (pre-migration
+  snapshot); 719/751 names encrypted into `"Person_meta"` (single shared
+  `key_id 89abd181a50a0a67`), 32 whitespace-empty skipped, 751 records
+  JSONB-redacted, `Person.name/givenname/familyname` dropped (0 name
+  cols); reveal decrypts both states, gate verify exit 0, masking
+  vocabulary 1710 names decrypted (mirrors rebuilt from decrypt), guard
+  vocab live, privacy mode True, DDL snapshot regenerated (+ `--dry-run`
+  ran). Residual: 32 skipped names were whitespace-only stubs, dropped
+  unencrypted (deletion semantics).
+- **Operator left-over**: cron (update pipeline) and apiServer
+  environments need `PERSON_NAME_PUBLIC_KEY` + `PERSON_NAME_PRIVATE_KEY`
+  (see `docs/todo.md` §12 and `docs/dataprotection.md` §trust matrix);
+  a running apiServer should be restarted so the PII guard picks up the
+  decrypted vocabulary.
+- pg_dump got `--enable-row-security` + `PGOPTIONS app.access_level=999`
+  in `src/db/db_snapshot.py` (FORCE RLS otherwise blocks snapshots —
+  applies to every future snapshot/restore).
+
+## 12. Configure person-privacy env on deployment hosts — NEW 2026-12-04 (conf wired, env deploy open)
+
+- **What/use-case split** (resolved 2026-12-04 after operator feedback):
+  the PUBLIC website apiServer runs KEYLESS by design — `wiski` cannot
+  reach `"Person_meta"` (verified live: privilege denied, mirrors visible:
+  52,095 teaser + 96,087 chunk mirrors), the guard logs INFO "mirrors-only
+  mode". `riski-api.supervisor.conf` documents this as the default and
+  the guarded (bookkeeping/internal) opt-in. **Remaining (operator)**:
+  (a) only for guarded/internal deployments: deploy the shared pair at
+  `~/.ris-keys/` (private mode 0600) and append the two vars to the
+  process env, then restart; (b) the update-cron environment needs
+  `PERSON_NAME_PRIVATE_KEY` (masking vocabulary) + `PERSON_NAME_PUBLIC_KEY`
+  (import) — without it the mirrors degrade to verbatim copies (loud).
+  Hallucination residual for keyless public serving registered in
+  `docs/ai-transparency.md` §2. Runbook: `docs/dataprotection.md`.
+
+## 11. PII residuals outside the person-privacy boundary — NEW 2026-12-04
+
+- **What** (registered during person-privacy-port; each a separate
+  future change): author names inside `kg_statements.fields_json`
+  (kg authors stage writes plaintext); `File.name`/filename title
+  strings (design reference change `pii-filetitle-mirrors` — introduce
+  `File.name_pii`); `Location` address fields (street/house number).
+  Documented in `docs/dataprotection.md` §attacker model.
 
 ## Deferred by design (keep visible, do not treat as bugs)
 

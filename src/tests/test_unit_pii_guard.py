@@ -2,6 +2,8 @@
 
 from unittest.mock import MagicMock, patch
 
+import logging
+
 import pytest
 
 pytestmark = pytest.mark.unit
@@ -69,6 +71,30 @@ class TestGuardFlow:
         import src.search.pgResultSummarizer as mod
         return mod
 
+    @pytest.fixture()
+    def _live_reveal_key(self, monkeypatch):
+        """Post person-privacy cutover the live vocabulary is ciphertext —
+        the guard needs the SHARED reveal key (env may already carry it);
+        skip when neither is present (unit envs usually have no keys)."""
+        import os
+        from src import privacy
+        from src.db import rls
+        if privacy.private_key_available():
+            rls._NAME_CACHE["sig"] = None
+            yield
+            rls._NAME_CACHE["sig"] = None
+            return
+        priv = os.path.expanduser("~/.ris-keys/person_names_private.pem")
+        pub = os.path.expanduser("~/.ris-keys/person_names_public.pem")
+        if not os.path.exists(priv):
+            pytest.skip("live person vocabulary is encrypted and no reveal "
+                        "key (env or ~/.ris-keys) is available")
+        monkeypatch.setenv("PERSON_NAME_PRIVATE_KEY", priv)
+        monkeypatch.setenv("PERSON_NAME_PUBLIC_KEY", pub)
+        rls._NAME_CACHE["sig"] = None
+        yield
+        rls._NAME_CACHE["sig"] = None
+
     def test_clean_summary_no_repair_call(self, monkeypatch):
         mod = self._dup()
         monkeypatch.setattr(mod, "find_pii_violations", lambda s: [])
@@ -121,13 +147,15 @@ class TestGuardFlow:
         out2 = mod.scrub_names("Fahringer meint Dujmovic.", seat)
         assert out2 == "[PERSON_1] meint [PERSON_2]."
 
-    def test_prompt_never_carries_names_live(self, monkeypatch):
+    def test_prompt_never_carries_names_live(self, monkeypatch, _live_reveal_key):
         # with the live vocabulary: a context containing member names is
         # scrubbed before the prompt build; "wer ist alles bei den Grünen"
-        # would copy nothing
+        # would copy nothing (person-privacy: needs the reveal key now)
         mod = self._dup()
+        self._reset_guard_cache()
         seat = type("Seat", (), {"_pii_pseudonyms": {}, "_pii_counter": 0})()
         names = mod.person_names()
+        assert names, "live decrypted vocabulary loads with the reveal key"
         probe = " ".join(names[:2])
         out = mod.scrub_names(probe, seat)
         assert "PERSON_1" in out
@@ -138,12 +166,63 @@ class TestGuardFlow:
         assert has_prompt("pii-repair-summary")
         assert has_prompt("pii-repair-summary-user")
 
-    def test_person_vocabulary_cached_and_titles_excluded(self):
+    def test_person_vocabulary_cached_and_titles_excluded(self, _live_reveal_key):
+        self._reset_guard_cache()
         names = person_names()
-        assert names, "live Person vocabulary loads"
+        assert names, "live Person vocabulary loads (decrypted, needs the reveal key)"
                 # change: fix-stale-test-fixtures — assert titled FORMS absent
         assert not any(n.startswith(("Dr.", "Prof.", "Dipl.-Ing.", "Oberbürgermeister",
                                      "Bürgermeister", "Stadtrat")) for n in names)
+
+    @staticmethod
+    def _reset_guard_cache() -> None:
+        from src.search.pgResultSummarizer import _PII_NAME_CACHE
+        _PII_NAME_CACHE["names"] = None
+
+    @pytest.fixture()
+    def _keyless_privacy_engine(self, monkeypatch, caplog):
+        """Simulate a PUBLIC serving process: no reveal key in env, guard
+        cache cold. Live DB is post-cutover (privacy mode)."""
+        import logging
+        import os
+        from src.db import rls
+        for var in ("PERSON_NAME_PRIVATE_KEY", "PERSON_NAME_PRIVATE_KEY_FILE",
+                    "PERSON_NAME_PUBLIC_KEY", "PERSON_NAME_PUBLIC_KEY_FILE"):
+            monkeypatch.delenv(var, raising=False)
+        rls._NAME_CACHE["sig"] = None
+        self._reset_guard_cache()
+        caplog.set_level(logging.INFO, logger="pgResultSummarizer")
+        yield caplog
+        rls._NAME_CACHE["sig"] = None
+        self._reset_guard_cache()
+
+    @pytest.mark.integration
+    def test_public_mirrors_only_mode_is_informational(self, _keyless_privacy_engine,
+                                                       monkeypatch):
+        """Public website serving: no keys, no scary WARNING — an INFO-level
+        mirrors-only mode; use_pii_text ON keeps the mirrors as the active
+        control (change: person-privacy-port, spec scenario)."""
+        from src.search import pgResultSummarizer as mod
+
+        monkeypatch.setattr(mod, "_use_pii_text", lambda: True)
+        names = mod.person_names()
+        assert names == []
+        records = [r for r in _keyless_privacy_engine.records
+                   if "mirrors-only" in r.message]
+        assert records and records[-1].levelno == logging.INFO
+
+    @pytest.mark.integration
+    def test_keyless_plus_raw_columns_is_loud(self, _keyless_privacy_engine,
+                                              monkeypatch):
+        """use_pii_text=false AND no key: the raw-columns path would carry
+        person names with no control — must stay a LOUD WARNING."""
+        from src.search import pgResultSummarizer as mod
+
+        monkeypatch.setattr(mod, "_use_pii_text", lambda: False)
+        assert mod.person_names() == []
+        records = [r for r in _keyless_privacy_engine.records
+                   if "use_pii_text" in r.message]
+        assert records and records[-1].levelno == logging.WARNING
 
 
 class TestGeoExemption:

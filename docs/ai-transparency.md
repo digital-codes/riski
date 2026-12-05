@@ -113,6 +113,15 @@ Bekannte Restrisiken (dokumentieren, nicht vertuschen):
   **intern aufbewahren, nicht veröffentlichen, nach Prüfung löschen.**
 - X-Runs verraten Anzahl/Position von Namensnennungen (metadatenähnlich) —
   bewusst hingenommen (Zitierbarkeit).
+- Public-Website-Diffusion ohne Reveal-Key („mirrors-only" Mode,
+  person-privacy): der namensbasierte Output-Matcher ist auf solchen
+  Prozessen deaktiviert. Namen aus gespeicherten Originaltexten erreichen
+  das Modell nie (Masked Mirrors) — aber das Modell kann ECHTE Namen aus
+  Vorwissen halluzinieren; ein Prozess mit `PERSON_NAME_PRIVATE_KEY`
+  erkennt und maskiert sie, ein schlüsselloser öffentlicher Prozess kann
+  das nicht. Restrisiko bewusst akzeptiert für die öffentliche Diffusion;
+  interne/bookkeeping-Deployments setzen den Key und erhalten den vollen
+  Guard (docs/dataprotection.md — use-case distinction).
 
 ## 3. Dokumentation & Zitation (Nachweispaket)
 
