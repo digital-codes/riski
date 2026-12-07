@@ -1,5 +1,12 @@
 # pdf-layout file-type evaluation (2026-12-06)
 
+> LOCATIONS (final, since 2026-12-06): scripts in this repo at
+> `improvements/layout/scripts/`; results artifacts under
+> `results/layout/{r1,r2,v3}/`; page-image staging under
+> `tmp/layout_eval/hf_pages/` (recreate on demand). Paths below refer to
+> the original run tree (`tmp/layout_eval/...`) — map workdirs to
+> `results/layout/...` when re-running against the archived results.
+
 Question: can first-2-page VISION layout analysis improve RIS-KI file-type
 identification, given that the DB categories (papertype / name markers)
 may be bogus for individual files?
