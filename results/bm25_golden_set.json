@@ -1,0 +1,564 @@
+{
+ "generated": 1796647197.6214976,
+ "queries": [
+  {
+   "i": 0,
+   "query": "Bebauungsplan öffentliche Auslegung Satzung",
+   "terms": [
+    "Bebauungsplan",
+    "öffentliche",
+    "Auslegung",
+    "Satzung"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 6,
+    "on": 6
+   }
+  },
+  {
+   "i": 1,
+   "query": "Ortschaftsrat Niederschrift Grötzingen 2024",
+   "terms": [
+    "Ortschaftsrat",
+    "Niederschrift",
+    "Grötzingen",
+    "2024"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 2,
+    "on": 2
+   }
+  },
+  {
+   "i": 2,
+   "query": "Beschluss Haushaltsplan Nachtrag",
+   "terms": [
+    "Beschluss",
+    "Haushaltsplan",
+    "Nachtrag"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 2,
+    "on": 2
+   }
+  },
+  {
+   "i": 3,
+   "query": "Antrag Radverkehrskonzept Innenstadt",
+   "terms": [
+    "Antrag",
+    "Radverkehrskonzept",
+    "Innenstadt"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 0,
+    "on": 0
+   }
+  },
+  {
+   "i": 4,
+   "query": "Protokoll TOP 4 Besetzung Gremium",
+   "terms": [
+    "Protokoll",
+    "Besetzung",
+    "Gremium"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 0,
+    "on": 0
+   }
+  },
+  {
+   "i": 5,
+   "query": "Bebauungsplan Satzungsbeschluss 611890",
+   "terms": [
+    "Bebauungsplan",
+    "Satzungsbeschluss",
+    "611890"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 0,
+    "on": 0
+   }
+  },
+  {
+   "i": 6,
+   "query": "Niederschrift Bäderausschuss öffentliche Sitzung",
+   "terms": [
+    "Niederschrift",
+    "Bäderausschuss",
+    "öffentliche",
+    "Sitzung"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 6,
+    "on": 6
+   }
+  },
+  {
+   "i": 7,
+   "query": "Beschlussvorlage Vergabe Schulhof",
+   "terms": [
+    "Beschlussvorlage",
+    "Vergabe",
+    "Schulhof"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 0,
+    "on": 0
+   }
+  },
+  {
+   "i": 8,
+   "query": "Anfrage Windkraftanlagen Standort",
+   "terms": [
+    "Anfrage",
+    "Windkraftanlagen",
+    "Standort"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 5,
+    "on": 5
+   }
+  },
+  {
+   "i": 9,
+   "query": "Protokoll Aufsichtsrat Gesellschafterbeschluss",
+   "terms": [
+    "Protokoll",
+    "Aufsichtsrat",
+    "Gesellschafterbeschluss"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 3,
+    "on": 3
+   }
+  },
+  {
+   "i": 10,
+   "query": "Beschluss Vorberatung Satzungsantrag Bebauungsplan",
+   "terms": [
+    "Beschluss",
+    "Vorberatung",
+    "Satzungsantrag",
+    "Bebauungsplan"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 0,
+    "on": 0
+   }
+  },
+  {
+   "i": 11,
+   "query": "Niederschrift Ortschaftsrat Grönland",
+   "terms": [
+    "Niederschrift",
+    "Ortschaftsrat",
+    "Grönland"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 0,
+    "on": 0
+   }
+  },
+  {
+   "i": 12,
+   "query": "Digitalstrategie",
+   "terms": [
+    "Digitalstrategie"
+   ],
+   "new_in_top10": [
+    "636459",
+    "647227",
+    "667225",
+    "645352"
+   ],
+   "lost_from_top10": [
+    "596973",
+    "620495",
+    "603803",
+    "615285"
+   ],
+   "allterms10": {}
+  },
+  {
+   "i": 13,
+   "query": "Kulturhauptstadt",
+   "terms": [
+    "Kulturhauptstadt"
+   ],
+   "new_in_top10": [
+    "504174",
+    "608243",
+    "627951",
+    "506639",
+    "509371",
+    "504430",
+    "43248",
+    "503119",
+    "144520",
+    "26243"
+   ],
+   "lost_from_top10": [
+    "635616",
+    "147032",
+    "639067",
+    "25784",
+    "615515",
+    "626974",
+    "647964",
+    "600470",
+    "594198",
+    "681999"
+   ],
+   "allterms10": {}
+  },
+  {
+   "i": 14,
+   "query": "Rathausplatz",
+   "terms": [
+    "Rathausplatz"
+   ],
+   "new_in_top10": [
+    "648864",
+    "587170",
+    "648867",
+    "655390",
+    "594025",
+    "594024",
+    "150639",
+    "1782",
+    "148947"
+   ],
+   "lost_from_top10": [
+    "609265",
+    "4934",
+    "148263",
+    "594984",
+    "602276",
+    "20996",
+    "594980",
+    "25799",
+    "149266"
+   ],
+   "allterms10": {}
+  },
+  {
+   "i": 15,
+   "query": "Jahresabschluss 2023",
+   "terms": [
+    "Jahresabschluss",
+    "2023"
+   ],
+   "new_in_top10": [
+    "663439",
+    "658442",
+    "663648",
+    "675670",
+    "670873",
+    "659946"
+   ],
+   "lost_from_top10": [
+    "654446",
+    "678802",
+    "610449",
+    "35188",
+    "8436",
+    "612615"
+   ],
+   "allterms10": {
+    "off": 6,
+    "on": 10
+   }
+  },
+  {
+   "i": 16,
+   "query": "Inklusionspreis",
+   "terms": [
+    "Inklusionspreis"
+   ],
+   "new_in_top10": [
+    "148192",
+    "586740",
+    "591441",
+    "638661",
+    "145374",
+    "146500",
+    "619697"
+   ],
+   "lost_from_top10": [
+    "622258",
+    "600208",
+    "606192",
+    "619752",
+    "636034",
+    "599986",
+    "602535"
+   ],
+   "allterms10": {}
+  },
+  {
+   "i": 17,
+   "query": "Linde",
+   "terms": [
+    "Linde"
+   ],
+   "new_in_top10": [
+    "595172",
+    "6198",
+    "676675",
+    "603519",
+    "585777",
+    "42512",
+    "589618",
+    "592544"
+   ],
+   "lost_from_top10": [
+    "634957",
+    "32817",
+    "634976",
+    "149899",
+    "633225",
+    "634975",
+    "24932",
+    "617093"
+   ],
+   "allterms10": {}
+  },
+  {
+   "i": 18,
+   "query": "Bebauungsplan",
+   "terms": [
+    "Bebauungsplan"
+   ],
+   "new_in_top10": [
+    "41627",
+    "38095",
+    "15034",
+    "13618",
+    "31265"
+   ],
+   "lost_from_top10": [
+    "1826",
+    "650276",
+    "670423",
+    "617758",
+    "147465"
+   ],
+   "allterms10": {}
+  },
+  {
+   "i": 19,
+   "query": "Vergaben",
+   "terms": [
+    "Vergaben"
+   ],
+   "new_in_top10": [
+    "639233",
+    "605011",
+    "588283",
+    "642787",
+    "605749",
+    "656540",
+    "604912"
+   ],
+   "lost_from_top10": [
+    "608249",
+    "145759",
+    "604964",
+    "649181",
+    "595048",
+    "623505",
+    "12773"
+   ],
+   "allterms10": {}
+  },
+  {
+   "i": 20,
+   "query": "wie steht die Stadt zur Erderwärmung",
+   "terms": [
+    "steht",
+    "Erderwärmung"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 0,
+    "on": 0
+   }
+  },
+  {
+   "i": 21,
+   "query": "was beschlossen zum barrierefreien Ausbau",
+   "terms": [
+    "beschlossen",
+    "barrierefreien",
+    "Ausbau"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 0,
+    "on": 0
+   }
+  },
+  {
+   "i": 22,
+   "query": "Fahrradparken am Bahnhof",
+   "terms": [
+    "Fahrradparken",
+    "Bahnhof"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 0,
+    "on": 0
+   }
+  },
+  {
+   "i": 23,
+   "query": "Schuldenstand der Stadt Karlsruhe",
+   "terms": [
+    "Schuldenstand"
+   ],
+   "new_in_top10": [
+    "664688",
+    "587038",
+    "84149",
+    "21349",
+    "34579",
+    "663439",
+    "658573",
+    "596319",
+    "643998"
+   ],
+   "lost_from_top10": [
+    "617008",
+    "604987",
+    "665078",
+    "675054",
+    "617005",
+    "664211",
+    "604140",
+    "675718",
+    "642787"
+   ],
+   "allterms10": {}
+  },
+  {
+   "i": 24,
+   "query": "Klimaschutzkonzept Fortschreibung",
+   "terms": [
+    "Klimaschutzkonzept",
+    "Fortschreibung"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 4,
+    "on": 4
+   }
+  },
+  {
+   "i": 25,
+   "query": "\"Öffentliche Auslegung\" Bebauungsplan",
+   "terms": [
+    "Öffentliche",
+    "Auslegung",
+    "Bebauungsplan"
+   ],
+   "new_in_top10": [
+    "641626",
+    "627772",
+    "648692",
+    "648695",
+    "645585",
+    "646624",
+    "654448",
+    "626212"
+   ],
+   "lost_from_top10": [
+    "148465",
+    "620219",
+    "620364",
+    "620811",
+    "622332",
+    "622387",
+    "623142",
+    "623284"
+   ],
+   "allterms10": {
+    "off": 9,
+    "on": 10
+   }
+  },
+  {
+   "i": 26,
+   "query": "Anfrage \"Bebauungsplan 611890\" Verfahren",
+   "terms": [
+    "Anfrage",
+    "Bebauungsplan",
+    "611890",
+    "Verfahren"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 0,
+    "on": 0
+   }
+  },
+  {
+   "i": 27,
+   "query": "Beschlussvorlage \"Aufsichtsrat\" Sitzung",
+   "terms": [
+    "Beschlussvorlage",
+    "Aufsichtsrat",
+    "Sitzung"
+   ],
+   "new_in_top10": [],
+   "lost_from_top10": [],
+   "allterms10": {
+    "off": 1,
+    "on": 1
+   }
+  }
+ ],
+ "summary": {
+  "adds_to_top10": 73,
+  "drops_from_top10": 73,
+  "allterms10_identifier_heavy": {
+   "off": 20.0,
+   "on": 20.0
+  },
+  "allterms10_paraphrase": {
+   "off": 10.0,
+   "on": 10.0
+  }
+ }
+}
