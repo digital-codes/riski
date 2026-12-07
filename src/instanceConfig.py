@@ -113,7 +113,9 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
         # within-signal strength (a cosine 0.35 chunk outranks a 0.47 one);
         # "rrf" = original rank-only reciprocal-rank fusion (kill switch)
         "fusion_mode": "scores",
-        "fusion_weights": {"lex": 1.5, "nv": 0.8, "vc": 1.2},
+        # change: add-bm25-hybrid-search — bm25 = german-config tsvector
+        # rank signal over File_chunks.text_pii (medium slot like nv)
+        "fusion_weights": {"lex": 1.5, "nv": 0.8, "vc": 1.2, "bm25": 0.8},
         # calibration anchors for score blending (see docs/search-weights.md):
         # lexical similarity below lex_floor scores 0, above 1.0 scores 1;
         # cosine distance vec_near -> 1.0, vec_far -> 0.0 (linear between)
@@ -121,9 +123,18 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
             # empirically calibrated on live queries (name-vector distances
             # cluster at 0.26–0.45; lexical matches meaningful above ~0.35)
             "lex_floor": 0.35, "vec_near": 0.20, "vec_far": 0.85,
+            # change: add-bm25-hybrid-search — ts_rank_cd spans on 7k-char
+            # chunks; initial anchors, recalibrate with the golden set
+            "bm25_floor": 0.02, "bm25_ceiling": 0.25,
         },
         # false falls back to plain RRF (all weights 1.0) — kill switch
         "weighted_fusion": True,
+        # change: add-bm25-hybrid-search — bm25-style term-rank signal over
+        # File_chunks.text_pii (generated tsvector + GIN). Default OFF:
+        # adoption is a measured operator decision (golden-set gate); env
+        # override RISKI_SEARCH__BM25_RECALL follows the standard overlay;
+        # RISKI_BM25_RECALL=0 hard-blocks regardless of config.
+        "bm25_recall": False,
         # rerank acceptance cutoff (files need rerank score >= cutoff)
         "rerank_cutoff": 0.8,
         # a lexically-matching File is kept when its rerank score is below

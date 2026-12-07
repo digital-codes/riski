@@ -18,8 +18,66 @@ How hybrid search weights its recall signals (change: `fix-hybrid-search-ranking
 | Quoted phrase | `lex` | ILIKE containment + `word_similarity` over quoted spans (`phrase_candidates`) | higher similarity = better |
 | Name vectors | `nv` | `{table}_name_vecs` pgvector cosine (`name_vector_candidates`) | lower distance = better |
 | Content vectors | `vc` | `contentEmbeddings` best chunk per file (`content_vector_candidates`) | lower distance = better |
+| Term rank | `bm25` | german-config tsvector rank over `File_chunks.text_pii` (`bm25_candidates`) | higher `ts_rank_cd` = better |
 
 Signals run per item table (Paper, File, AgendaItem, Meeting) in parallel and produce ranked candidate lists.
+
+## Content-vector oversampling and per-file collapse (`Vc`, change: content-chunking)
+
+Content vectors are CHUNK-granular: a file is represented by every
+`contentEmbeddings` row of its chunks (a file has ~1–70 chunk vectors),
+so raw nearest-neighbour order would return many rows of the same file.
+The vector signal therefore collapses per file:
+
+1. **Oversample the HNSW window**: `limit × 6` neighbours, floored at
+   300 and capped at 1000 rows; `hnsw.ef_search` is widened to the same
+   value for the scan (src/search/pgHybridSearch.py
+   `content_vector_candidates`).
+2. **Dedup in the application**, not SQL: `DISTINCT ON (oparlKey)` would
+   force an oparlKey-first sort the HNSW index cannot serve (measured
+   ~8.5 s vs ~0.02 s for the index-ordered scan). The app keeps the
+   per-file MINIMUM cosine distance and its `chunk_index`, then sorts
+   files by that best distance and truncates to `limit`.
+3. **One line per file** reaches the fusion — carrying the file's BEST
+   chunk as the collapse witness. Runner-up chunk hits of the same file
+   are intentionally dropped: they cannot widen the window, they only
+   confirm it. Legacy mode (chunk-memory disabled) queries only
+   `chunk_index = 0` head vectors, which is per-file by construction.
+
+Tuning knobs (all three interact): the oversample multiplier, the 300/1000
+floor/cap pair, and `ef_search`. A heavily multi-chunk file can occupy up
+to 70 window slots before dedup — the floor/ceiling pair exists so enough
+DISTINCT files survive dedup in the worst case. If recall at the tail of
+the fusion candidate list degrades for chunk-rich files, raise the
+oversample multiplier first, then `ef_search`.
+
+## Term-rank signal (`bm25`, change: add-bm25-hybrid-search)
+
+bm25-style ranking where trigram similarity saturates: a GENERATED
+`tsvector` column `text_tsv` over the PII-masked `File_chunks.text_pii`
+(`to_tsvector('german'::regconfig, …)`, GIN index) matched against
+`websearch_to_tsquery('german', …)` and scored with `ts_rank_cd`. Ranked
+order, not containment: unquoted multi-term queries discriminate
+all-terms matches from partial ones (websearch AND-semantics — partial
+matches are excluded entirely), German inflections collapse to stems
+(`Anträge` → `antrag`). File-only signal, chunk-grain with per-file
+collapse (best `ts_rank_cd` wins, tie → lowest `chunk_index`),
+provenance `bm25`/`bm25_chunk` on the fused candidates.
+
+- Quoted spans are EXCLUDED from the tsquery (the phrase arm owns them);
+  stop terms are stripped like the lexical signal; a parsed-empty query
+  produces no candidates and never a table-wide scan.
+- Calibration: `ts_rank_cd` normalized via `bm25_floor` (0.02) /
+  `bm25_ceiling` (0.25) into the same [0,1] blend scale as the other
+  signals; weights slot `bm25` (default 0.8, medium like `nv`).
+- Adoption gate + kill switch: `search.bm25_recall` (default **false**;
+  env overlay `RISKI_SEARCH__BM25_RECALL` > config file > defaults), plus
+  the conventional hard switch `RISKI_BM25_RECALL=0`.
+- Measured 2026-12-07 (golden set, `results/bm25_golden_set.md`):
+  identifier-heavy multi-term queries gain nothing in the fused top-10
+  (already covered by trigram names + phrase arm); single-entity queries
+  reorder strongly at weight 0.8. The gate therefore stays false until a
+  weight sweep or a labeled /ask set justifies enabling.
 
 ## Quoted-phrase recall (`search`/`ask` queries, change: quoted-phrase-search)
 

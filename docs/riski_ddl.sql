@@ -2,7 +2,7 @@
 -- PostgreSQL database dump
 --
 
-\restrict Bfk9F0roO9HmNnzWEvJxm6cSp6Hm32agF5wXgoz7YOmT5DnwNvkVmHsnhNkLWlI
+\restrict iub075clDqDFmMxK47GokeyUXOOsxiqdI7Nlg9MeyAFX4t7Q75n7MeYaaGryEbg
 
 -- Dumped from database version 18.6
 -- Dumped by pg_dump version 18.6
@@ -17,7 +17,7 @@ SELECT pg_catalog.set_config('search_path', '', false);
 SET check_function_bodies = false;
 SET xmloption = content;
 SET client_min_messages = warning;
-SET row_security = on;
+SET row_security = off;
 
 --
 -- Name: tag_retired; Type: SCHEMA; Schema: -; Owner: -
@@ -507,7 +507,8 @@ CREATE TABLE public."File_chunks" (
     char_start integer NOT NULL,
     char_end integer NOT NULL,
     text text NOT NULL,
-    text_pii text
+    text_pii text,
+    text_tsv tsvector GENERATED ALWAYS AS (to_tsvector('german'::regconfig, text_pii)) STORED
 );
 
 
@@ -3229,13 +3230,6 @@ CREATE INDEX idx_contentemb_hnsw ON public."contentEmbeddings" USING hnsw (value
 
 
 --
--- Name: idx_file_chunks_text_trgm; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX idx_file_chunks_text_trgm ON public."File_chunks" USING gin (text public.gin_trgm_ops);
-
-
---
 -- Name: idx_file_name_trgm; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3247,6 +3241,13 @@ CREATE INDEX idx_file_name_trgm ON public."File" USING gin (name public.gin_trgm
 --
 
 CREATE INDEX idx_file_paper_tgt_sid ON public."File__paper__Paper" USING btree ("tgtSid");
+
+
+--
+-- Name: idx_filechunks_text_tsv; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_filechunks_text_tsv ON public."File_chunks" USING gin (text_tsv);
 
 
 --
@@ -4649,5 +4650,5 @@ END);
 -- PostgreSQL database dump complete
 --
 
-\unrestrict Bfk9F0roO9HmNnzWEvJxm6cSp6Hm32agF5wXgoz7YOmT5DnwNvkVmHsnhNkLWlI
+\unrestrict iub075clDqDFmMxK47GokeyUXOOsxiqdI7Nlg9MeyAFX4t7Q75n7MeYaaGryEbg
 

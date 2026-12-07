@@ -56,13 +56,16 @@ search:
   # worked example and tuning guidance: docs/search-weights.md — it must
   # be updated in the same commit as any behavioural change to the
   # weights/recall fusion.
-  fusion_weights: {lex: 1.5, nv: 0.8, vc: 1.2}
+  fusion_weights: {lex: 1.5, nv: 0.8, vc: 1.2, bm25: 0.8}
   fusion_mode: "scores"           # scores = normalized score blending; rrf = rank-only (kill switch)
   fusion_score_calibration:       # anchors: lexical sim floor, cosine near/far bounds
     lex_floor: 0.35               # lexical sims below score 0
     vec_near: 0.20                # cosine d <= this -> norm 1.0
     vec_far: 0.85                 # cosine d >= this -> norm 0.0
+    bm25_floor: 0.02              # change: add-bm25-hybrid-search — ts_rank_cd anchors
+    bm25_ceiling: 0.25            #   (initial; recalibrate via results/bm25_golden_set.md)
   weighted_fusion: true           # false = plain RRF kill switch
+  bm25_recall: false              # term-rank signal OFF by default (adoption gate; RISKI_BM25_RECALL=0 hard kill)
   rerank_cutoff: 0.8              # rerank acceptance cutoff
   lexical_rerank_override: true   # keep lexically-matching Files even below rerank_cutoff
   per_signal: 100                 # recall depth per signal (was fixed 50)

@@ -456,6 +456,95 @@ def _chunk_recall_enabled() -> bool:
     }
 
 
+def _bm25_recall_enabled() -> bool:
+    """Kill switch + adoption gate for the term-rank signal (change:
+    add-bm25-hybrid-search). Default OFF — enabling is a measured operator
+    decision (golden-set gate, design D4). Resolution: config
+    ``search.bm25_recall`` (env overlay ``RISKI_SEARCH__BM25_RECALL`` > config
+    file > default false), additionally hard-blocked by the conventional
+    in-module kill switch ``RISKI_BM25_RECALL=0`` (same set of falsy values as
+    the other two signal switches) for instant rollback."""
+    if os.getenv("RISKI_BM25_RECALL", "").strip().lower() in {
+        "0", "false", "no", "off",
+    }:
+        return False
+    try:
+        from src.instanceConfig import section
+        return bool(section("search").get("bm25_recall", False))
+    except Exception:  # noqa: BLE001 - config failure keeps signal off
+        return False
+
+
+def bm25_candidates(
+    conn,
+    query: str,
+    tbl,
+    limit: int = DEFAULT_CANDIDATES_PER_SIGNAL,
+    extra_where: Optional[List] = None,
+    stop_terms: Optional[Sequence[str]] = None,
+) -> List[Tuple[str, float, Optional[int]]]:
+    """Term-rank candidates over stored chunk text (File only; change:
+    add-bm25-hybrid-search).
+
+    bm25-style ranking where trigram similarity saturates: a german-config
+    generated ``tsvector`` over the PII-masked ``File_chunks.text_pii``
+    matched against ``websearch_to_tsquery('german', …)`` and scored with
+    ``ts_rank_cd`` (term-frequency + IDF-style ranking with length
+    normalization). Unquoted multi-term queries get ranked discrimination
+    among all-terms vs partial matches — ranked order, not containment.
+
+    Query build: quoted spans are excluded (they are the phrase arm's job);
+    stop terms are stripped on the query side like the lexical signal. An
+    empty parsed query (pure stopwords/quotes) yields NO candidates and, in
+    particular, never a table-wide scan (spec scenario).
+
+    Chunk grain, one line per file (collapse mirrors the vector arm):
+    oversampled chunk matches, deduped per file keeping the BEST
+    ``ts_rank_cd`` (tie → lowest ``chunk_index``), then ranked and truncated
+    to ``limit``. Returns ``(oparlKey, ts_rank_cd, chunk_index)`` ordered by
+    descending rank; deterministic tie-break on ``oparlKey``."""
+    from src.search.queryPhrase import bare_query
+
+    text = _strip_terms_py(bare_query(query).lower(),
+                           list(load_stop_terms() if stop_terms is None
+                                else stop_terms))
+    if not text.strip():
+        return []
+    tsq = sa.func.websearch_to_tsquery("german", text.replace('"', " ").strip())
+    chunks = Table("File_chunks", MetaData(), autoload_with=conn)
+    rank = sa.func.ts_rank_cd(chunks.c.text_tsv, tsq).label("rank")
+    stmt = (
+        select(tbl.c.oparlKey, rank, chunks.c.chunk_index)
+        .select_from(tbl.join(chunks, chunks.c.file_sid == tbl.c.sid))
+        .where(chunks.c.text_tsv.op("@@")(tsq))
+    )
+    for f in extra_where or []:
+        stmt = stmt.where(f)
+    # oversample chunk matches so enough DISTINCT files survive the dedup
+    oversample = min(max(limit * 3, 150), 600)
+    stmt = (
+        stmt.order_by(sa.desc("rank"), sa.asc(tbl.c.oparlKey),
+                      sa.asc(chunks.c.chunk_index))
+        .limit(oversample)
+    )
+
+    best: Dict[str, Tuple[float, Optional[int]]] = {}
+    for oparl_key, rk, chunk_index in conn.execute(stmt):
+        cur = best.get(oparl_key)
+        # best-rank wins; ties keep the LOWEST chunk (explicit rule, not
+        # accidental input order)
+        if cur is None or rk > cur[0] or (rk == cur[0]
+                                          and chunk_index is not None
+                                          and (cur[1] is None
+                                               or chunk_index < cur[1])):
+            best[oparl_key] = (float(rk), chunk_index)
+    ranked = sorted(
+        best.items(),
+        key=lambda kv: (-kv[1][0], kv[0]),
+    )[:limit]
+    return [(k, r, c) for k, (r, c) in ranked]
+
+
 def content_vector_candidates(
     conn,
     query_embedding: Sequence[float],
@@ -527,7 +616,10 @@ def content_vector_candidates(
 # ----------------------------------------------------------------------
 # Fusion (task 4.3 + change: fix-hybrid-search-ranking score blending)
 # ----------------------------------------------------------------------
-DEFAULT_CALIBRATION = {"lex_floor": 0.4, "vec_near": 0.30, "vec_far": 0.90}
+DEFAULT_CALIBRATION = {
+    "lex_floor": 0.4, "vec_near": 0.30, "vec_far": 0.90,
+    "bm25_floor": 0.02, "bm25_ceiling": 0.25,  # change: add-bm25-hybrid-search
+}
 
 
 def _fusion_mode() -> str:
@@ -547,6 +639,8 @@ def _calibration() -> Dict[str, float]:
             "lex_floor": float(cfg.get("lex_floor", DEFAULT_CALIBRATION["lex_floor"])),
             "vec_near": float(cfg.get("vec_near", DEFAULT_CALIBRATION["vec_near"])),
             "vec_far": float(cfg.get("vec_far", DEFAULT_CALIBRATION["vec_far"])),
+            "bm25_floor": float(cfg.get("bm25_floor", DEFAULT_CALIBRATION["bm25_floor"])),
+            "bm25_ceiling": float(cfg.get("bm25_ceiling", DEFAULT_CALIBRATION["bm25_ceiling"])),
         }
     except Exception:  # noqa: BLE001
         return dict(DEFAULT_CALIBRATION)
@@ -562,6 +656,18 @@ def _norm_vec(distance: float, cal: Dict[str, float]) -> float:
     """Cosine distance → [0,1]: 1.0 at ≤ vec_near, 0.0 at ≥ vec_far."""
     near, far = cal["vec_near"], cal["vec_far"]
     return max(0.0, min(1.0, (far - distance) / (far - near)))
+
+
+def _norm_b25(rank: float, cal: Dict[str, float]) -> float:
+    """ts_rank_cd → [0,1]: 0 below bm25_floor, 1.0 at ≥ bm25_ceiling
+    (change: add-bm25-hybrid-search; spans on 7k-char chunks — anchors are
+    initial values, recalibrate with the golden set)."""
+    floor, ceiling = cal["bm25_floor"], cal["bm25_ceiling"]
+    if ceiling <= floor:
+        ceiling = floor + 0.01
+    return max(0.0, min(1.0, (rank - floor) / (ceiling - floor)))
+
+
 def rrf_fuse(
     ranked_lists: Sequence[Sequence[str]],
     k: int = RRF_K,
@@ -931,11 +1037,13 @@ def _run_all(tasks: List):
 
 
 def _search_weights() -> Optional[List[float]]:
-    """Configured fusion weights as ``[w_lex, w_nv, w_vc]`` (parallel to the
-    non-empty-list order in ``_table_recall``), or ``None`` (plain RRF) when
-    ``search.weighted_fusion`` is false. Values come from the instance
+    """Configured fusion weights as ``[w_lex, w_nv, w_vc, w_bm25]`` (parallel
+    to the non-empty-list order in ``_table_recall``), or ``None`` (plain RRF)
+    when ``search.weighted_fusion`` is false. Values come from the instance
     config ``search`` section (env ``RISKI_SEARCH__*`` > config file >
-    defaults) — see docs/search-weights.md."""
+    defaults) — see docs/search-weights.md. The bm25 slot (change:
+    add-bm25-hybrid-search) defaults to the medium weight also for legacy
+    config files that predate the key."""
     try:
         from src.instanceConfig import section
         cfg = section("search")
@@ -949,6 +1057,7 @@ def _search_weights() -> Optional[List[float]]:
             float(fw.get("lex", 1.5)),
             float(fw.get("nv", 1.2)),
             float(fw.get("vc", 1.0)),
+            float(fw.get("bm25", 0.8)),
         ]
     except (ValueError, TypeError):
         return None
@@ -957,6 +1066,7 @@ def _search_weights() -> Optional[List[float]]:
 def _table_recall(conn, table, query, nv_embedding, query_embedding,
                   per_signal, parsed, stop_terms,
                   use_lexical, use_name_vecs, use_content,
+                  use_bm25: bool = False,
                   phrases: Sequence[str] = ()):
     """Per-table recall task: own connection, filters, signals, fusion and
     provenance assembly. Returns (table, fused, required, lex, nv, vc,
@@ -1006,6 +1116,20 @@ def _table_recall(conn, table, query, nv_embedding, query_embedding,
             vc = [k for k, _d, _c in triples]
             vc_dist = {k: d for k, d, _c in triples}
             vc_chunk = {k: c for k, _d, c in triples if c}
+    # change: add-bm25-hybrid-search — term-rank signal over stored chunk
+    # text (File only, like the content vectors). Scores via ts_rank_cd
+    # calibrated into the same [0,1] blend scale as the other signals.
+    b25: List[str] = []
+    b25_rk: Dict[str, float] = {}
+    b25_chunk: Dict[str, Optional[int]] = {}
+    if use_bm25 and table == "File":
+        with timed_block(f"hybrid.bm25[{table}]"):
+            triples = bm25_candidates(
+                conn, query, tbl, per_signal, extra_where=extra,
+                stop_terms=stop_terms)
+            b25 = [k for k, _r, _c in triples]
+            b25_rk = {k: r for k, r, _c in triples}
+            b25_chunk = {k: c for k, _r, c in triples if c is not None}
 
     # Fusion: "scores" (change: fix-hybrid-search-ranking) — per-signal
     # absolute-normalized score blending weighted by the instance config
@@ -1014,7 +1138,7 @@ def _table_recall(conn, table, query, nv_embedding, query_embedding,
     base_weights = _search_weights()
     weighted = base_weights is not None
     if not weighted:
-        base_weights = (1.0, 1.0, 1.0)
+        base_weights = (1.0, 1.0, 1.0, 1.0)
     if _fusion_mode() == "scores":
         cal = _calibration()
         fused: Dict[str, float] = {}
@@ -1024,10 +1148,12 @@ def _table_recall(conn, table, query, nv_embedding, query_embedding,
             fused[k] = fused.get(k, 0.0) + base_weights[1] * _norm_vec(d, cal)
         for k, d in vc_dist.items():
             fused[k] = fused.get(k, 0.0) + base_weights[2] * _norm_vec(d, cal)
+        for k, r in b25_rk.items():
+            fused[k] = fused.get(k, 0.0) + base_weights[3] * _norm_b25(r, cal)
         fused = dict(sorted(fused.items(), key=lambda kv: (-kv[1], kv[0])))
     else:
         sig: List[Tuple[float, List[str]]] = []
-        for w, lst in zip(base_weights, (lex, nv, vc)):
+        for w, lst in zip(base_weights, (lex, nv, vc, b25)):
             if lst:
                 sig.append((w, lst))
         fused = rrf_fuse(
@@ -1035,7 +1161,8 @@ def _table_recall(conn, table, query, nv_embedding, query_embedding,
             weights=[w for w, _ in sig] if weighted else None)
     names = _names_for(conn, tbl, list(fused)[: per_signal * 2])
     return (table, fused, required, lex_sim, nv, vc, nv_dist, vc_dist,
-            vc_chunk, names, phrase_map, phrase_chunk_map)
+            vc_chunk, b25, b25_rk, b25_chunk, names, phrase_map,
+            phrase_chunk_map)
 
 
 @timed
@@ -1085,6 +1212,12 @@ def hybrid_candidates(
           signals=signals, filter_count=len(parsed or []))
     stop_terms = load_stop_terms()
     nv_embedding = query_embedding_stripped if query_embedding_stripped is not None else query_embedding
+    # change: add-bm25-hybrid-search — explicit signals entry wins; None
+    # falls back to the adoption gate (config search.bm25_recall, default
+    # OFF); the RISKI_BM25_RECALL=0 kill switch is checked inside the gate
+    use_bm25 = signals.get("bm25", None)
+    if use_bm25 is None:
+        use_bm25 = _bm25_recall_enabled()
     # change: quoted-phrase-search — quoted spans parse once here (tolerant:
     # stored/concatenated thread queries bypass re-validation) and ride the
     # lexical slot; the kill switch is checked inside phrase_candidates
@@ -1108,6 +1241,7 @@ def hybrid_candidates(
                     task_conn, table, query, nv_embedding, query_embedding,
                     per_signal, parsed, stop_terms,
                     use_lexical, use_name_vecs, use_content,
+                    use_bm25=use_bm25,
                     phrases=phrases,
                 )
         tasks.append((f"recall[{table}]", _task))
@@ -1118,7 +1252,7 @@ def hybrid_candidates(
         if result is None:
             continue  # task failed: that table contributes nothing
         (table, fused, required, lex_sim, nv, vc, nv_dist, vc_dist, vc_chunk,
-         names, phrase_map, phrase_chunk_map) = result
+         b25, b25_rk, b25_chunk, names, phrase_map, phrase_chunk_map) = result
         if required is not None:
             fused = {k: v for k, v in fused.items() if k in required}
         if not fused:
@@ -1130,6 +1264,7 @@ def hybrid_candidates(
         # the rerank override in search_stage (change: fix-hybrid-search-
         # ranking).
         lex_set, nv_set, vc_set = set(lex_sim), set(nv), set(vc)
+        b25_set = set(b25)
         for oparl_key, score in fused.items():
             signals_hit: Dict[str, Any] = {}
             if oparl_key in lex_set:
@@ -1149,6 +1284,13 @@ def hybrid_candidates(
                 chunk_index = vc_chunk.get(oparl_key)
                 if chunk_index:
                     signals_hit["content_chunk"] = int(chunk_index)
+            if oparl_key in b25_set:
+                # change: add-bm25-hybrid-search — term-rank provenance
+                # (best matching chunk; chunk_index 0 is real, use is-not-None)
+                signals_hit["bm25"] = round(b25_rk[oparl_key], 4)
+                chunk_index = b25_chunk.get(oparl_key)
+                if chunk_index is not None:
+                    signals_hit["bm25_chunk"] = int(chunk_index)
             if table == "File":
                 file_fused[oparl_key] = score
                 file_signals[oparl_key] = signals_hit

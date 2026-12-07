@@ -221,3 +221,103 @@
 - `document-teasers`/`kgTagSchema` stage docs still describe the retired
   local-tag seeding — cosmetic doc drift only (kgStatus.md pipeline
   block cleaned up 2026-12-03).
+
+## 13. pdf-layout file-type eval (2026-12-06) — dataset built, follow-ups open
+
+- **State**: feasibility run complete. 104-file stratified sample
+  (8 pools: papertype Antrag/Beschlussvorlage/Anfrage/ÄA/Informationsvorlage
+  + name-marker Niederschrift/Protokoll/Beschluss, non-Anlage,
+  md5(oparlKey)-deterministic, tools in `tmp/layout_eval/`,
+  `README.md` there documents the full pipeline). First-2-page PNGs
+  transcribed with IONOS `lightonai/LightOnOCR-2-1B` (183/183 pages ok,
+  11.5 min, ~0.53M tokens) + `Mistral-Small-24B-Instruct` type verdicts
+  (104 ok) + LLM-free regex signal table. Artifacts (incl. PII — internal
+  only, never git/public): `tmp/layout_eval/results/` +
+  `/users/agent02/riski/layout_eval/` on HiDrive (PDFs checksum-verified,
+  results synced 2026-12-06 16:50).
+- **Key finding**: minutes family layout-separable (Niederschrift 14/15,
+  Protokoll 15/15 label agreement, layout_form 'minutes' 30/30);
+  DB labels are paper-typed and diverge from file-level layout in ~1/3 of
+  the sample (per-TOP protocol excerpts typed 'Antrag', Anlagen/Anfrage/
+  Stellungnahme files inside Beschlussvorlage packets, 'Beschluss'-named
+  files = 10/12 Vorlage packets). 43 flagged suspects in
+  `results/mislabeled_suspects.csv`; report:
+  `results/layout_eval_report.md`.
+- **Open (operator decision)**: (a) scale/confirm on a larger sample or the
+  full pool (est. full corpus first-2-pages ≈ 100k pages ≈ 2.3 h vision at
+  observed 4.3 s/page + classification pass); (b) decide whether to add a
+  layout-based FILE-type column (e.g. `File.filetype_layout`) or correct
+  the kgIdentify name rules with the per-TOP excerpt/packet semantics;
+  (c) 'Stellungnahme zum Antrag' surfaced as a separate file type worth a
+  class of its own.
+- **Operator semantics confirmed 2026-12-06**: Beschlussvorlage* (plural +
+  any spelling) = PROPOSAL, never a decision. Decision detection must
+  anchor on decision-block layout or the link tables (Wortlaut series),
+  never on the name stem; corpus spells the stem only in plain 'ss' ASCII
+  (0 umlaut/old-orthography variants, verified).
+- **Round 2 2026-12-06 (disjoint n=105, +link-based 'BeschlussLink'
+  pool)**: minutes-family agreement stable across independent samples
+  (Niederschrift/Protokoll 30/30 per round); proposal-family exact-match
+  agreement consistently low (Antrag 0.28/0.33, Beschluss 0.17/0.12,
+  Beschlussvorlage 0.28/0.13) — stable, not noise; 'BeschlussLink' decision
+  records layout='minutes' 9/13 — first-2-page layout does NOT separate
+  decision records from minutes (they are per-TOP excerpts; the decision
+  text sits later); ÄA exact-match fragile 0.75→0.25 ('Ergänzungsantrag'
+  variant guesses + shared Vorlage form header). Combined n=209.
+  Artifacts: `tmp/layout_eval/r2/` + HiDrive `results_round2/`
+  (checksum-verified); comparison: `compare_rounds.md`. Chain note:
+  `AgendaItem__consultation__Consultation` link table is EMPTY — the
+  AgendaItem FK columns `consultationSid`/`meetingSid` are the live route.
+- **Round 3 / model comparison 2026-12-06 (LightOnOCR-3-1B grounding,
+  HF Jobs)**: same 209 docs via 4 parallel a10g-small jobs (362 pages,
+  0 failures, ~$3; prompt `grounding`; fine-grained token needs
+  job.write + bucket scopes). Textual fidelity == v2; new structural
+  signals (135 table blocks, 130 logo/stamp regions); classification
+  verdicts 90% identical — the bottleneck is label semantics, not OCR.
+- **Round 4 2026-12-06 (three-way model comparison + storage analysis)**:
+  Qwen3-VL-30B-A3B via deepinfra (EMB_KEY) outputs STRICT-JSON layout
+  feature vectors directly (362/362 ok, 7.6 min, ~1.3 s/page wall, 4
+  workers); deterministic rule layer over v3 grounding
+  (`derive_rules.py` → `layout_features_rules.csv`); comparison in
+  `v3/results/results_v4_model_comparison.md`. Storage pattern:
+  `results_pdf_storage.json` — 390-file sample: median 2 pages/158 KB;
+  66% of files 1-2 pages; 8% >12 pages carrying 43% of the 24.7 GB
+  ko_pdf bulk; all sampled files have chunk-store markdown. Storage
+  feature set & PDF archive proposal: **`improvements/layout/layout-pattern-storage-proposal.md`**
+  (change id `add-file-layout-storage`; implementation spec, tasks,
+  acceptance criteria); evidence in `improvements/layout/layout-grounding-proposal.md`.
+  OPEN OPERATOR DECISIONS (additions): adopt File.layout feature vector +
+  backfill path; deep-OCR pass for >12-page docs; cold-storage tier
+  policy (archive vs delete) — see the storage proposal §7.
+- **Protocol chunk coverage (research 2026-12-06, not implemented)**:
+  one-chunk-per-agenda-item does NOT exist today — `chunk_markdown`
+  (target 7000 chars) merges 2–5 agenda items per chunk; agenda markup
+  varies (plain `TOP n:` lines, `# TOP` headings, `## n.` numbered
+  sections, TOC compression, no marker). Research + design in
+  **`improvements/protocol-top-segments/RESEARCH.md`** (ground truth =
+  meeting→AgendaItem FK list; `File_agenda_segments` offsets design;
+  iterative page extension for the 8% truncated protocols; validation
+  vs agenda count; open decisions: table vs JSONB, scope
+  (1,912 MultiResult files first?), segment-then-complete vs reverse).
+- **RAG hallucination hardening (research 2026-12-06)**: assessed
+  FareedKhan-dev/rag-zero-hallucinations against our corpus —
+  transferable: claim-level verification + calibrated abstention
+  (targets the keyless-serving residual in docs/ai-transparency.md),
+  multi-hop question decomposition adapted after the query rewrite;
+  later: context prefixes (needs agenda segmentation). Write-up:
+  **`improvements/rag-verification/RESEARCH-rag-zero-hallucinations.md`**.
+- **BM25 signal — IMPLEMENTED, default OFF** (change
+  `add-bm25-hybrid-search`, applied 2026-12-07): generated `text_tsv`
+  tsvector + GIN on `File_chunks` (migration
+  `scripts/bm25_tsv_migrate.py`, 96,087 chunks, 79 s), fourth fusion
+  signal `bm25` in `src/search/pgHybridSearch.py`, kill switches
+  (`search.bm25_recall` default false / `RISKI_BM25_RECALL=0`).
+  Golden-set gate says **stay off for now** — identifier-heavy queries
+  gain nothing in the fused top-10 (trigram+phrase already cover),
+  single-entity queries reorder strongly at weight 0.8 — details +
+  acceptance thresholds in **`results/bm25_golden_set.md`**. Leftovers:
+  labeled /ask golden set (queries are POSTed, not logged with text),
+  weight sweep for single-entity queries, recalibrate
+  `bm25_floor`/`bm25_ceiling` after a weight choice; ParadeDB
+  `pg_search` remains the escalation only if `ts_rank_cd` proves
+  insufficient.

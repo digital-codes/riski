@@ -115,7 +115,7 @@ class TestSearchWeightsConfig:
         self._clear()
         from src.search.pgHybridSearch import _search_weights
         w = _search_weights()
-        assert w == [1.5, 0.8, 1.2]  # live-tuned defaults (design, extension B)
+        assert w == [1.5, 0.8, 1.2, 0.8]  # live-tuned defaults + bm25 slot
 
     def test_env_override_wins(self, monkeypatch):
         monkeypatch.setenv("RISKI_SEARCH__FUSION_WEIGHTS__LEX", "2.25")
@@ -477,9 +477,10 @@ class TestQuotedPhraseWiring:
             captured.setdefault("tables", []).append(table)
             if table == "File":
                 return (table, {"K1": 1.5}, None,
-                        {"K1": 0.9}, [], [], {}, {}, {}, {}, phrase_map,
-                        chunk_map or {})
-            return (table, {}, None, {}, [], [], {}, {}, {}, {}, {}, {})
+                        {"K1": 0.9}, [], [], {}, {}, {}, [], {}, {}, {},
+                        phrase_map, chunk_map or {})
+            return (table, {}, None, {}, [], [], {}, {}, {}, [], {}, {},
+                    {}, {}, {})
 
         class _FakeEngine:
             def connect(self):
@@ -616,3 +617,324 @@ class TestPhraseChunkArm:
                                    date=_dt.datetime(2026, 1, 1),
                                    chunk_index=0)])
         assert rows[0][4] == 0
+
+
+# ---------------------------------------------------------------------------
+# Term-rank signal (change: add-bm25-hybrid-search)
+# ---------------------------------------------------------------------------
+class TestBm25RecallConfig:
+    """Adoption gate + hard kill switch + weight/calibration plumbing."""
+
+    @pytest.fixture(autouse=True)
+    def _env_isolation(self, monkeypatch):
+        # fixture guard: enumerate every env knob the module + config read;
+        # config resolution is lru-cached -> clear after every mutation
+        from src.instanceConfig import clear_cache
+
+        monkeypatch.delenv("RISKI_BM25_RECALL", raising=False)
+        monkeypatch.delenv("RISKI_SEARCH__BM25_RECALL", raising=False)
+        monkeypatch.delenv("RISKI_SEARCH__WEIGHTED_FUSION", raising=False)
+        monkeypatch.delenv("RISKI_INSTANCE_CONFIG", raising=False)
+        clear_cache()
+        yield
+        clear_cache()
+
+    def test_default_gate_is_off(self):
+        from src.instanceConfig import section
+        from src.search.pgHybridSearch import _bm25_recall_enabled
+
+        assert section("search").get("bm25_recall", False) is False
+        assert _bm25_recall_enabled() is False
+
+    def test_env_overlay_enables(self, monkeypatch):
+        from src.instanceConfig import section
+        from src.search.pgHybridSearch import _bm25_recall_enabled
+
+        monkeypatch.setenv("RISKI_SEARCH__BM25_RECALL", "true")
+        assert section("search").get("bm25_recall") is True
+        assert _bm25_recall_enabled() is True
+
+    def test_hard_kill_switch_wins(self, monkeypatch):
+        from src.search.pgHybridSearch import _bm25_recall_enabled
+
+        monkeypatch.setenv("RISKI_SEARCH__BM25_RECALL", "true")
+        monkeypatch.setenv("RISKI_BM25_RECALL", "0")
+        assert _bm25_recall_enabled() is False
+
+    def test_weights_carry_bm25_slot(self):
+        from src.search.pgHybridSearch import _search_weights
+
+        weights = _search_weights()
+        assert isinstance(weights, list) and len(weights) == 4
+        assert weights[3] == 0.8  # medium slot default
+
+    def test_norm_b25_bounds_and_degenerate(self):
+        from src.search.pgHybridSearch import _norm_b25
+
+        cal = {"bm25_floor": 0.02, "bm25_ceiling": 0.25}
+        assert _norm_b25(0.02, cal) == 0.0
+        assert _norm_b25(0.25, cal) == 1.0
+        assert _norm_b25(0.50, cal) == 1.0    # clamped above ceiling
+        assert _norm_b25(0.00, cal) == 0.0    # clamped below floor
+        assert 0.0 < _norm_b25(0.10, cal) < 1.0
+        # degenerate ceiling (<= floor) must not divide by zero
+        assert _norm_b25(0.99, {"bm25_floor": 0.9, "bm25_ceiling": 0.9}) == 1.0
+
+
+class TestBm25QueryShape:
+    """Compiled-SQL shape + guards on a captured connector; the modules
+    ``Table`` factory is stubbed so no reflection is attempted."""
+
+    def _run(self, monkeypatch, query, results=None, extra_where=None,
+             stop_terms=None):
+        import src.search.pgHybridSearch as h
+        from sqlalchemy import Column, Integer, MetaData, Table, Text
+        import sqlalchemy as sa
+
+        chunks = Table("File_chunks", MetaData(),
+                       Column("file_sid", Integer),
+                       Column("chunk_index", Integer),
+                       Column("text_tsv", Text))
+        file_tbl = Table("File", MetaData(),
+                         Column("oparlKey", sa.String),
+                         Column("sid", Integer))
+
+        real_table = h.Table
+
+        def table_factory(name, *a, **kw):
+            return chunks if name == "File_chunks" else real_table(name, *a, **kw) \
+                if name != "File" else file_tbl
+
+        monkeypatch.setattr(h, "Table", table_factory)
+        conn = FakeConn(results=[results or []])
+        rows = h.bm25_candidates(conn, query, file_tbl, 10,
+                                 extra_where=extra_where,
+                                 stop_terms=stop_terms or [])
+        return rows, conn
+
+    def test_stop_word_only_query_runs_no_statement(self, monkeypatch):
+        rows, conn = self._run(monkeypatch, "Karlsruhe",
+                               stop_terms=["Karlsruhe", "Stadt"])
+        assert rows == []
+        assert conn.statements == []
+
+    def test_statement_shape(self, monkeypatch):
+        rows, conn = self._run(monkeypatch, "Bebauungsplan Satzung",
+                               results=[("9", 0.5, 2)])
+        assert rows == [("9", 0.5, 2)]
+        comp = conn.statements[0].compile()
+        compiled = str(comp).lower()
+        assert "websearch_to_tsquery" in compiled
+        assert "ts_rank_cd" in compiled
+        assert "@@" in compiled
+        assert "text_tsv" in compiled
+        assert "file_chunks" in compiled
+        assert "file_sid" in compiled
+        # regconfig + query text arrive as bound params
+        params = str(dict(comp.params or {}))
+        assert "german" in params
+        assert "bebauungsplan satzung" in params
+
+    def test_extra_where_threads_through(self, monkeypatch):
+        import sqlalchemy as sa
+
+        rows, conn = self._run(
+            monkeypatch, "Bebauungsplan Satzung",
+            results=[("7", 0.1, 0)],
+            extra_where=[sa.literal_column("1=1")],
+            stop_terms=[])
+        assert rows == [("7", 0.1, 0)]
+        compiled = str(conn.statements[0].compile()).lower()
+        assert "1=1" in compiled
+
+    def test_best_rank_wins_per_file_tie_lowest_chunk(self, monkeypatch):
+        rows, _conn = self._run(
+            monkeypatch, "Bebauungsplan Satzung",
+            results=[
+                # (oparlKey, rank, chunk_index) — order as sent by SQL
+                ("8", 0.10, 3),
+                ("8", 0.20, 1),   # better rank, same file -> wins
+                ("8", 0.20, 0),   # tie on rank, LOWER chunk -> wins
+                ("5", 0.30, 0),   # top overall stays first
+                ("8", 0.15, 5),   # worse duplicates collapse away
+            ],
+            stop_terms=[])
+        assert [r[0] for r in rows] == ["5", "8"]
+        best8 = next(r for r in rows if r[0] == "8")
+        assert best8[1] == 0.20 and best8[2] == 0  # tie -> lowest chunk
+
+
+class TestBm25Wiring:
+    """hybrid_candidates threads the gate into _table_recall and merges
+    bm25 provenance per candidate (stubbed recall, mirrors phrase wiring)."""
+
+    @pytest.fixture(autouse=True)
+    def _env_isolation(self, monkeypatch):
+        from src.instanceConfig import clear_cache
+
+        monkeypatch.delenv("RISKI_BM25_RECALL", raising=False)
+        monkeypatch.delenv("RISKI_SEARCH__BM25_RECALL", raising=False)
+        monkeypatch.delenv("RISKI_INSTANCE_CONFIG", raising=False)
+        clear_cache()
+        yield
+        clear_cache()
+
+    def _run_hybrid(self, query, b25_rk, monkeypatch, b25_chunk=None,
+                    signals=None):
+        import src.search.pgHybridSearch as h
+
+        captured = {}
+
+        def fake_recall(conn, table, *a, **kw):
+            captured["use_bm25"] = kw.get("use_bm25")
+            captured.setdefault("tables", []).append(table)
+            if table == "File":
+                return (table, {"K1": 1.5}, None,
+                        {"K1": 0.9}, [], [], {}, {}, {}, list(b25_rk),
+                        b25_rk, b25_chunk or {}, {}, {}, {})
+            return (table, {}, None, {}, [], [], {}, {}, {}, [], {}, {},
+                    {}, {}, {})
+
+        class _FakeEngine:
+            def connect(self):
+                import contextlib
+
+                return contextlib.nullcontext(None)
+
+        class _FakeConn(FakeConn):
+            @property
+            def engine(self):
+                return _FakeEngine()
+
+        monkeypatch.setattr(h, "_table_recall", fake_recall)
+        out = h.hybrid_candidates(_FakeConn(), query, [0.01] * 1024, top_k=5,
+                                  signals=signals or {"lexical": True,
+                                                      "name_vectors": False,
+                                                      "content_vectors": False})
+        return out, captured
+
+    def test_gate_off_by_default(self, monkeypatch):
+        _out, captured = self._run_hybrid("Bebauungsplan Satzung", {},
+                                          monkeypatch)
+        assert captured["use_bm25"] is False
+
+    def test_explicit_signal_true_wins_over_gate(self, monkeypatch):
+        from src.instanceConfig import clear_cache
+
+        clear_cache()
+        _out, captured = self._run_hybrid(
+            "Bebauungsplan Satzung", {}, monkeypatch,
+            signals={"lexical": True, "name_vectors": False,
+                     "content_vectors": False, "bm25": True})
+        assert captured["use_bm25"] is True
+
+    def test_explicit_signal_false_wins_over_gate(self, monkeypatch):
+        from src.instanceConfig import clear_cache
+
+        monkeypatch.setenv("RISKI_SEARCH__BM25_RECALL", "true")
+        clear_cache()
+        _out, captured = self._run_hybrid(
+            "Bebauungsplan Satzung", {}, monkeypatch,
+            signals={"lexical": True, "name_vectors": False,
+                     "content_vectors": False, "bm25": False})
+        assert captured["use_bm25"] is False
+
+    def test_bm25_provenance_merges_into_signals(self, monkeypatch):
+        from src.instanceConfig import clear_cache
+
+        clear_cache()
+        out, _captured = self._run_hybrid(
+            "Bebauungsplan Satzung", {"K1": 0.3},
+            monkeypatch, b25_chunk={"K1": 4},
+            signals={"lexical": True, "name_vectors": False,
+                     "content_vectors": False, "bm25": True})
+        ent = [m for m in out["matched_entities"] if m["id"] == "File_K1"]
+        assert ent, "File candidate present"
+        sig = ent[0]["signals"]
+        assert sig["bm25"] == 0.3
+        assert sig["bm25_chunk"] == 4
+
+
+class TestBm25LiveRecall:
+    """Live read-only tests (real DB, no embedding API): AND-semantics,
+    provenance, latency guard. Skipped when the tsvector column is absent
+    (pre-migration DB)."""
+
+    @pytest.fixture(scope="class")
+    def conn(self):
+        from sqlalchemy import text as _text
+
+        from src.db import get_engine
+
+        engine = get_engine()
+        with engine.connect() as c:
+            col = c.execute(_text(
+                "SELECT 1 FROM information_schema.columns "
+                "WHERE table_name='File_chunks' AND column_name='text_tsv'"
+            )).fetchone()
+            if not col:
+                pytest.skip("text_tsv column absent — run "
+                            "scripts/bm25_tsv_migrate.py first")
+            yield c
+
+    def test_multi_term_query_returns_provenance(self, conn):
+        from src.search.pgHybridSearch import hybrid_candidates
+
+        hyb = hybrid_candidates(
+            conn, "Ortschaftsrat Niederschrift Grötzingen 2024",
+            [0.01] * 1024, top_k=20,
+            signals={"lexical": True, "name_vectors": True,
+                     "content_vectors": True, "bm25": True})
+        hits = [c for c in hyb["file_candidates"]
+                if c["signals"].get("bm25") is not None]
+        assert hits, "expected bm25 provenance on at least one candidate"
+        for c in hits:
+            assert isinstance(c["signals"]["bm25"], float)
+            assert "bm25_chunk" in c["signals"]
+
+    def test_disabled_signal_leaves_no_provenance(self, conn):
+        from src.search.pgHybridSearch import hybrid_candidates
+
+        hyb = hybrid_candidates(
+            conn, "Ortschaftsrat Niederschrift Grötzingen 2024",
+            [0.01] * 1024, top_k=20,
+            signals={"lexical": True, "name_vectors": True,
+                     "content_vectors": True, "bm25": False})
+        assert not [c for c in hyb["file_candidates"]
+                    if "bm25" in c["signals"]]
+
+    def test_all_terms_match_beats_absence(self, conn):
+        # AND semantics: every returned candidate's file text contains
+        # BOTH terms; partial matches are excluded entirely (spec scenario
+        # satisfied via exclusion).
+        from sqlalchemy import text as _text
+
+        from src.search.pgHybridSearch import bm25_candidates
+
+        from sqlalchemy import MetaData, Table
+
+        tbl = Table("File", MetaData(), autoload_with=conn)
+        rows = bm25_candidates(conn, "Bebauungsplan Satzung", tbl, 5)
+        assert len(rows) >= 2
+        for key, _r, _c in rows:
+            hit = conn.execute(_text(
+                'SELECT count(*) FROM "File_chunks" c '
+                'JOIN "File" f ON c."file_sid" = f.sid '
+                'WHERE f."oparlKey" = :k '
+                "AND c.text_pii ILIKE '%bebauungsplan%' "
+                "AND c.text_pii ILIKE '%satzung%' LIMIT 1"), {"k": key}
+            ).scalar()
+            assert hit, f"file {key} lacks a both-terms chunk"
+
+    def test_candidate_latency_is_index_backed(self, conn):
+        import time as _time
+
+        from src.search.pgHybridSearch import bm25_candidates
+
+        from sqlalchemy import MetaData, Table
+
+        tbl = Table("File", MetaData(), autoload_with=conn)
+        t0 = _time.time()
+        bm25_candidates(conn, "Bebauungsplan öffentliche Auslegung Satzung",
+                        tbl, 100)
+        assert _time.time() - t0 < 2.0, "per_signal=100 must stay index-backed"
