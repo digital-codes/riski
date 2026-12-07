@@ -325,6 +325,9 @@
    labeled /ask golden set (queries are POSTed, not logged with text;
    labels attach to the tracked input `data/eval/bm25_golden_queries.json`),
    weight sweep for single-entity queries, recalibrate
-  `bm25_floor`/`bm25_ceiling` after a weight choice; ParadeDB
-  `pg_search` remains the escalation only if `ts_rank_cd` proves
-  insufficient.
+   `bm25_floor`/`bm25_ceiling` after a weight choice; ParadeDB
+   `pg_search` remains the escalation only if `ts_rank_cd` proves
+   insufficient. Story-topic A/B (41 `stories/` headlines vs kg_groundings
+   evidence recall, 2026-12-07, `results/bm25_stories_report.md` on disc):
+   top-10 identical on 40/41 topics, recall unchanged — AND-matching
+   empties on the 5.7-term-average topic class; confirms the OFF gate.

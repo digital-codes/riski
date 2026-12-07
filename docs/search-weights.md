@@ -81,6 +81,22 @@ provenance `bm25`/`bm25_chunk` on the fused candidates.
   reorder strongly at weight 0.8. The gate therefore stays false until a
   weight sweep or a labeled /ask set justifies enabling.
 
+### Query classes — where the signal can and cannot help (measured)
+
+| query class | measured effect | why |
+|---|---|---|
+| identifier probes (rare tokens present in `File.name`) | **+0** fused top-10 (12/12 queries) | trigram names + phrase arm already cover; bm25 candidates rank behind the top-10 |
+| single rare entity terms | full top-10 reorder at weight 0.8 | chunk-text-heavy ordering displaces name-first ordering; gain plausible but unproven — needs labels + a 0.4–0.6 weight sweep |
+| long conjunctive topic queries (≥6 substantive terms) | **inert** — top-10 identical on 40/41 real story topics | websearch AND-match needs ONE chunk containing ALL terms; story topics average 5.7 terms (29/41 have ≥6) and no chunk does (`allterms@10` = 0 in both arms), so the bm25 candidate stream is effectively empty |
+| quoted-phrase queries | no independent contribution | the phrase arm owns the quoted span; bm25 scores only the unquoted remainder |
+| 2–4 co-occurring **body-text** terms absent from `File.name` | possible profit — the one class bm25 uniquely addresses (law/techn. vocabulary, project names: invisible to the name signals, vectors risk near-misses) | per-chunk `ts_rank_cd` targets the densest passage; viable AND-match only in this term-count band |
+
+Evidence: `docs/bm25-golden-set.md` (28-query golden set) and the
+story-topic A/B on 41 `stories/` headlines with `kg_groundings`
+evidence-recall (`results/bm25_stories_report.md`, on disc in gitignored
+`results/`). Whether /ask traffic actually contains the last class is
+exactly what the registered labeled-/ask-set leftover must answer.
+
 ## Quoted-phrase recall (`search`/`ask` queries, change: quoted-phrase-search)
 
 A quoted span in the user query ("die Anstoß") is searched as one exact

@@ -5,6 +5,11 @@ docs/*pdf
 generated
 output
 
+# some pdfs in root directory
+API.pdf
+AGENTS.pdf
+
+
 # ---> Python
 # Byte-compiled / optimized / DLL files
 __pycache__/
