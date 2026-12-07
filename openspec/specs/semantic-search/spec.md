@@ -201,6 +201,14 @@ dropped, fused ordering SHALL stand.
 - **WHEN** one signal returns no candidates
 - **THEN** fusion completes with the remaining signals
 
+#### Scenario: Disabled term-rank signal leaves fusion untouched
+- **WHEN** the content-text term-rank signal is disabled (`search.bm25_recall: false` or env kill switch)
+- **THEN** fusion runs over the pre-existing signals only and produces the same ordering as before the signal existed
+
+#### Scenario: Enabled term-rank signal participates like any signal
+- **WHEN** the term-rank signal is enabled and returns fewer candidates than its configured `per_signal` budget
+- **THEN** its candidates enter weighted fusion (or RRF) under the signal key `bm25` with the instance-configured weight, and a missing `per_signal` entry for it changes nothing
+
 ### Requirement: Recall depth and rerank window
 Search SHALL produce `per_signal` candidates per signal (instance-config
 `search.per_signal`, default 100) and expose up to `max(top_k,
@@ -311,3 +319,39 @@ remote embedding call. Document-content embeddings SHALL NOT be cached
 #### Scenario: Different texts still reach the remote client
 - **WHEN** distinct query texts are embedded
 - **THEN** each is fetched from the remote endpoint normally
+
+### Requirement: Content-text term-rank signal
+
+Search SHALL offer a bm25-style term-rank signal over STORED CHUNK TEXT
+of files, driven by a german-configured full-text match on the PII-masked
+chunk mirror, ranked by a term-frequency/IDF-style rank function with
+length normalization, and collapsed to one candidate per file carrying
+the best chunk as witness.
+
+#### Scenario: All-terms match outranks partial match
+- **WHEN** an unquoted query contains several substantive terms and one file's chunk matches all of them while another matches only a subset
+- **THEN** the all-terms file ranks above the partial file within the signal's candidate list
+
+#### Scenario: No substantive terms yields no candidates
+- **WHEN** the parsed query has no substantive terms for a full-text match (only quoted spans handled elsewhere, or pure stopwords)
+- **THEN** the signal returns no candidates and fusion completes without it
+
+#### Scenario: Masked mirror is the only text source
+- **WHEN** the signal indexes or queries chunk text
+- **THEN** it reads exclusively the PII-masked mirror column and never raw chunk text
+
+#### Scenario: Write-time parity with chunk updates
+- **WHEN** chunks are (re)stored for a file
+- **THEN** the term-rank index is current for that file's chunks within the same update pass, without a separate manual rebuild
+
+#### Scenario: Kill switch disables the signal
+- **WHEN** the instance config disables the signal (`search.bm25_recall: false`, env override supported)
+- **THEN** no term-rank candidates are produced and no related latency is spent on any search path
+
+#### Scenario: Index-backed candidate latency
+- **WHEN** the signal runs with its GIN index present on the full-text column
+- **THEN** candidate retrieval stays comparable to the other signals (no sequential scan of the chunk table in the search path)
+
+#### Scenario: Per-file collapse with best witness
+- **WHEN** multiple chunks of the same file match the query terms
+- **THEN** the signal returns one candidate per file scored by its best-matching chunk and carries the chunk reference as provenance
