@@ -63,7 +63,7 @@ search:
     vec_near: 0.20                # cosine d <= this -> norm 1.0
     vec_far: 0.85                 # cosine d >= this -> norm 0.0
     bm25_floor: 0.02              # change: add-bm25-hybrid-search — ts_rank_cd anchors
-    bm25_ceiling: 0.25            #   (initial; recalibrate via results/bm25_golden_set.md)
+    bm25_ceiling: 0.25            #   (initial; recalibrate via docs/bm25-golden-set.md)
   weighted_fusion: true           # false = plain RRF kill switch
   bm25_recall: false              # term-rank signal OFF by default (adoption gate; RISKI_BM25_RECALL=0 hard kill)
   rerank_cutoff: 0.8              # rerank acceptance cutoff

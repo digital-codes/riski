@@ -73,7 +73,9 @@ provenance `bm25`/`bm25_chunk` on the fused candidates.
 - Adoption gate + kill switch: `search.bm25_recall` (default **false**;
   env overlay `RISKI_SEARCH__BM25_RECALL` > config file > defaults), plus
   the conventional hard switch `RISKI_BM25_RECALL=0`.
-- Measured 2026-12-07 (golden set, `results/bm25_golden_set.md`):
+- Measured 2026-12-07 (golden set, `docs/bm25-golden-set.md`; tracked
+  query input in `data/eval/bm25_golden_queries.json`, raw run artifacts
+  on disc under gitignored `results/` only):
   identifier-heavy multi-term queries gain nothing in the fused top-10
   (already covered by trigram names + phrase arm); single-entity queries
   reorder strongly at weight 0.8. The gate therefore stays false until a

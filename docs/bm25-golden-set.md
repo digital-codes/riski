@@ -1,7 +1,10 @@
 # Golden-set evaluation — bm25 signal (task 4.1, design D4)
 
 - date 2026-12-07 · harness `tmp/bm25_eval/eval_bm25.py` (deterministic
-  query order) · raw artifacts `results/bm25_golden_set.json`
+  query order; tracked query input
+  `data/eval/bm25_golden_queries.json`) · raw artifacts
+  `results/bm25_golden_set.json` (kept on disc only — `results/` is
+  gitignored; PII-adjacent corpus keys inside)
 - 36→28-query set (after removing unmatchable identifier probes when
   collecting the summary; per-query rows include every class), three
   classes: identifier-heavy multi-term (12), entity (8), paraphrase (5),

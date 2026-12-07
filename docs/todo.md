@@ -306,18 +306,25 @@
   multi-hop question decomposition adapted after the query rewrite;
   later: context prefixes (needs agenda segmentation). Write-up:
   **`improvements/rag-verification/RESEARCH-rag-zero-hallucinations.md`**.
-- **BM25 signal — IMPLEMENTED, default OFF** (change
-  `add-bm25-hybrid-search`, applied 2026-12-07): generated `text_tsv`
+- **BM25 signal — IMPLEMENTED, default OFF; change archived 2026-12-07**
+  (change `add-bm25-hybrid-search` →
+  `openspec/changes/archive/2026-12-07-add-bm25-hybrid-search/`,
+  12/12 tasks, `semantic-search` delta synced to the main spec):
+  generated `text_tsv`
   tsvector + GIN on `File_chunks` (migration
   `scripts/bm25_tsv_migrate.py`, 96,087 chunks, 79 s), fourth fusion
   signal `bm25` in `src/search/pgHybridSearch.py`, kill switches
   (`search.bm25_recall` default false / `RISKI_BM25_RECALL=0`).
   Golden-set gate says **stay off for now** — identifier-heavy queries
   gain nothing in the fused top-10 (trigram+phrase already cover),
-  single-entity queries reorder strongly at weight 0.8 — details +
-  acceptance thresholds in **`results/bm25_golden_set.md`**. Leftovers:
-  labeled /ask golden set (queries are POSTed, not logged with text),
-  weight sweep for single-entity queries, recalibrate
+   single-entity queries reorder strongly at weight 0.8 — details +
+   acceptance thresholds in **`docs/bm25-golden-set.md`** (report moved
+   out of gitignored `results/` 2026-12-07; query input tracked at
+   `data/eval/bm25_golden_queries.json`; raw run artifacts stay on disc
+   under `results/`, never git). Leftovers:
+   labeled /ask golden set (queries are POSTed, not logged with text;
+   labels attach to the tracked input `data/eval/bm25_golden_queries.json`),
+   weight sweep for single-entity queries, recalibrate
   `bm25_floor`/`bm25_ceiling` after a weight choice; ParadeDB
   `pg_search` remains the escalation only if `ts_rank_cd` proves
   insufficient.
