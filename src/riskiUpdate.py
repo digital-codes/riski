@@ -36,11 +36,16 @@ Failure philosophy (amended proposal, 2026-10-25 / 2026-11-26):
   failures.
 - **Report.** A markdown report is re-rendered after every phase (an
   interrupted run still leaves a usable report) into the snapshot
-  directory. Additionally every run appends exactly one JSONL summary
-  record (date, exit code, sync counters, per-phase status/duration,
+  directory. It states the run's GOALS verbatim (``--phases``/
+  ``--skip`` subset or the full pipeline) and splits the outcome into
+  completed / failed / timed-out phases plus phases not part of the
+  run (by request or after a critical stop), with a goal-check verdict
+  (GOALS MET / PARTIALLY MET / NOT MET) next to the exit code.
+  Additionally every run appends exactly one JSONL summary record
+  (date, exit code, sync counters, per-phase status/duration,
   per-stage processed counts) to ``results/update_summary.jsonl``
-  (change: update-summary-log; append-only, log-only failure semantics,
-  path override ``RISKI_SUMMARY_LOG``).
+  (change: update-summary-log; append-only, log-only failure
+  semantics, path override ``RISKI_SUMMARY_LOG``).
 
 Usage:
     python src/riskiUpdate.py [--phases sync,enrich] [--skip teasers]
@@ -119,6 +124,7 @@ class RunContext:
     finished_at: str = ""
     snapshot: Optional[str] = None
     phases: List[PhaseResult] = dataclasses.field(default_factory=list)
+    selection: Dict[str, Any] = dataclasses.field(default_factory=dict)
     sync_stats: Dict[str, Any] = dataclasses.field(default_factory=dict)
     row_deltas: Dict[str, Any] = dataclasses.field(default_factory=dict)
     stage_summaries: Dict[str, Dict[str, int]] = dataclasses.field(default_factory=dict)
@@ -553,6 +559,11 @@ def run_update(phases: Optional[str] = None, skip: Optional[str] = None,
     ledger = StageLedger()
     registry = build_registry(ctx, ledger, last_date=last_date)
     selected = registry.select(phases, skip)
+    # report-verbatim goal statement: what this run was asked to do
+    # (--phases/--skip verbatim, none = full pipeline) + the resolved
+    # phase list
+    ctx.selection = {"phases": phases, "skip": skip,
+                     "selected": [p["name"] for p in selected]}
 
     # initialise every phase result so skipped phases appear in the report
     all_results = {name: PhaseResult(name, crit, "skipped")
@@ -721,15 +732,96 @@ def render_report(ctx: RunContext, registry: PhaseRegistry,
     lines.append(f"# RISKI update report — {ctx.started_at}\n")
     lines.append(f"- finished: {ctx.finished_at or '(running)'}")
     lines.append(f"- snapshot: {ctx.snapshot or '(none)'}")
-    lines.append(f"- exit code semantics: 0 = all done, 1 = critical "
-                 f"failure, 2 = partial (recorded stage failures)\n")
+    lines.append("- exit code semantics: 0 = all done, 1 = critical "
+                 "failure, 2 = partial (recorded stage failures)")
 
-    lines.append("## Phases\n")
+    executed = {p.name: p for p in ctx.phases}
+    sel = ctx.selection or {}
+    selected_names: List[str] = sel.get("selected") or [
+        name for name in registry.names()
+        if (executed.get(name) or all_results.get(name) or
+            PhaseResult(name, "best-effort")).status != "skipped"]
+    criticality = {p["name"]: p["criticality"] for p in registry._phases}
+    status_by_name = {}
+    for name in registry.names():
+        p = executed.get(name) or all_results.get(name) or \
+            PhaseResult(name, "best-effort", "skipped")
+        status_by_name[name] = p.status
+    ok_names = [n for n in selected_names if status_by_name[n] == "ok"]
+    failed_names = [n for n in selected_names if status_by_name[n] == "failed"]
+    timeout_names = [n for n in selected_names if status_by_name[n] == "timeout"]
+    # never executed: selected but skipped = run stopped earlier (critical
+    # failure); unselected + skipped = not requested
+    stopped_before = [n for n in registry.names()
+                      if n in selected_names and status_by_name[n] == "skipped"]
+    not_requested = [n for n in registry.names() if n not in selected_names]
+
+    # ------------------------------------------------------------------
+    # Goals: what this run was asked to do, verbatim
+    # ------------------------------------------------------------------
+    lines.append("\n## Goals (what this run was asked to do)\n")
+    if sel.get("phases"):
+        requested = f"subset via `--phases {sel['phases']}`"
+        if sel.get("skip"):
+            requested += f" minus `--skip {sel['skip']}`"
+        lines.append(f"- requested: {requested}")
+    elif sel.get("skip"):
+        lines.append(f"- requested: full pipeline except `--skip {sel['skip']}`")
+    else:
+        lines.append("- requested: full pipeline (all phases)")
+    lines.append("- goal: every requested phase completes with status "
+                 "ok/empty (exit code 0); requested phases:")
+    for name in selected_names:
+        lines.append(f"  - {name} ({criticality.get(name, 'best-effort')})")
+    lines.append("")
+
+    lines.append("\n### Outcome (goal check)\n")
+    if ok_names:
+        ok_detail = ", ".join(
+            f"{n} ({(executed.get(n) or all_results.get(n)).duration}s)"
+            for n in ok_names)
+        lines.append(f"- completed: {ok_detail}")
+    else:
+        lines.append("- completed: none")
+    for name in failed_names:
+        p = executed.get(name) or all_results.get(name)
+        reason = p.errors[0] if p.errors else "(no error recorded)"
+        lines.append(f"- failed: {name} ({p.duration}s) — {reason}")
+    if not failed_names:
+        lines.append("- failed: none")
+    if timeout_names:
+        for name in timeout_names:
+            p = executed.get(name) or all_results.get(name)
+            lines.append(f"- timed out: {name} ({p.duration}s) — "
+                         f"{p.errors[0] if p.errors else 'phase deadline'}")
+    else:
+        lines.append("- timed out: none")
+    if stopped_before:
+        lines.append("- not executed, run stopped earlier: "
+                     + ", ".join(stopped_before))
+    if not_requested:
+        lines.append("- not part of this run (by request): "
+                     + ", ".join(not_requested))
+    verdict, why = {
+        EXIT_OK: ("GOALS MET", "all executed phases done/empty"),
+        EXIT_PARTIAL: ("PARTIALLY MET",
+                       f"{len(failed_names) + len(timeout_names)} of "
+                       f"{len(ok_names) + len(failed_names) + len(timeout_names)} "
+                       "executed phases failed/timed out (failures are "
+                       "recorded and retried on the next run)"),
+        EXIT_CRITICAL: ("NOT MET",
+                        "a critical phase failed — the run stopped"),
+    }[int(ctx.exit_code)]
+    lines.append(f"- goal check: {verdict} — exit code {int(ctx.exit_code)}"
+                 f" ({why})")
+    lines.append("")
+
+    lines.append("\n## Phases\n")
     lines.append("| phase | criticality | status | duration (s) |")
     lines.append("|---|---|---|---|")
-    executed = {p.name: p for p in ctx.phases}
     for name in registry.names():
-        p = executed.get(name) or all_results.get(name) or PhaseResult(name, "best-effort", "skipped")
+        p = executed.get(name) or all_results.get(name) or \
+            PhaseResult(name, "best-effort", "skipped")
         lines.append(f"| {name} | {p.criticality} | {p.status} | {p.duration} |")
     lines.append("")
 
@@ -746,7 +838,12 @@ def render_report(ctx: RunContext, registry: PhaseRegistry,
             f"- {stage}: done={summary['done']} failed={summary['failed']} "
             f"empty={summary['empty']}")
     if stage_lines:
-        lines.append("## Enrichment stages\n")
+        lines.append("\n## Enrichment stages (persistent per-item ledger; "
+                     "crosses runs — not this run's phase list)\n")
+        lines.append("- status of every tracked item (file) per stage, "
+                     "reconciled against data reality after each phase; "
+                     "the Phases table above shows only what THIS run "
+                     "executed")
         lines.extend(stage_lines)
         lines.append("")
 

@@ -119,6 +119,11 @@ def test_critical_failure_stops_run(env, monkeypatch):
                   if f.name.startswith("update_report_"))
     text = (tmp / report).read_text()
     assert "failed" in text and "crawl down" in text
+    # goal reporting (2026-12-27 amendment): verdict + never-executed list
+    assert "goal check: NOT MET" in text
+    assert "requested: full pipeline (all phases)" in text
+    assert "not executed, run stopped earlier:" in text
+    assert "ocr" in text  # remaining phases listed as never executed
 
 
 def test_best_effort_failure_continues(env, monkeypatch):
@@ -243,6 +248,31 @@ def test_report_contents_partial_run(env, monkeypatch, tmp_path):
     assert "## Row deltas" in text
     assert "| File_chunks | 10 | 12 | 2 |" in text
     assert "## Errors" in text
+    # goal reporting (2026-12-27 amendment): explicit goals + outcome
+    assert "requested: full pipeline (all phases)" in text
+    assert "goal check: PARTIALLY MET" in text
+    assert "exit code 2" in text
+    assert "failed: geo (" in text and "geo gate down" in text
+
+
+def test_report_goals_subset_run_all_ok(env):
+    """A --phases subset run states its goal verbatim and separates the
+    executed phases from the phases intentionally not part of the run
+    (skipped-by-request must never read like a failure)."""
+    rec, tmp = env
+    code = ru.run_update(phases="pii_masks,grounding", report_dir=str(tmp))
+    assert code == ru.EXIT_OK
+    report = next((tmp / f).name for f in tmp.iterdir()
+                  if f.name.startswith("update_report_"))
+    text = (tmp / report).read_text()
+    assert "requested: subset via `--phases pii_masks,grounding`" in text
+    assert "- pii_masks (best-effort)" in text
+    assert "- grounding (best-effort)" in text
+    assert "goal check: GOALS MET" in text
+    assert "completed: pii_masks" in text and "grounding" in text
+    assert "failed: none" in text
+    assert ("not part of this run (by request): snapshot, sync, ocr, "
+            "summaries, content, teasers, geo, tags, protocols") in text
 
 
 def test_report_lists_poison_items(env, monkeypatch, tmp_path):
