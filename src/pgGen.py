@@ -1024,10 +1024,15 @@ def add_missing_scalar_columns(engine, metadata, scalar_colnames, scalar_types, 
 # MAIN
 # ----------------------------
 def main(directory: str) -> None:
-    # Shared engine from the centralised DB layer (config: private.py/env)
+    # Shared engine from the centralised DB layer (config: private.py/env).
+    # Maintenance credential: FORCE RLS on "Person_meta" binds the owner
+    # too, so the ingest path presents app.access_level=999 like every
+    # other maintenance consumer (person-privacy trust matrix,
+    # docs/dataprotection.md).
     from src.db import get_engine
+    from src.db.rls import MAINTENANCE_ACCESS_LEVEL
 
-    engine = get_engine()
+    engine = get_engine(access_level=MAINTENANCE_ACCESS_LEVEL)
     metadata = MetaData()
     if DROP_ALL:
         print('Dropping existing tables ...')

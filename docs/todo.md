@@ -186,19 +186,24 @@
   in `src/db/db_snapshot.py` (FORCE RLS otherwise blocks snapshots —
   applies to every future snapshot/restore).
 
-## 12. Configure person-privacy env on deployment hosts — NEW 2026-12-04 (conf wired, env deploy open)
+## 12. Configure person-privacy env on deployment hosts — PARTIAL (update env
+##    wired 2026-12-07/27; apiServer side operator's call)
 
 - **What/use-case split** (resolved 2026-12-04 after operator feedback):
   the PUBLIC website apiServer runs KEYLESS by design — `wiski` cannot
   reach `"Person_meta"` (verified live: privilege denied, mirrors visible:
   52,095 teaser + 96,087 chunk mirrors), the guard logs INFO "mirrors-only
   mode". `riski-api.supervisor.conf` documents this as the default and
-  the guarded (bookkeeping/internal) opt-in. **Remaining (operator)**:
-  (a) only for guarded/internal deployments: deploy the shared pair at
-  `~/.ris-keys/` (private mode 0600) and append the two vars to the
-  process env, then restart; (b) the update-cron environment needs
-  `PERSON_NAME_PRIVATE_KEY` (masking vocabulary) + `PERSON_NAME_PUBLIC_KEY`
-  (import) — without it the mirrors degrade to verbatim copies (loud).
+  the guarded (bookkeeping/internal) opt-in. **Done (update side)**: the
+  key pair is deployed at `~/.ris-keys/` (`person_names_public.pem` /
+  `person_names_private.pem`, private mode 0600) and
+  `PERSON_NAME_PUBLIC_KEY` / `PERSON_NAME_PRIVATE_KEY` are set in the
+  update environment (pointing at the PEM files); verified live by the
+  2026-12-27 pipeline run (see §14). **Remaining (operator, only for
+  guarded/internal apiServer deployments)**: append the two vars to the
+  apiServer process env and restart so the PII guard picks up the
+  decrypted vocabulary (a keyless public apiServer is fine by design;
+  no apiServer process was found running on this box 2026-12-27).
   Hallucination residual for keyless public serving registered in
   `docs/ai-transparency.md` §2. Runbook: `docs/dataprotection.md`.
 
@@ -210,6 +215,32 @@
   strings (design reference change `pii-filetitle-mirrors` — introduce
   `File.name_pii`); `Location` address fields (street/house number).
   Documented in `docs/dataprotection.md` §attacker model.
+
+## 14. update pipeline broken post person-privacy cutover — DONE 2026-12-27
+##      (first sync attempt after the 12-04 cutover failed)
+
+- **Symptom**: `python src/riskiUpdate.py` exit 1 — `sync` (critical)
+  failed at the pgGen import: `Person_meta` INSERT rejected by the
+  FORCE-RLS gate ("neue Zeile verletzt Policy … »Person_meta«") because
+  the import engine never presented the maintenance credential
+  (`app.access_level=999`); the failure happened on the first person row
+  (~2000/113,380 of the base upsert), so no sync ever succeeded after the
+  2026-12-03 baseline.
+- **Fixes** (verified live 2026-12-27: exit 0, end-to-end phases all ok,
+  baseline advanced to 2026-12-27T17:21:45, `Person_meta` 719→720 rows):
+  - `src/pgGen.py` `main()`: engine = `get_engine(
+    access_level=MAINTENANCE_ACCESS_LEVEL)` (same pattern as
+    `pgResultSummarizer` + the person scripts);
+  - `scripts/kgUpdateVerify.py` `snapshot()`: delegate to
+    `src.db.db_snapshot.create_snapshot` (carries `PGOPTIONS
+    app.access_level=999` + `--enable-row-security`; the hand-rolled
+    pg_dump hit the same FORCE-RLS error on the chain's pre-kg dump);
+  - trust matrix row for the import corrected in `docs/dataprotection.md`.
+- **Note**: today's sync window spanned 12-03→12-27 (~780 PDFs, 9
+  modified papers, 308 new chunks) so the enrichment+kg chain did real
+  LLM work (full run ~1.5 h incl. grounding 945 s). The `-prekg` dump
+  name pattern of the kg chain is gone (now the shared
+  `<db>_<date>_<HHMM>.dump` scheme); no consumer parsed it.
 
 ## Deferred by design (keep visible, do not treat as bugs)
 

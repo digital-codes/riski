@@ -42,6 +42,7 @@ from src import private as pr
 from sqlalchemy import text
 
 from src.db import get_engine
+from src.db.db_snapshot import create_snapshot
 
 
 SNAP_DIR = "/mnt_ai/data/riski/snapshots"
@@ -54,23 +55,24 @@ STATEMENTS_ENDPOINT = "deepinfra"
 
 
 def snapshot() -> str:
-    """Critical phase: consistent full-DB dump, verified."""
-    out = os.path.join(SNAP_DIR, f"riski_agentic_{date.today().isoformat()}-prekg.dump")
+    """Critical phase: consistent full-DB dump, verified.
+
+    Delegates to ``src.db.db_snapshot.create_snapshot`` (the shared
+    snapshot implementation): since the person-privacy cutover the
+    FORCE-RLS gate on ``"Person_meta"`` blocks a plain pg_dump with
+    "policy would affect the query" unless the maintenance credential is
+    stamped (``PGOPTIONS app.access_level=999`` +
+    ``--enable-row-security`` — exactly what the shared helper does)."""
+    out = create_snapshot(pr.DB_NAME, target_dir=SNAP_DIR)
     env = dict(os.environ, PGPASSWORD=pr.DB_PWD)
-    r = subprocess.run(
-        ["pg_dump", "-Fc", "-h", pr.DB_HOST, "-U", pr.DB_USER, "-d", pr.DB_NAME,
-         "-f", out],
-        env=env, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(f"snapshot failed: {r.stderr[:200]}")
-    # verify TOC
-    chk = subprocess.run(["pg_restore", "--list", out], env=env,
+    # chain-specific fidelity check: at least 10 tables with data
+    chk = subprocess.run(["pg_restore", "--list", str(out)], env=env,
                          capture_output=True, text=True)
     n = sum(1 for line in chk.stdout.splitlines() if "TABLE DATA" in line)
     if n < 10:
         raise RuntimeError(f"snapshot TOC verification failed ({n} TABLE DATA entries)")
     print(f"[snapshot] {out} ({os.path.getsize(out)/1e6:.1f} MB, {n} tables with data)")
-    return out
+    return str(out)
 
 
 def phase(name: str, cmd: list[str], dry: bool) -> dict:

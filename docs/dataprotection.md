@@ -35,7 +35,7 @@ names legitimately:
 
 | procedure | key needed | session credential | plaintext handling |
 |---|---|---|---|
-| import (`src/pgGen.py`, privacy mode) | `PERSON_NAME_PUBLIC_KEY` | — | encrypts names into `"Person_meta"`; **fails loudly** without a key post-cutover |
+| import (`src/pgGen.py`, privacy mode) | `PERSON_NAME_PUBLIC_KEY` | 999 (credentialed maintenance engine — required: FORCE RLS blocks owner writes without it) | encrypts names into `"Person_meta"`; **fails loudly** without a key post-cutover |
 | migration (`scripts/person_privacy_migrate.py`) | public | 999 (auto via credentialed engine) | encrypts, then drops the source columns |
 | update pipeline `pii_masks` phase (`src/update/pgPiiMask.py`) | `PERSON_NAME_PRIVATE_KEY` | 999 (connection-stamped by `src.db.rls.person_display_names`) | in-memory vocabulary only |
 | write-time mirror producers (`pgChunks`/`pgTeasers` via `safe_vocabulary`) | private (via the same loader) | 999 (same conn stamp) | in-memory only |
