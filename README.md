@@ -64,14 +64,14 @@ Fusion uses score-normalized weighted blending (`fusion_mode: "scores"`) with tu
 
 ## Intent routing and request context (`POST /ask`)
 
-A fast decision model (SystemOne protocol, `src/search/pgIntentRouter.py`) routes German questions against `config/intents.yaml`:
+A fast decision model (SystemOne protocol, `src/pgIntentRouter.py`) routes German questions against `config/intents.yaml`:
 
 - `search_topic` (fallback) — hybrid search + query-guided summary.
 - `ask_gremium_recent` — "was wurde im letzten Ortschaftsrat beschlossen": resolves the body from DB vocabularies, scopes to the most recent meeting that carries documents, handles month filters, answers meeting-centric (agenda topics + session documents, direct DB queries, no graph/summary).
 - `ask_decision_date` — "wann wurde X beschlossen": scopes to decision-type documents, drops future-meeting-linked docs.
 - `ask_location` — "informationen zum friedrichsplatz": typo-tolerant trigram match against the street/district vocabulary, then retrieval through the geo association tables (deterministic recall); broad locations truncate newest-first with a hit-count note.
 
-Under-specification is resolved with **slot options** (e.g. "wann war die letzte sitzung" → which body? ≤ 12 selectable options instead of a guessed search). **Follow-up requests are facet amendments**: the effective query concatenates only the current topic chain (last ≤ 3 queries, 750-char cap), the routed intent stays pinned to the thread origin, up to 5 previously selected documents persist into the next response ("aus Ihrer vorherigen Anfrage"), and clarification chips are offered for follow-up turns. Person-addressing queries ("Wer …", "welche Person(en) …") are rewritten pre-retrieval to institutional targets (`config/queryRewrites.yaml`); the UI keeps showing the original question. Machine details: `docs/request-thread.md`.
+Under-specification is resolved with **slot options** (e.g. "wann war die letzte sitzung" → which body? ≤ 12 selectable options instead of a guessed search). SystemOne protocol limits apply per question (docs.greenpt.ai/systemone): EU endpoints read at most **26 options per `choice` question** — larger slot vocabularies (the gremium vocabulary currently 31 terms) are chunked into `slot_gremium_<n>` questions of ≤26 options and merged by probability argmax (`SYSONE_CHOICE_OPTION_MAX` in `src/pgIntentRouter.py`). 4xx bodies carry `{error, code}` naming the violated limit and surface in the fallback note. **Follow-up requests are facet amendments**: the effective query concatenates only the current topic chain (last ≤ 3 queries, 750-char cap), the routed intent stays pinned to the thread origin, up to 5 previously selected documents persist into the next response ("aus Ihrer vorherigen Anfrage"), and clarification chips are offered for follow-up turns. Person-addressing queries ("Wer …", "welche Person(en) …") are rewritten pre-retrieval to institutional targets (`config/queryRewrites.yaml`); the UI keeps showing the original question. Machine details: `docs/request-thread.md`.
 
 ## Summaries
 

@@ -41,6 +41,11 @@ CONFIG_PATH = Path(__file__).parent.parent / "config" / "intents.yaml"
 DEFAULT_FALLBACK_INTENT = "search_topic"
 DEFAULT_THRESHOLD = 0.5
 DEFAULT_SYSONE_TIMEOUT = 120.0  # slow boxes / model cold starts
+# SystemOne protocol limit (docs.greenpt.ai/systemone "Limits"): a choice
+# question carries at most 26 options on the EU endpoints. The gremium
+# slot question is chunked into several <=26-option question ids when the
+# vocabulary is larger; answers are merged by probability argmax.
+SYSONE_CHOICE_OPTION_MAX = 26
 
 
 # ----------------------------------------------------------------------
@@ -191,13 +196,22 @@ def build_questions(cfg: Dict[str, Any], gremium_vocab: List[str],
             "criteria": {"true": "Ja, passt", "false": "Nein, passt nicht"},
         }
     if gremium_vocab:
-        questions["slot_gremium"] = {
-            "type": "choice",
-            "instructions": (
-                _registry_get_prompt("intent-gremium-slot-question")
-            ),
-            "criteria": {v: f"Gremium {v}" for v in gremium_vocab},
-        }
+        # chunking: the EU endpoint reads at most 26 options per choice
+        # question (SYSONE_CHOICE_OPTION_MAX); larger gremium vocabularies
+        # split into id-suffixed questions whose answers parse_answers
+        # merges by probability argmax. A vocabulary fitting one chunk
+        # keeps the original `slot_gremium` id (wire-compatible).
+        ordered = list(gremium_vocab)
+        chunks = [ordered[i:i + SYSONE_CHOICE_OPTION_MAX]
+                  for i in range(0, len(ordered), SYSONE_CHOICE_OPTION_MAX)]
+        grem_instructions = _registry_get_prompt("intent-gremium-slot-question")
+        for idx, chunk in enumerate(chunks, start=1):
+            qid = "slot_gremium" if len(chunks) == 1 else f"slot_gremium_{idx}"
+            questions[qid] = {
+                "type": "choice",
+                "instructions": grem_instructions,
+                "criteria": {v: f"Gremium {v}" for v in chunk},
+            }
     # change: fix-followup-deixis — the topic_follow slot question (per
     # request with a thread history)
     prev_norm = normalize_value(prev_query or "")
@@ -214,6 +228,29 @@ def build_questions(cfg: Dict[str, Any], gremium_vocab: List[str],
             "criteria": {v: v for v in choices},
         }
     return questions
+
+
+def _gremium_choice_from_answers(answers: Dict[str, Any]) -> Optional[str]:
+    """Merged gremium choice across the (possibly chunked) slot_gremium*
+    questions (SYSONE_CHOICE_OPTION_MAX chunking in build_questions).
+
+    Global argmax over every answered chunk's ``choice`` probability
+    (same unit scale: each chunk's probabilities sum to 1). Answers
+    without probabilities (looser d3-style protocol) fall back to their
+    ``choice`` value; on mixed shapes the probabilistic answer wins and
+    the earliest chunk order breaks exact ties."""
+    best_key, best_p = None, -1.0
+    for qid in sorted(answers or {}):
+        raw = answers[qid]
+        if not (qid.startswith("slot_gremium") and isinstance(raw, dict)):
+            continue
+        choice = raw.get("choice")
+        if not choice:
+            continue
+        prob = float((raw.get("probabilities") or {}).get(choice, 0.0))
+        if prob > best_p:
+            best_key, best_p = choice, prob
+    return best_key
 
 
 def parse_answers(cfg: Dict[str, Any], answers: Dict[str, Any],
@@ -254,8 +291,7 @@ def parse_answers(cfg: Dict[str, Any], answers: Dict[str, Any],
                              normalize_value("neues thema")):
                 slots["topic_follow"] = "neues Thema"
     if gremium_vocab:
-        raw = answers.get("slot_gremium", {})
-        choice = raw.get("choice") if isinstance(raw, dict) else None
+        choice = _gremium_choice_from_answers(answers)
         if choice:
             choice_norm = normalize_value(choice)
             if choice_norm in gremium_vocab:
@@ -360,7 +396,12 @@ class SystemOneDecoder:
         t0 = _time.perf_counter()
         with httpx.Client(timeout=timeout) as client:
             resp = client.post(self.url, json=payload, headers=headers)
-            resp.raise_for_status()
+            if resp.status_code >= 400:
+                # the SystemOne 4xx bodies carry {error, code} naming the
+                # violated limit (docs.greenpt.ai/systemone) — surface it
+                raise DecoderError(
+                    f"{resp.status_code} from {self.url}: "
+                    f"{resp.text[:300]}")
             data = resp.json()
         answers = data.get("answers", {})
         log_llm_call(

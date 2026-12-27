@@ -242,6 +242,31 @@
   name pattern of the kg chain is gone (now the shared
   `<db>_<date>_<HHMM>.dump` scheme); no consumer parsed it.
 
+## 15. SystemOne EU choice limit broke the intent router — DONE 2026-12-27
+
+- **Symptom**: every `/ask` decoded with
+  "decision model unreachable: 422 Unprocessable Entity" (GreenPT
+  `https://api.greenpt.ai/v1/systemone`) and degraded to the plain-search
+  fallback. The endpoint now enforces
+  `max 26 options per choice question` on the EU endpoint
+  (docs.greenpt.ai/systemone "Limits"; body `{error, code: invalid_request}`);
+  our `slot_gremium` choice question carried the whole gremium
+  vocabulary = 31 options.
+- **Fix** (`src/pgIntentRouter.py`): vocabularies over the limit are
+  chunked into `slot_gremium_<n>` questions of <=26 options
+  (`SYSONE_CHOICE_OPTION_MAX`; <=26 keeps the single `slot_gremium` id,
+  wire-compatible) and answers merged by global probability argmax
+  (each chunk normalises to 1 — cross-chunk comparable; no-probability
+  d3-style answers fall back to their choice value). The decoder now
+  surfaces 4xx response bodies instead of httpx's bare status line.
+  Other SystemOne consumers (kg tagging/crosscheck) use per-question
+  noul — unaffected.
+- **Evidence**: live probes (docs shape 200; 30-option choice 422; real
+  payload 422 naming slot_gremium; post-fix decode OK: "letzter
+  gemeinderat" → ask_gremium_recent + gremium=gemeinderat, bauausschuss
+  query → bauausschuss slot). Unit tests: chunk boundary at 26/27,
+  argmax merge, no-probability fallback; suite 718 passed, 1 skipped.
+
 ## Deferred by design (keep visible, do not treat as bugs)
 
 - rismdl's own `Grounding` table population — belongs to the future

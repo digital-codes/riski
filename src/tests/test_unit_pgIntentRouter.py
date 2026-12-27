@@ -85,6 +85,26 @@ class TestQuestions:
         q = build_questions(cfg, [])
         assert "slot_gremium" not in q
 
+    def test_gremium_vocab_over_choice_limit_chunked(self, cfg):
+        """EU endpoint reads at most 26 options per choice question
+        (docs.greenpt.ai/systemone, live 422 on 2026-12-27) — a larger
+        vocabulary splits into id-suffixed questions of <=26 options."""
+        vocab = [f"gremium {i:02d}" for i in range(27)]
+        q = build_questions(cfg, vocab)
+        assert set(q) == ({i["name"] for i in cfg["intents"]}
+                          | {"slot_gremium_1", "slot_gremium_2"})
+        assert list(q["slot_gremium_1"]["criteria"]) == vocab[:26]
+        assert list(q["slot_gremium_2"]["criteria"]) == vocab[26:]
+        # same instructions on every chunk (one decision, read jointly)
+        assert (q["slot_gremium_1"]["instructions"]
+               == q["slot_gremium_2"]["instructions"])
+
+    def test_gremium_vocab_at_limit_single_question(self, cfg):
+        vocab = [f"gremium {i:02d}" for i in range(26)]
+        q = build_questions(cfg, vocab)
+        assert set(q) == {i["name"] for i in cfg["intents"]} | {"slot_gremium"}
+        assert list(q["slot_gremium"]["criteria"]) == vocab
+
 
 class TestParseAnswers:
     def _cfg(self):
@@ -123,6 +143,34 @@ class TestParseAnswers:
         answers = {"slot_gremium": {}}
         out = parse_answers(self._cfg(), answers, ["a"])
         assert "gremium" not in out["slots"]
+
+    def test_chunked_gremium_answers_merged_by_probability(self):
+        """Multi-chunk answers: global argmax over the choice probabilities
+        (each chunk normalises to 1, so probabilities are comparable)."""
+        answers = {
+            "slot_gremium_1": {
+                "type": "choice", "choice": "gemeinderat",
+                "probabilities": {"gemeinderat": 0.51, "bauausschuss": 0.49}},
+            "slot_gremium_2": {
+                "type": "choice", "choice": "ortschaftsrat neureut",
+                "probabilities": {"ortschaftsrat neureut": 0.9}},
+        }
+        out = parse_answers(self._cfg(), answers,
+                            ["gemeinderat", "bauausschuss",
+                             "ortschaftsrat neureut"])
+        assert out["slots"]["gremium"] == "ortschaftsrat neureut"
+
+    def test_chunked_gremium_answers_probabilities_missing(self):
+        """d3-style loose answers (no probabilities): the choice value
+        itself is the candidate; the first answered chunk in id order
+        wins."""
+        answers = {
+            "slot_gremium_1": {"choice": "bauausschuss"},
+            "slot_gremium_2": {"choice": "ortschaftsrat neureut"},
+        }
+        out = parse_answers(self._cfg(), answers,
+                            ["bauausschuss", "ortschaftsrat neureut"])
+        assert out["slots"]["gremium"] == "bauausschuss"
 
 
 class TestDecoderFallback:
