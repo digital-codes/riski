@@ -29,9 +29,40 @@ referenced via oparlKey + download URL; no model-generated names — change
 `openspec/changes/archive/2026-12-28-pii-filetitle-mirrors/`); kg
 statement/grounding fields (`action_actor`/`actor`/`topic`/`impact`) carry
 person names as verbatim quotes of publicly printed authorship lines,
-LLM-extracted and provenance-anchored (audit
-`tmp/pii_redact/audit_kg_fields.json`); `Location` address fields
+LLM-extracted and provenance-anchored; `Location` address fields
 (street/house number).
+
+### Exposure audit — person-name occurrences outside the boundary
+
+Quantifies exactly where the decrypted display-name vocabulary appears in
+stores that feed public/LLM surfaces; re-run before every data-protection
+review. Reproduce with:
+
+```bash
+PERSON_NAME_PRIVATE_KEY=~/.ris-keys/person_names_private.pem \
+    python scripts/audit_pii_surfaces.py
+```
+
+The JSON artifact (`tmp/pii_redact/audit_kg_fields.json`, PII-internal,
+local-only — never git/public) carries the matched name strings; stdout
+prints totals only.
+
+**Baseline 2026-12-28** (vocabulary: 720 decrypted display names, incl.
+organizational entries like `CDU-Fraktion`):
+
+| store | rows scanned | rows with hits | total matches | distinct names |
+|---|---|---|---|---|
+| `kg_statements.fields_json` | 23,843 | 1,002 | 1,590 | 218 |
+| `kg_groundings.facts_json` | 8,341 | 498 | 791 | 218 |
+
+Classification of the matches (sample inspection, same day): kg
+statement/grounding fields quote the publicly printed authorship lines of
+the source documents (e.g. "Stadträtin Rita Fromm (FDP)" as
+`action_actor`/`actor` values) plus organizational labels; each field is
+provenance-anchored via `source_refs` and served attached to its pair
+documents. Title columns (`File.name`/`AgendaItem.name`/...) are verbatim
+OParl metadata (see the dropped-change decision above); the masked text
+surfaces consume no person names by construction.
 
 ## Trust matrix — who needs which key/credential
 

@@ -285,7 +285,10 @@ Anonymisierung ersetzt keine Transparenz.
   names — verbatim quotes of the publicly printed authorship lines
   ("Stadträtin Rita Fromm (FDP)"), LLM-extracted from raw document text,
   grounded/provenance-anchored via `source_refs` — audited live
-  2026-12-28 (`tmp/pii_redact/audit_kg_fields.json`); treated under the
+  2026-12-28
+  (re-run: `python scripts/audit_pii_surfaces.py`, local-only artifact
+  `tmp/pii_redact/audit_kg_fields.json`; method + baseline numbers:
+  `docs/dataprotection.md` § Exposure audit); treated under the
   same owner assessment (public source, referenced unit), review at the
   next data-protection review date.
 - Tabellenzellen-Struktur und Genitive/Komposita in Chunks (Audit v6:

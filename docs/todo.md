@@ -233,10 +233,14 @@
 
 ## 11. PII residuals outside the person-privacy boundary — UPDATED 2026-12-28
 
-- **State after the 2026-12-28 exposure audit** (person vocabulary ─ 720
-  decrypted names ─ scanned over kg_statements.fields_json (23,843 rows)
-  + kg_groundings.facts_json (8,341 rows); artifact
-  `tmp/pii_redact/audit_kg_fields.json`):
+- **State after the 2026-12-28 exposure audit** (vocabulary: 720
+  decrypted display names; re-runnable via
+  `PERSON_NAME_PRIVATE_KEY=~/.ris-keys/person_names_private.pem python
+  scripts/audit_pii_surfaces.py`; artifact
+  `tmp/pii_redact/audit_kg_fields.json`, PII-internal local-only):
+  - `kg_statements.fields_json` (23,843 rows): 1,002 rows with hits
+    (1,590 matches, 218 distinct names); `kg_groundings.facts_json`
+    (8,341 rows): 498 rows with hits (791 matches, 218 names).
   - `File.name`/filename title strings — **DROPPED** (owner, 2026-12-28):
     verbatim public OParl metadata, exposure unit clearly referenced
     (oparlKey + download URL), no pipeline writer, no model-generated
@@ -248,9 +252,9 @@
     (`action_actor`/`actor`/`topic`/`impact`/`audience`, raw-text driven)
     carries person names as verbatim quotes of publicly printed
     authorship lines (e.g. "Stadträtin Rita Fromm (FDP)"), grounded via
-    `source_refs`. ~300+ hits across both stores; same owner assessment
-    (public source, referenced unit) — no masking change planned unless
-    the next data-protection review escalates it.
+    `source_refs` and served attached to the pair documents. Same owner
+    assessment (public source, referenced unit) — no masking change
+    planned unless the next data-protection review escalates it.
   - `Location` address fields (street/house number) — open residual,
     future change.
   Documented in `docs/dataprotection.md` §attacker model +
