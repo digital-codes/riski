@@ -210,7 +210,12 @@ Maschinenlesbar (Art. 50(2)/(4), Code of Practice):
 ## 5. Verweise im Code
 
 - `scripts/pii_person_mask.py` — Verfahren & Policy-Doku (Docstring).
-- `src/update/pgPiiMask.py` — Vokabular-Basis-Maskierung.
+- `src/update/pgPiiMask.py` — Vokabular-Basis-Maskierung plus
+  Erasure-Stage im Update-Lauf (seit change
+  `pii-person-erasure-mirrors`, task 4.1): die geänderten Zeilen
+  (chunk-stale sids + sids über dem Wasserzeichen) werden durch die
+  Erasure-Pipeline neu abgeleitet, Budget-Deckel und Puffer-Flags siehe
+  README (`pii_masks`-Abschnitt).
 - `src/instanceConfig.py` — `use_pii_text` (Verbraucher der Spiegel).
 - `tmp/pii_redact/` — Lauf-Logs, Change-CSVs, Self-Test.
 - `src/update/pgProtocolClassify.py` — Protokoll-Erkennung
