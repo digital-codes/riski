@@ -90,6 +90,34 @@
 - **Update runs are unaffected**: every scheduled run re-derives its own
   changed rows incrementally (budget 250 files/run, deferred roll over).
 
+## 17. mistral-5 reasoning precautions in src/remote — DONE in-repo 2026-12-28
+##      (operator: pull the revision on the deployment host)
+
+- **What happened**: the deployment's remote chat hit
+  `https://api.mistral.ai/v1/chat/completions` with a mistral-5 type
+  reasoning model; the API refused the explicit `temperature` (HTTP 400,
+  code 3051: "temperature is controlled by reasoning_effort") three times
+  and `src.remote.chat` degraded to the dummy response.
+- **Fix (ported from ../datencafe's agentChat relay precautions)**:
+  `src/remote/__init__.py` —
+  (a) known `mistral-5*` model ids on a mistral endpoint never receive an
+  explicit `temperature` upfront (no guaranteed 3051 round-trip);
+  (b) bounded 3051 safety-net retry (drop the field, resend once; the
+  payload then stays temperature-free) for model chains that land on an
+  unknown reasoning id;
+  (c) optional `reasoning_effort` knob (`REASONING_EFFORT` in private.py /
+  env `REMOTE_REASONING_EFFORT`, enum `none|minimal|low|medium|high|xhigh|max`)
+  forwarded only to mistral endpoints, out-of-enum fails safe (omitted);
+  (d) typed-block answers (`content` as `[{type:"thinking"...},{type:"text"...}]`)
+  are flattened to the plain string every consumer expects.
+- **Evidence**: `src/tests/test_unit_remote.py::TestMistralReasoningPrecautions`
+  (10 tests: upfront omission, bounded retry, bounds, non-mistral URLs keep
+  temperature, marker matching, knob enum/url gating, content flattening);
+  unit suite 797 passed / 1 skipped. README Setup note updated.
+- **Operator action**: pull this revision on the deployment host (no config
+  change required); optionally set `REASONING_EFFORT = low` in the
+  deployment `private.py` to cut mistral-5 reasoning latency.
+
 ## 3. Grounding verification completion (documentation trail) — DONE 2026-12-03
 
 - **Evidence**: kgStatus.md build checklist hidden (all rows verified

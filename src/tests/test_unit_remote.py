@@ -501,3 +501,165 @@ class TestCallIdentification:
         assert len(entries) == 1
         assert entries[0]["result"]["content"] == "[dummy response]"
         assert "down" in entries[0]["error"]
+
+
+class TestMistralReasoningPrecautions:
+    """mistral-5 reasoning-model precautions (ported from ../datencafe's
+    relay, 2026-12-28): mistral-5* ids refuse an explicit temperature
+    (HTTP 400, code 3051: "temperature is controlled by reasoning_effort")
+    and answer content as an array of typed blocks."""
+
+    MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions"
+    ERROR_3051 = (
+        "Remote request to https://api.mistral.ai/v1/chat/completions failed "
+        "after 3 attempts (400 Client Error: Bad Request) | response: "
+        '{"object":"error","message":"temperature is controlled by '
+        'reasoning_effort for this model; omit it or use 1.0.",'
+        '"type":"invalid_request_invalid_args","code":"3051"}'
+    )
+
+    def test_known_mistral5_id_omits_temperature_upfront(self, monkeypatch):
+        monkeypatch.setattr(remote, "CHAT_BASE_URL", self.MISTRAL_URL)
+        monkeypatch.setattr(remote, "REASONING_EFFORT", "")
+        captured = {}
+
+        def ok(path, payload):
+            captured.update(payload)
+            return {"choices": [{"message": {"content": "hello"}}]}
+
+        monkeypatch.setattr(remote, "_post", ok)
+        out = remote.chat(
+            [{"role": "user", "content": "hi"}],
+            model="mistral-5-small-2512", temperature=0.3,
+        )
+        assert "temperature" not in captured  # no guaranteed 3051 round-trip
+        assert out["content"] == "hello"
+
+    def test_non_reasoning_mistral_gets_3051_retry(self, monkeypatch):
+        """Unknown reasoning id in a model chain: req1 carries temperature,
+        the 3051 refusal triggers one bounded retry that stays
+        temperature-free."""
+        monkeypatch.setattr(remote, "CHAT_BASE_URL", self.MISTRAL_URL)
+        monkeypatch.setattr(remote, "REASONING_EFFORT", "")
+        payloads = []
+
+        def flaky(path, payload):
+            payloads.append(dict(payload))
+            if "temperature" in payload:
+                raise RuntimeError(self.ERROR_3051)
+            return {"choices": [{"message": {"content": "hello"}}]}
+
+        monkeypatch.setattr(remote, "_post", flaky)
+        out = remote.chat(
+            [{"role": "user", "content": "hi"}],
+            model="mistral-small-2603", temperature=0.3,
+        )
+        assert len(payloads) == 2
+        assert payloads[0]["temperature"] == 0.3
+        assert "temperature" not in payloads[1]
+        assert out["content"] == "hello"
+
+    def test_3051_retry_is_bounded(self, monkeypatch):
+        monkeypatch.setattr(remote, "CHAT_BASE_URL", self.MISTRAL_URL)
+        monkeypatch.setattr(remote, "REASONING_EFFORT", "")
+        calls = {"n": 0}
+
+        def always_3051(path, payload):
+            calls["n"] += 1
+            raise RuntimeError(self.ERROR_3051)
+
+        monkeypatch.setattr(remote, "_post", always_3051)
+        out = remote.chat([{"role": "user", "content": "hi"}])
+        assert calls["n"] == 2  # initial + one bounded retry, nothing more
+        assert out["content"] == "[dummy response]"
+
+    def test_temperature_kept_on_non_mistral_url(self, monkeypatch):
+        """A mistral-5 id on another provider keeps temperature — the
+        refusal is mistral-reasoning specific."""
+        monkeypatch.setattr(remote, "CHAT_BASE_URL", "https://api.deepinfra.com/v1")
+        monkeypatch.setattr(remote, "REASONING_EFFORT", "")
+        captured = {}
+
+        def ok(path, payload):
+            captured.update(payload)
+            return {"choices": [{"message": {"content": "hello"}}]}
+
+        monkeypatch.setattr(remote, "_post", ok)
+        remote.chat(
+            [{"role": "user", "content": "hi"}],
+            model="mistral-5-small-2512", temperature=0.3,
+        )
+        assert captured["temperature"] == 0.3
+
+    def test_temperature_error_marker_matches_code_and_phrase(self):
+        assert remote._is_temperature_controlled_error(RuntimeError(self.ERROR_3051))
+        assert remote._is_temperature_controlled_error(
+            RuntimeError('x "code":"3051" y'))
+        assert remote._is_temperature_controlled_error(
+            RuntimeError("temperature is controlled by reasoning_effort"))
+        assert not remote._is_temperature_controlled_error(
+            RuntimeError("Remote request down"))
+
+    def test_reasoning_effort_forwarded_only_on_mistral_url(self, monkeypatch):
+        monkeypatch.setattr(remote, "CHAT_BASE_URL", self.MISTRAL_URL)
+        monkeypatch.setattr(remote, "REASONING_EFFORT", "low")
+        captured = {}
+
+        def ok(path, payload):
+            captured.update(payload)
+            return {"choices": [{"message": {"content": "hello"}}]}
+
+        monkeypatch.setattr(remote, "_post", ok)
+        remote.chat([{"role": "user", "content": "hi"}], model="mistral-5-small-2512")
+        assert captured.get("reasoning_effort") == "low"
+
+    def test_reasoning_effort_out_of_enum_fails_safe(self, monkeypatch):
+        monkeypatch.setattr(remote, "CHAT_BASE_URL", self.MISTRAL_URL)
+        monkeypatch.setattr(remote, "REASONING_EFFORT", "nonsense")
+        captured = {}
+
+        def ok(path, payload):
+            captured.update(payload)
+            return {"choices": [{"message": {"content": "hello"}}]}
+
+        monkeypatch.setattr(remote, "_post", ok)
+        remote.chat([{"role": "user", "content": "hi"}])
+        assert "reasoning_effort" not in captured
+
+    def test_reasoning_effort_omitted_on_non_mistral_url(self, monkeypatch):
+        monkeypatch.setattr(remote, "CHAT_BASE_URL", "http://localhost:11434/v1")
+        monkeypatch.setattr(remote, "REASONING_EFFORT", "high")
+        captured = {}
+
+        def ok(path, payload):
+            captured.update(payload)
+            return {"choices": [{"message": {"content": "hello"}}]}
+
+        monkeypatch.setattr(remote, "_post", ok)
+        remote.chat([{"role": "user", "content": "hi"}])
+        assert "reasoning_effort" not in captured
+
+    def test_typed_block_content_flattened(self, monkeypatch):
+        monkeypatch.setattr(remote, "CHAT_BASE_URL", self.MISTRAL_URL)
+        monkeypatch.setattr(remote, "REASONING_EFFORT", "")
+
+        def ok(path, payload):
+            return {"choices": [{"message": {"content": [
+                {"type": "thinking", "thinking": "internal scratch"},
+                {"type": "text", "text": "alpha"},
+                {"type": "text", "text": "beta"},
+            ]}}]}
+
+        monkeypatch.setattr(remote, "_post", ok)
+        out = remote.chat([{"role": "user", "content": "hi"}])
+        assert out["content"] == "alpha\nbeta"
+
+    def test_plain_string_content_untouched(self, monkeypatch):
+        monkeypatch.setattr(remote, "CHAT_BASE_URL", self.MISTRAL_URL)
+        monkeypatch.setattr(remote, "REASONING_EFFORT", "")
+
+        def ok(path, payload):
+            return {"choices": [{"message": {"content": "plain"}}]}
+
+        monkeypatch.setattr(remote, "_post", ok)
+        assert remote.chat([{"role": "user", "content": "hi"}])["content"] == "plain"

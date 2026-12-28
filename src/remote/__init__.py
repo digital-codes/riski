@@ -78,6 +78,23 @@ OCR_URL = _get("OCR_URL", "OCR_URL", "https://api.mistral.ai/v1/ocr")
 OCR_KEY = _get("OCR_KEY", "OCR_KEY", "")
 OCR_MDL = _get("OCR_MDL", "OCR_MDL", "mistral-ocr-latest")
 
+# ----------------------------------------------------------------------
+# Mistral-5 reasoning-model precautions (ported from ../datencafe's
+# agentChat relay, 2026-12-28): mistral-5* reasoning models refuse an
+# explicit temperature (HTTP 400, code 3051: "temperature is controlled
+# by reasoning_effort for this model; omit it or use 1.0") and answer
+# `content` as an array of typed blocks instead of a plain string.
+# ----------------------------------------------------------------------
+
+MISTRAL_URL_MARKER = "mistral"
+REASONING_MODEL_PREFIX = "mistral-5"
+TEMPERATURE_ERROR_CODE = "3051"
+TEMPERATURE_CONTROLLED_MARKER = "temperature is controlled"
+REASONING_EFFORT_VALUES = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+# optional knob forwarded only to mistral endpoints (cuts reasoning-model
+# latency; an out-of-enum value fails safe = omitted)
+REASONING_EFFORT = _get("REASONING_EFFORT", "REMOTE_REASONING_EFFORT", "")
+
 
 
 def _make_logger() -> logging.Logger:
@@ -411,6 +428,48 @@ def _coerce_temperature(value) -> float:
         return 0.0
 
 
+def _is_temperature_controlled_error(exc: Exception) -> bool:
+    """Whether *exc* carries Mistral's 3051 temperature refusal.
+
+    The reasoning-model error arrives as HTTP 400 with a body naming the
+    code (``"code": "3051"``) and/or the phrase "temperature is controlled
+    by reasoning_effort" — both shapes count."""
+    text = str(exc)
+    return (
+        TEMPERATURE_ERROR_CODE in text
+        or TEMPERATURE_CONTROLLED_MARKER in text
+    )
+
+
+def _normalize_typed_content(content: Any) -> str:
+    """Flatten mistral-5's typed-block content arrays to a plain string.
+
+    mistral-5 reasoning models answer ``content`` as an array of typed
+    blocks (``[{type: "thinking", ...}, {type: "text", ...}]``); text
+    blocks are joined to the single string every consumer expects, thinking
+    blocks are dropped. Plain strings / None pass through untouched."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") == "text"
+        )
+    return str(content)
+
+
+def _chat_post(payload: Dict[str, Any]) -> tuple[Dict[str, Any] | None, Exception | None]:
+    """One chat POST; ``(data, None)`` on success, ``(None, error)`` on the
+    transport's final RuntimeError."""
+    try:
+        return _post("chat/completions", payload), None
+    except RuntimeError as e:
+        return None, e
+
+
 def chat(
     messages: List[Dict[str, str]],
     model: str | None = None,
@@ -425,6 +484,16 @@ def chat(
     usage fields. As a last resort (e.g. offline tests) a dummy response with
     ``content="[dummy response]"`` is returned.
 
+    Mistral-5 reasoning-model precautions (ported from ../datencafe):
+    known ``mistral-5*`` ids on a mistral endpoint never receive an explicit
+    ``temperature`` (code 3051 would refuse it: "temperature is controlled
+    by reasoning_effort"); an optional ``REASONING_EFFORT`` knob
+    (private.py / env ``REMOTE_REASONING_EFFORT``) is forwarded only to
+    mistral endpoints, enum-validated; typed-block answers are flattened to
+    a plain string. A bounded 3051 retry (drop the field, resend once;
+    the payload then stays temperature-free) remains as the safety net for
+    model chains that land on an unknown reasoning-model id.
+
     Prompt-bearing chat calls are identified by ``prompt_id`` (instruction
     part of the prompt, see ``config/instruction_prompts.json``) and
     ``call_id`` (``<script>.<function>.<index>``); missing identification is
@@ -434,38 +503,53 @@ def chat(
     the ids are echoed in the returned dictionary."""
     prompt_id, call_id = validate_call_ids(prompt_id, call_id, context="remote.chat")
     t0 = time.perf_counter()
-    payload = {
-        "model": model or CHAT_MODEL,
-        "temperature": _coerce_temperature(temperature),
+    chat_model = model or CHAT_MODEL
+    is_mistral_url = MISTRAL_URL_MARKER in CHAT_BASE_URL.lower()
+    is_reasoning_id = chat_model.startswith(REASONING_MODEL_PREFIX)
+    payload: Dict[str, Any] = {
+        "model": chat_model,
         "messages": messages,
     }
+    # known mistral-5* ids never get the field — otherwise a cold request
+    # burns one guaranteed 3051 round-trip per call before the bounded
+    # retry fires; non-reasoning mistral models and other providers keep
+    # temperature
+    if not (is_mistral_url and is_reasoning_id):
+        payload["temperature"] = _coerce_temperature(temperature)
     if thinking:
         payload["think"] = True
+    effort = REASONING_EFFORT.strip().lower()
+    if is_mistral_url and effort in REASONING_EFFORT_VALUES:
+        payload["reasoning_effort"] = effort
 
     status, error = "ok", None
-    try:
-        data = _post("chat/completions", payload)
-    except RuntimeError as e:
-        # "think" is an ollama-native-API field; some OpenAI-compatible
-        # endpoints reject the whole request over it with a 400. Retry
-        # once without the optional field before giving up.
-        if thinking:
+    data, failure = _chat_post(payload)
+    if data is None:
+        # bounded 3051 safety net: unknown reasoning ids in a model chain —
+        # one retry without the field, then the payload stays temperature-free
+        if "temperature" in payload and _is_temperature_controlled_error(failure):
+            payload.pop("temperature", None)
+            _logger.warning(
+                "Chat request failed on an explicit temperature (%s); "
+                "retrying without 'temperature'", failure,
+            )
+            data, failure = _chat_post(payload)
+        if data is None and "think" in payload:
+            # "think" is an ollama-native-API field; some OpenAI-compatible
+            # endpoints reject the whole request over it with a 400. Retry
+            # once without the optional field before giving up.
             _logger.warning(
                 "Chat request failed with optional fields (%s); "
-                "retrying without 'think'", e,
+                "retrying without 'think'", failure,
             )
             payload.pop("think", None)
-            try:
-                data = _post("chat/completions", payload)
-            except RuntimeError as e2:
-                status, error = "error", str(e2)
-                _logger.warning("Chat request failed (%s); returning dummy response", e2)
-                data = _DUMMY_CHAT_RESPONSE
-        else:
-            status, error = "error", str(e)
-            _logger.warning("Chat request failed (%s); returning dummy response", e)
-            data = _DUMMY_CHAT_RESPONSE
-    content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+            data, failure = _chat_post(payload)
+    if data is None:
+        status, error = "error", str(failure)
+        _logger.warning("Chat request failed (%s); returning dummy response", failure)
+        data = _DUMMY_CHAT_RESPONSE
+    message = data.get("choices", [{}])[0].get("message", {})
+    content = _normalize_typed_content(message.get("content", ""))
     usage = data.get("usage", {})
     out = {
         "content": content,
@@ -482,7 +566,7 @@ def chat(
     }
     log_llm_call(
         endpoint=CHAT_BASE_URL,
-        model=model or CHAT_MODEL,
+        model=chat_model,
         payload=payload,
         result=out,
         prompt_id=prompt_id,
