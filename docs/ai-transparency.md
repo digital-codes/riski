@@ -269,13 +269,25 @@ Anonymisierung ersetzt keine Transparenz.
   (OCR-Garbled-Text, Komposita, NER/LLM-Grenzen, Satzgrenzen-Konflikte).
 
 **Weitere (nicht mit Maskierung adressierte) PII-Oberflächen mit Funden:**
-- `File.name` / `File.filename` enthalten Personennamen (z. B.
-  „Gutachten_Dr_Jopen", sid 16833) — Titel/Filenames fließen in Such- und
-  RAG-Ausgaben uneingeschränkt. **Entscheidung (Inhaber, 2026-12-01):**
-  Dateinamen bleiben unverändert (__no masking__); dokumentiertes
-  Restrisiko im Risikoregister; die Änderung `pii-filetitle-mirrors`
-  (namensspiegel) wird nicht umgesetzt. Review: nächster
-  Datenschutz-Review-Termin der App (Empfehlung: <6 Monate).
+- `File.name` / `File.filename` contain person names (verbatim data: e.g.
+  „Gutachten_Dr_Jopen", sid 16833) — titles flow into search and RAG
+  outputs unmasked. **Decision (owner, 2026-12-01):** filenames stay
+  unmasked (__no masking__); `pii-filetitle-mirrors` (title mirrors) NOT
+  applied. **Decision (owner, 2026-12-28): change DROPPED** (archived
+  unimplemented at `openspec/changes/archive/2026-12-28-pii-filetitle-mirrors/`)
+  after an exposure audit: every served title (`File`/`Paper`/`Meeting`/
+  `AgendaItem.name`, `fileName`) is a verbatim OParl import the city
+  publishes itself (incl. the download URLs carrying the filenames); no
+  pipeline stage generates a name column; each title is rendered next to
+  its own source reference (oparlKey + download URL). The item therefore
+  reduces to re-serving public metadata. kg statement/grounding fields
+  (`action_actor`/`actor`/`topic`/`impact`/`audience`) also carry person
+  names — verbatim quotes of the publicly printed authorship lines
+  ("Stadträtin Rita Fromm (FDP)"), LLM-extracted from raw document text,
+  grounded/provenance-anchored via `source_refs` — audited live
+  2026-12-28 (`tmp/pii_redact/audit_kg_fields.json`); treated under the
+  same owner assessment (public source, referenced unit), review at the
+  next data-protection review date.
 - Tabellenzellen-Struktur und Genitive/Komposita in Chunks (Audit v6:
   Stichprobe von 99 LLM-geprüften Sätzen: 0 Restpersonen;
   Vokabular-Stichprobe 20k Chunks: Residualwerte in

@@ -21,10 +21,17 @@ the structured person identity itself.
 | queryable plaintext columns | none exist post-cutover (`"Person".name/givenname/familyname` dropped; `data` JSONB name keys redacted at ingest and migration) |
 | private key file stolen | the private key alone reveals ciphertexts — treat `~/.ris-keys/person_names_private.pem` (mode 0600) like the highest-value secret of the deployment |
 
-Not covered (documented residuals, registered as follow-ups): author names
-inside `kg_statements.fields_json` (kg pipeline), `File.name`/filename
-title strings (design reference change `pii-filetitle-mirrors`),
-`Location` address fields.
+Not covered (documented residuals, registered as follow-ups): `File.name`/
+filename title strings — **DROPPED by decision 2026-12-28** (verbatim
+public OParl metadata the city publishes itself; exposure unit clearly
+referenced via oparlKey + download URL; no model-generated names — change
+`pii-filetitle-mirrors` archived unimplemented:
+`openspec/changes/archive/2026-12-28-pii-filetitle-mirrors/`); kg
+statement/grounding fields (`action_actor`/`actor`/`topic`/`impact`) carry
+person names as verbatim quotes of publicly printed authorship lines,
+LLM-extracted and provenance-anchored (audit
+`tmp/pii_redact/audit_kg_fields.json`); `Location` address fields
+(street/house number).
 
 ## Trust matrix — who needs which key/credential
 

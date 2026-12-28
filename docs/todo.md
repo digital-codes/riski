@@ -231,14 +231,30 @@
   Hallucination residual for keyless public serving registered in
   `docs/ai-transparency.md` §2. Runbook: `docs/dataprotection.md`.
 
-## 11. PII residuals outside the person-privacy boundary — NEW 2026-12-04
+## 11. PII residuals outside the person-privacy boundary — UPDATED 2026-12-28
 
-- **What** (registered during person-privacy-port; each a separate
-  future change): author names inside `kg_statements.fields_json`
-  (kg authors stage writes plaintext); `File.name`/filename title
-  strings (design reference change `pii-filetitle-mirrors` — introduce
-  `File.name_pii`); `Location` address fields (street/house number).
-  Documented in `docs/dataprotection.md` §attacker model.
+- **State after the 2026-12-28 exposure audit** (person vocabulary ─ 720
+  decrypted names ─ scanned over kg_statements.fields_json (23,843 rows)
+  + kg_groundings.facts_json (8,341 rows); artifact
+  `tmp/pii_redact/audit_kg_fields.json`):
+  - `File.name`/filename title strings — **DROPPED** (owner, 2026-12-28):
+    verbatim public OParl metadata, exposure unit clearly referenced
+    (oparlKey + download URL), no pipeline writer, no model-generated
+    names; change `pii-filetitle-mirrors` archived unimplemented
+    (`openspec/changes/archive/2026-12-28-pii-filetitle-mirrors/`).
+  - kg statement/grounding fields — corrected finding: the kgAuthors
+    stage writes PARTY labels only (fixed `party_variants` vocabulary,
+    never-guess spec), but the kgStatements LLM extraction
+    (`action_actor`/`actor`/`topic`/`impact`/`audience`, raw-text driven)
+    carries person names as verbatim quotes of publicly printed
+    authorship lines (e.g. "Stadträtin Rita Fromm (FDP)"), grounded via
+    `source_refs`. ~300+ hits across both stores; same owner assessment
+    (public source, referenced unit) — no masking change planned unless
+    the next data-protection review escalates it.
+  - `Location` address fields (street/house number) — open residual,
+    future change.
+  Documented in `docs/dataprotection.md` §attacker model +
+  `docs/ai-transparency.md` §6.
 
 ## 14. update pipeline broken post person-privacy cutover — DONE 2026-12-27
 ##      (first sync attempt after the 12-04 cutover failed)
