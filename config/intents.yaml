@@ -46,19 +46,50 @@ intents:
     description: "Fragt nach Themen oder Beschlüssen einer Sitzung eines Gremiums (Gemeinderat, Ortschaftsrat, Ausschuss) und deren Ergebnis; typisch 'was wurde im letzten <gremium> behandelt/beschlossen'"
     slots:
       gremium:
+        # change: generic-gremium-routing — the choice question carries only
+        # the generic KINDS below (4 options instead of the former per-body
+        # vocabulary of ~31 options, safely below the SystemOne 26-option
+        # choice limit). The concrete body (Ortschaftsrat district,
+        # topical Ausschuss/Beirat) is resolved from the query text at
+        # resolve time via the trigram source further down; a body known to
+        # the Organization table is therefore answerable without being
+        # enumerated here.
         sources:
-          - db:
-              table: Organization
-              column: name
-              where_regex: "(?i)(ortschaftsrat|gemeinderat|ausschuss|beirat)"
-          - db:
-              table: Organization
-              column: shortname
-              where_regex: "(?i)(ortschaftsrat|gemeinderat|ausschuss|beirat)"
           - hard:
               - "Gemeinderat"
               - "Ortschaftsrat"
               - "Ausschuss"
+              - "Beirat"
+          # change: generic-gremium-routing — resolution source (not choice
+          # vocabulary): kind-scoped free-text match of the query against
+          # Organization names at resolve time. Deterministic compound
+          # containment first ("umweltausschuss" -> Ausschuss für Umwelt und
+          # Gesundheit), pg word_similarity > threshold as the typo fallback
+          # ("neuereut" -> Ortschaftsrat Neureut). The kind token(s) are
+          # stripped from the query before scoring, so a bare "letzter
+          # ortschaftsrat" never narrows the scope (broad kind scope
+          # parity). Calibration (2026-12-28, live sweep: 115 probes over
+          # the 29 bodies = full-name/compound/short/typo variants):
+          # containment tier decides before threshold (e.g. "letzte
+          # sitzung umweltausschuss" -> AUG word-sim 0.857 vs runner-up
+          # 0.778 — but the compound tier picks it regardless); 0.5 gates
+          # only typos ("neuereut" measured 0.62-0.83, worst-case
+          # wettersbac-typo ties land in alternates-within-delta).
+          # threshold/ambiguity_delta validated as-is. Keys of
+          # kind_scopes are the normalized (lowercase) kinds from the hard
+          # list above; values are name regexes (matched case-insensitively).
+          - trigram:
+              tables: ["Organization"]
+              column: name
+              alt_column: shortname
+              threshold: 0.5
+              ambiguity_delta: 0.1
+              top_k: 5
+              kind_scopes:
+                gemeinderat: "gemeinderat"
+                ortschaftsrat: "ortschaftsrat"
+                ausschuss: "ausschuss"
+                beirat: "beirat"
     groups:
       gremium:
         - primary: "Gemeinderat"

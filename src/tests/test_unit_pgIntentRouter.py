@@ -173,6 +173,237 @@ class TestParseAnswers:
         assert out["slots"]["gremium"] == "bauausschuss"
 
 
+class TestGremiumKinds:
+    """change: generic-gremium-routing — kind-level slot vocabulary."""
+
+    def test_vocab_is_kinds_only(self, cfg):
+        from src.pgIntentRouter import build_slot_vocab
+
+        gi = find_intent(cfg, "ask_gremium_recent")
+        # a hard-only vocabulary never touches the (unused) connection
+        assert build_slot_vocab(None, gi, "gremium") == [
+            "gemeinderat", "ortschaftsrat", "ausschuss", "beirat"]
+
+    def test_choice_question_single_chunk_kinds(self, cfg):
+        kinds = ["gemeinderat", "ortschaftsrat", "ausschuss", "beirat"]
+        q = build_questions(cfg, kinds)
+        assert set(q) == ({i["name"] for i in cfg["intents"]}
+                          | {"slot_gremium"})
+        assert list(q["slot_gremium"]["criteria"]) == kinds
+
+    def test_parse_answers_accepts_kind_choice(self):
+        answers = {"slot_gremium": {"choice": "ortschaftsrat"}}
+        out = parse_answers(load_intents_config(), answers,
+                            ["gemeinderat", "ortschaftsrat", "ausschuss",
+                             "beirat"])
+        assert out["slots"]["gremium"] == "ortschaftsrat"
+
+
+class TestGremiumBodyResolution:
+    """change: generic-gremium-routing — trigram body resolution tiers:
+    exact word match > compound containment > word_similarity above the
+    config threshold; alternates within the ambiguity delta."""
+
+    @staticmethod
+    def _cand(name, sim=0.0, shortname=None):
+        return {"sid": abs(hash(name)) % 100000, "name": name,
+                "shortname": shortname, "sim": sim}
+
+    _ORS = ["Ortschaftsrat Durlach", "Ortschaftsrat Grötzingen",
+            "Ortschaftsrat Hohenwettersbach", "Ortschaftsrat Neureut",
+            "Ortschaftsrat Stupferich", "Ortschaftsrat Wettersbach",
+            "Ortschaftsrat Wolfartsweier"]
+
+    def _ors(self, sims=None):
+        return [self._cand(n, (sims or {}).get(n, 0.2)) for n in self._ORS]
+
+    def test_district_exact_word_wins(self):
+        cands = self._ors({"Ortschaftsrat Neureut": 0.4}) + [
+            self._cand("Gemeinderat", 0.3)]
+        out = ir._pick_gremium_body(
+            cands, "was wurde im letzten neureut beschlossen",
+            threshold=0.5, delta=0.1)
+        assert out["orgs"] == ["Ortschaftsrat Neureut"]
+        assert out["note"] == ""
+
+    def test_compound_committee_resolves(self):
+        cands = [
+            self._cand("Ausschuss für Umwelt und Gesundheit", 0.2, "AUG"),
+            self._cand("Bauausschuss", 0.6, "BA"),
+            self._cand("Kulturausschuss", 0.55, "KultA")]
+        out = ir._pick_gremium_body(
+            cands, "letzte sitzung umweltausschuss", threshold=0.5, delta=0.1)
+        assert out["orgs"] == ["Ausschuss für Umwelt und Gesundheit"]
+        assert out["alternates"] == []
+
+    def test_shortname_equality_resolves(self):
+        cands = [
+            self._cand("Haupt- und Finanzausschuss", 0.1, "HFA"),
+            self._cand("Sozialausschuss", 0.6, "SozA")]
+        out = ir._pick_gremium_body(
+            cands, "letzte sitzung hfa", threshold=0.5, delta=0.1)
+        assert out["orgs"] == ["Haupt- und Finanzausschuss"]
+
+    def test_bare_kind_residual_selects_nothing(self):
+        out = ir._pick_gremium_body(
+            self._ors(), "letzte", threshold=0.5, delta=0.1)
+        assert out is None
+
+    def test_threshold_gates_typo_matches(self):
+        typo = self._ors({"Ortschaftsrat Neureut": 0.3})
+        assert ir._pick_gremium_body(
+            typo, "neuereut", threshold=0.5, delta=0.1) is None
+        ok = self._ors({"Ortschaftsrat Neureut": 0.62})
+        out = ir._pick_gremium_body(ok, "neuereut", threshold=0.5, delta=0.1)
+        assert out is not None and out["orgs"] == ["Ortschaftsrat Neureut"]
+
+    def test_ambiguity_delta_reports_alternates(self):
+        cands = [
+            self._cand(
+                "Betriebsausschuss Eigenbetrieb Abfallwirtschaft und "
+                "Stadtreinigung", 0.5, "EBAW"),
+            self._cand("Betriebsausschuss Eigenbetrieb Stadtentwässerung",
+                       0.5, "SEKA"),
+            self._cand('Betriebsausschuss "Eigenbetrieb Fußballstadion im '
+                       'Wildpark"', 0.5, "BetrA Fußball")]
+        out = ir._pick_gremium_body(
+            cands, "letzte sitzung betriebsausschuss abfallwirtschaft",
+            threshold=0.5, delta=0.1)
+        assert out["orgs"] == ["Betriebsausschuss Eigenbetrieb "
+                               "Abfallwirtschaft und Stadtreinigung"]
+        assert "Betriebsausschuss Eigenbetrieb Stadtentwässerung" \
+            in out["alternates"]
+        assert "auch gefunden" in out["note"]
+
+    def test_exact_beats_embedded_district(self):
+        cands = self._orns = [
+            self._cand("Ortschaftsrat Wettersbach", 0.2),
+            self._cand("Ortschaftsrat Hohenwettersbach", 0.2)]
+        out = ir._pick_gremium_body(
+            cands, "wettersbach", threshold=0.5, delta=0.1)
+        assert out["orgs"] == ["Ortschaftsrat Wettersbach"]
+        assert out["alternates"] == []
+
+    def test_strip_kind_tokens_keeps_compounds(self):
+        assert ir._strip_kind_tokens(
+            "was wurde im letzten ortschaftsrat neureut beschlossen",
+            "ortschaftsrat") == "was wurde im letzten neureut beschlossen"
+        # the compound carries the BODY signal — the kind word inside it
+        # must not be stripped
+        assert ir._strip_kind_tokens(
+            "letzte sitzung umweltausschuss", "ausschuss") \
+            == "letzte sitzung umweltausschuss"
+
+    def test_trigram_spec_scanned_from_sources(self, cfg):
+        gi = find_intent(cfg, "ask_gremium_recent")
+        spec = ir._gremium_trigram_spec(gi)
+        assert spec["tables"] == ["Organization"]
+        assert spec["column"] == "name"
+        assert spec["kind_scopes"]["ortschaftsrat"] == "ortschaftsrat"
+        # other intents carry no gremium trigram source (location has its
+        # own slot-level trigram, but no gremium slot at all)
+        assert ir._gremium_trigram_spec(find_intent(cfg, "ask_location")) \
+            is None
+
+    def test_kind_scope_lookup_resolve_level(self, cfg, monkeypatch):
+        """resolve_gremium narrows via extraction only for kind terms;
+        full body names use the exact path without touching extraction."""
+        import sqlalchemy as sa
+
+        from src.pgIntentRouter import resolve_gremium
+
+        spec = {"tables": ["Organization"], "column": "name",
+                "alt_column": "shortname", "threshold": 0.5,
+                "ambiguity_delta": 0.1, "top_k": 5,
+                "kind_scopes": {"ortschaftsrat": "ortschaftsrat"}}
+        calls = []
+
+        def fake_sims(session, residual, spec_, scope):
+            calls.append(residual)
+            return [self._cand("Ortschaftsrat Neureut", 0.0)]
+
+        monkeypatch.setattr(ir, "_gremium_word_sims", fake_sims)
+        # the exact/substring fallback path autoloads the org table — stub
+        # it lightweight (no bind needed for the mocked execute below);
+        # meeting resolution is stubbed as well (it autoloads its own tables)
+        monkeypatch.setattr(
+            ir, "Table", lambda *a, **k: sa.table(
+                "Organization", sa.column("name"), sa.column("enddate")))
+        monkeypatch.setattr(
+            ir, "_resolve_meeting",
+            lambda session, orgs, month=None, year=None: {
+                "meeting": None, "note": "", "empty": False})
+
+        class _FakeResult:
+            def scalars(self):
+                return self
+
+            def all(self):
+                return []
+
+        class _FakeS:
+            bind = None
+
+            def execute(self, *a, **k):
+                return _FakeResult()
+
+        out = resolve_gremium(_FakeS(), "ortschaftsrat", [],
+                              query="letzte sitzung ortschaftsrat neureut",
+                              body_spec=spec)
+        assert out["orgs"] == ["Ortschaftsrat Neureut"]
+        assert calls == ["letzte sitzung neureut"]
+        # a full body-name term never enters the extraction path
+        calls.clear()
+        resolve_gremium(_FakeS(), "ortschaftsrat neureut", [],
+                        query="x", body_spec=spec)
+        assert calls == []
+
+
+class TestGremiumCompoundMatchers:
+    """change: generic-gremium-routing — leading-boundary term matching for
+    German compounds in the decode-path helpers."""
+
+    KINDS = ["gemeinderat", "ortschaftsrat", "ausschuss", "beirat"]
+
+    def _decoded(self):
+        return {"intent": "search_topic",
+                "scores": {"search_topic": 0.2}, "slots": {}}
+
+    def test_override_fires_on_compound_session_question(self, cfg):
+        router = IntentRouter(cfg=cfg)
+        out = router._apply_gremium_date_override(
+            self._decoded(),
+            "themen der gemeinderatssitzung im april 2026", self.KINDS)
+        assert out["intent"] == "ask_gremium_recent"
+        assert out["slots"]["gremium"] == "gemeinderat"
+        assert out["override"] == "gremium_date"
+
+    def test_override_fires_on_committee_compound(self, cfg):
+        router = IntentRouter(cfg=cfg)
+        out = router._apply_gremium_date_override(
+            self._decoded(), "letzte sitzung umweltausschuss", self.KINDS)
+        assert out["intent"] == "ask_gremium_recent"
+        assert out["slots"]["gremium"] == "ausschuss"
+
+    def test_override_needs_a_date_frame(self, cfg):
+        router = IntentRouter(cfg=cfg)
+        decoded = self._decoded()
+        out = router._apply_gremium_date_override(
+            decoded, "letzte sitzung umweltausschuss", [])
+        assert out["intent"] == "search_topic"
+        assert "override" not in out
+
+    def test_session_precheck_compounds(self, cfg, monkeypatch):
+        monkeypatch.setattr(ir, "build_slot_vocab",
+                            lambda *a, **k: list(self.KINDS))
+        assert ir.is_gremium_session_query(
+            "themen der gemeinderatssitzung im april 2026", cfg) is True
+        assert ir.is_gremium_session_query(
+            "letzte sitzung umweltausschuss", cfg) is True
+        assert ir.is_gremium_session_query(
+            "was gibt es zum messplatz zu berichten", cfg) is False
+
+
 class TestDecoderFallback:
     def test_unreachable_decoder_degrades_to_fallback(self, cfg):
         class BrokenDecoder:
@@ -207,9 +438,11 @@ class TestResolve:
     def test_unknown_gremium_clears_filters(self, cfg, monkeypatch):
         import src.pgIntentRouter as ir
 
+        # **kw: resolve() may pass query/body_spec (change:
+        # generic-gremium-routing body resolution)
         monkeypatch.setattr(
             ir, "resolve_gremium",
-            lambda session, term, groups, month=None, year=None: {
+            lambda session, term, groups, month=None, year=None, **kw: {
                 "orgs": [], "meeting": None,
                 "note": f"kein Gremium zu '{term}' gefunden",
             },
@@ -367,14 +600,16 @@ class TestLiveDb:
     def cfg(self):
         return load_intents_config()
 
+    # change: generic-gremium-routing — the gremium slot vocabulary is
+    # KIND-LEVEL (the concrete bodies are resolved from the query text at
+    # resolve time; they no longer enter the choice question)
     def test_slot_vocab_contains_councils(self, cfg, session):
         from src.pgIntentRouter import build_slot_vocab
 
         gi = [i for i in cfg["intents"] if "gremium" in (i.get("slots") or {})][0]
         with session.bind.connect() as conn:
             vocab = build_slot_vocab(conn, gi, "gremium")
-        assert "ortschaftsrat neureut" in vocab
-        assert "gemeinderat" in vocab
+        assert vocab == ["gemeinderat", "ortschaftsrat", "ausschuss", "beirat"]
         assert all(v == v.lower().strip() for v in vocab)
 
     def test_latest_held_meeting_wins(self, cfg, session):
@@ -480,6 +715,87 @@ class TestLiveDb:
             )
             names = {r[0] for r in conn.execute(stmt)}
         assert names <= {"Ortschaftsrat Neureut"}
+
+
+    # change: generic-gremium-routing — kind slot + trigram body extraction
+    # against the real Organization rows (pg_trgm word_similarity pass)
+    def _spec(self, cfg):
+        from src.pgIntentRouter import _gremium_trigram_spec
+
+        return _gremium_trigram_spec(find_intent(cfg, "ask_gremium_recent"))
+
+    def test_kind_slot_resolves_named_district(self, cfg, session):
+        from src.pgIntentRouter import resolve_gremium
+
+        groups = (find_intent(cfg, "ask_gremium_recent").get("groups") or {}).get("gremium", [])
+        out = resolve_gremium(session, "ortschaftsrat", groups,
+                              query="was wurde im letzten ortschaftsrat "
+                                    "neureut beschlossen",
+                              body_spec=self._spec(cfg))
+        assert out["orgs"] == ["Ortschaftsrat Neureut"]
+        assert out["meeting"] is not None
+
+    def test_kind_slot_resolves_compound_committee(self, cfg, session):
+        from src.pgIntentRouter import resolve_gremium
+
+        out = resolve_gremium(session, "ausschuss", [],
+                              query="letzte sitzung umweltausschuss",
+                              body_spec=self._spec(cfg))
+        assert out["orgs"] == ["Ausschuss für Umwelt und Gesundheit"]
+
+    def test_kind_slot_resolves_bauausschuss_and_shortname(self, cfg, session):
+        from src.pgIntentRouter import resolve_gremium
+
+        out = resolve_gremium(session, "ausschuss", [],
+                              query="themen der letzten sitzung des "
+                                    "bauausschusses",
+                              body_spec=self._spec(cfg))
+        assert out["orgs"] == ["Bauausschuss"]
+        out = resolve_gremium(session, "ausschuss", [],
+                              query="letzte sitzung hfa",
+                              body_spec=self._spec(cfg))
+        assert out["orgs"] == ["Haupt- und Finanzausschuss"]
+
+    def test_kind_slot_typo_still_resolves(self, cfg, session):
+        from src.pgIntentRouter import resolve_gremium
+
+        out = resolve_gremium(session, "ortschaftsrat", [],
+                              query="letzte sitzung ortschaftsrat neuereut",
+                              body_spec=self._spec(cfg))
+        assert out["orgs"] == ["Ortschaftsrat Neureut"]
+
+    def test_bare_kind_keeps_broad_scope(self, cfg, session):
+        from src.pgIntentRouter import resolve_gremium
+
+        out = resolve_gremium(session, "ortschaftsrat", [],
+                              query="was wurde im letzten ortschaftsrat "
+                                    "beschlossen",
+                              body_spec=self._spec(cfg))
+        assert len(out["orgs"]) == 7
+        assert all(o.startswith("Ortschaftsrat") for o in out["orgs"])
+        assert "mehrere gremien" in out["note"].lower()
+
+    def test_full_body_name_still_exact_path(self, cfg, session):
+        """Guards the slot-filling option-selection contract: the slot
+        filled with a FULL body name runs the exact path, never the
+        extraction."""
+        from src.pgIntentRouter import resolve_gremium
+
+        out = resolve_gremium(session, "ortschaftsrat neureut", [],
+                              query="letzte sitzung ortschaftsrat neureut",
+                              body_spec=self._spec(cfg))
+        assert out["orgs"] == ["Ortschaftsrat Neureut"]
+        assert out["meeting"] is not None
+
+    def test_unknown_body_of_kind_falls_to_broad_scope(self, cfg, session):
+        from src.pgIntentRouter import resolve_gremium
+
+        out = resolve_gremium(session, "ausschuss", [],
+                              query="letzte sitzung des gremiums "
+                                    "quarkattentat",
+                              body_spec=self._spec(cfg))
+        assert len(out["orgs"]) > 1  # broad kind scope, no arbitrary body
+        assert "mehrere gremien" in out["note"].lower()
 
 
 class TestParallelRecall:

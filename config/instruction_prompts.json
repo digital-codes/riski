@@ -122,9 +122,9 @@
       "source": "src/pgIntentRouter.py:186"
     },
     "intent-gremium-slot-question": {
-      "description": "SystemOne choice question template for the gremium slot (pgIntentRouter build_questions)",
-      "text": "Welches Gremium (Rat, Ortschaftsrat, Ausschuss) ist in der Benutzeranfrage gemeint?",
-      "source": "src/pgIntentRouter.py:197"
+      "description": "SystemOne choice question template for the gremium slot (pgIntentRouter build_questions; change generic-gremium-routing: kinds only, the concrete body/district comes from the query text)",
+      "text": "Welche Gremienart (Gemeinderat, Ortschaftsrat, Ausschuss, Beirat) ist in der Benutzeranfrage gemeint? Der konkrete Gremiumsname oder Ortsteil steckt im Text der Anfrage; wähle nur die Gremienart.",
+      "source": "src/pgIntentRouter.py:207"
     },
     "rerank-relevance": {
       "description": "Reranking chat-path system prompt (pgTimeline); {lang} interpolated at the call site",

@@ -243,6 +243,7 @@
   `<db>_<date>_<HHMM>.dump` scheme); no consumer parsed it.
 
 ## 15. SystemOne EU choice limit broke the intent router — DONE 2026-12-27
+##      (root-fix supersession 2026-12-28: change generic-gremium-routing)
 
 - **Symptom**: every `/ask` decoded with
   "decision model unreachable: 422 Unprocessable Entity" (GreenPT
@@ -261,6 +262,13 @@
   surfaces 4xx response bodies instead of httpx's bare status line.
   Other SystemOne consumers (kg tagging/crosscheck) use per-question
   noul — unaffected.
+- **Follow-up landed** (`openspec/changes/archive/2026-12-28-generic-gremium-routing`,
+  2026-12-28): the gremium slot vocabulary is now kind-level (4 kinds,
+  single un-chunked choice question); the concrete body resolves from the
+  query text (compound containment + pg word_similarity against
+  `Organization`). The chunking machinery stays as a safety net (still
+  unit-tested with synthetic >26 vocabularies) but is no longer exercised
+  by production vocabulary.
 - **Evidence**: live probes (docs shape 200; 30-option choice 422; real
   payload 422 naming slot_gremium; post-fix decode OK: "letzter
   gemeinderat" → ask_gremium_recent + gremium=gemeinderat, bauausschuss

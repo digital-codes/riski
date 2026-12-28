@@ -10,7 +10,11 @@ Components:
     normalised to lowercase/trimmed matching space
   - SystemOne decision-model client (choice/noul/score question modes)
   - gremium meeting resolution ("letzter Ortschaftsrat X" -> latest held
-    meeting of the org group)
+    meeting of the org group); since change: generic-gremium-routing the
+    gremium slot carries the generic KINDS only (Gemeinderat,
+    Ortschaftsrat, Ausschuss, Beirat) and the concrete body (district,
+    topical committee) is extracted from the raw query at resolve time
+    (compound containment first, pg word_similarity as typo fallback)
   - route execution against search_and_summarize with derived filters and
     an empty-result fallback ladder
 """
@@ -419,13 +423,25 @@ class SystemOneDecoder:
 def resolve_gremium(session, term: Optional[str],
                     groups: List[Dict[str, Any]],
                     month: Optional[int] = None,
-                    year: Optional[int] = None) -> Dict[str, Any]:
+                    year: Optional[int] = None,
+                    query: Optional[str] = None,
+                    body_spec: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Resolve a gremium term to organizations and the target meeting.
 
     Org groups (config) merge one-off sub-orgs into their parent at
     resolve time. With ``month``/``year`` (change:
     fix-gremium-session-docs-thread, task 2.2) the meeting is filtered to
     that month/year. Returns {orgs, meeting, note, empty, months_with_docs?}.
+
+    change: generic-gremium-routing — the decoder slot carries only the
+    generic KINDS (Gemeinderat/Ortschaftsrat/Ausschuss/Beirat). When the
+    term is a kind and ``body_spec`` carries the trigram resolution config,
+    the concrete body (Ortschaftsrat district, topical Ausschuss/Beirat) is
+    extracted from the raw ``query`` (:func:`_extract_gremium_body`,
+    compound containment first, ``word_similarity`` as typo fallback); body
+    extraction is SKIPPED when the stripped residual carries no body
+    signal, so a bare kind falls through to the broad kind scope (the
+    existing exact/substring path — today's generic behaviour, parity).
     """
     out: Dict[str, Any] = {"orgs": [], "meeting": None, "note": ""}
     norm_term = normalize_value(term) if term else ""
@@ -433,10 +449,7 @@ def resolve_gremium(session, term: Optional[str],
         out["note"] = "kein Gremium in der Anfrage erkannt"
         return out
 
-    meta = MetaData()
-    org = Table("Organization", meta, autoload_with=session.bind)
-
-    # exact/substring match against primary names and group members
+    # config-only group match first (no DB): the Gemeinderat sub-org merge
     matched_group = None
     for group in groups or []:
         names = [group.get("primary", "")] + list(group.get("merged", []) or [])
@@ -448,6 +461,8 @@ def resolve_gremium(session, term: Optional[str],
             break
 
     if matched_group:
+        meta = MetaData()
+        org = Table("Organization", meta, autoload_with=session.bind)
         rows = session.execute(
             select(org.c.name).where(
                 org.c.name.in_(matched_group),
@@ -456,31 +471,246 @@ def resolve_gremium(session, term: Optional[str],
         ).scalars().all()
         out["orgs"] = list(rows)
     else:
-        # exact normalized match first, then substring fallback
-        rows = session.execute(
-            select(org.c.name).where(
-                sa.func.lower(org.c.name) == norm_term
-            )
-        ).scalars().all()
-        if not rows:
-            like = f"%{norm_term}%"
+        # change: generic-gremium-routing — kind-scoped body extraction from
+        # the raw query (the slot value alone no longer names a body); runs
+        # BEFORE the organization-table access so a resolved body needs no
+        # ORM autoload
+        extracted = None
+        if body_spec and query:
+            scopes = {
+                normalize_value(k): v
+                for k, v in (body_spec.get("kind_scopes") or {}).items()
+            }
+            if norm_term in scopes:
+                residual = _strip_kind_tokens(normalize_value(query), norm_term)
+                if residual.strip():
+                    extracted = _extract_gremium_body(
+                        session, residual, scopes[norm_term], body_spec)
+        if extracted:
+            out["orgs"] = extracted["orgs"]
+            if extracted.get("note"):
+                out["note"] = extracted["note"]
+        else:
+            meta = MetaData()
+            org = Table("Organization", meta, autoload_with=session.bind)
+            # exact normalized match first, then substring fallback
             rows = session.execute(
-                select(org.c.name).where(org.c.name.ilike(like)).limit(10)
+                select(org.c.name).where(
+                    sa.func.lower(org.c.name) == norm_term
+                )
             ).scalars().all()
-        out["orgs"] = list(rows)
-        if len(rows) > 1:
-            out["note"] = (
-                f"mehrere Gremien passend zu '{term}' gefunden; "
-                "Suche ueber alle Treffer"
-            )
+            if not rows:
+                like = f"%{norm_term}%"
+                rows = session.execute(
+                    select(org.c.name).where(org.c.name.ilike(like)).limit(10)
+                ).scalars().all()
+            out["orgs"] = list(rows)
+            if len(rows) > 1:
+                out["note"] = (
+                    f"mehrere Gremien passend zu '{term}' gefunden; "
+                    "Suche ueber alle Treffer"
+                )
 
     if not out["orgs"]:
         out["note"] = f"kein Gremium zu '{term}' gefunden"
         return out
 
     meeting = _resolve_meeting(session, out["orgs"], month=month, year=year)
+    # change: generic-gremium-routing — keep BOTH notes (several-orgs scope
+    # + document-less-meeting skip): the meeting note no longer overwrites
+    # the resolution note
+    org_note = out["note"]
     out.update(meeting)
+    if org_note and meeting.get("note") and org_note != meeting.get("note"):
+        out["note"] = org_note + " — " + meeting["note"]
     return out
+
+
+# change: generic-gremium-routing — body resolution tuning + ranking knobs
+DEFAULT_GREMIUM_THRESHOLD = 0.5
+DEFAULT_GREMIUM_DELTA = 0.1
+DEFAULT_GREMIUM_TOP_K = 5
+# words below this length carry no body evidence (compound containment /
+# equality minimum); keeps articles and short fragments out of the match
+GREMIUM_MIN_WORD_LEN = 3
+# containment requires both words at least this long ('umwelt' ⊂
+# 'umweltausschuss'); shorter words are too noisy for containment
+GREMIUM_MIN_COMPOUND_LEN = 4
+# org-name words that never count as body evidence (equality/containment
+# only) — committee names share them, they would tie unrelated bodies
+GREMIUM_NAME_STOPWORDS = {
+    "für", "und", "der", "die", "das", "den", "dem", "des", "zum",
+    "im", "in", "von", "mit",
+}
+# word splitter shared by the SQL trigram pass and the Python tiers
+GREMIUM_WORD_SPLIT_RE = "[^a-zäöüß]+"
+# composite ranking: exact word match > compound containment > trigram
+# typo match; the tier gaps exceed the ambiguity delta so alternates stay
+# within one tier
+_GREMIUM_SCORE_EXACT = 3.9
+_GREMIUM_SCORE_COMPOUND = 2.75
+_GREMIUM_TRIGRAM_CAP = 0.9
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# organization name words the compound/equality tiers ignore; the SQL
+# word split lowercases before splitting, so plain lowercase suffices
+_WS_RE = re.compile(GREMIUM_WORD_SPLIT_RE)
+
+
+def _gremium_words(text: str) -> List[str]:
+    """Letter-words (>= GREMIUM_MIN_WORD_LEN) of a lowercased name."""
+    return [w for w in _WS_RE.split((text or "").lower())
+            if len(w) >= GREMIUM_MIN_WORD_LEN]
+
+
+def _strip_kind_tokens(norm_query: str, kind: str) -> str:
+    """Remove whole-word occurrences of the kind (e.g. 'ortschaftsrat')
+    from the normalized query; compounds keep their kind prefix ('umwel­
+    ausschuss' is a body signal, not a kind mention)."""
+    return " ".join(w for w in norm_query.split() if w != kind)
+
+
+def _gremium_trigram_spec(intent: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The gremium slot's trigram body-resolution source spec (mirrors
+    :func:`_location_slot_spec` for the location slot)."""
+    slot = (intent.get("slots") or {}).get("gremium") or {}
+    for src in slot.get("sources") or []:
+        if "trigram" in src:
+            return src["trigram"] or {}
+    return None
+
+
+def _gremium_word_sims(session, residual: str, spec: Dict[str, Any],
+                       scope: str) -> List[Dict[str, Any]]:
+    """Scoped live organizations with their best pg word_similarity between
+    any name/shortname word and the residual query (typo evidence; the
+    deterministic compound/equality tiers are computed from the returned
+    raw strings in :func:`_pick_gremium_body`). Identifiers come from repo
+    config only and are validated against the safe identifier charset."""
+    table = (spec.get("tables") or ["Organization"])[0]
+    column = spec.get("column") or "name"
+    alt = spec.get("alt_column") or ""
+    for ident in (table, column, alt):
+        if ident and not _IDENT_RE.match(ident):
+            raise ValueError(f"unsafe identifier in gremium trigram spec: {ident!r}")
+    alt_sel = f"o.\"{alt}\" AS shortname" if alt else "NULL AS shortname"
+    alt_concat = f" || ' ' || COALESCE(o.\"{alt}\", '')" if alt else ""
+    stmt = text(
+        f'SELECT o."sid" AS sid, o."{column}" AS name, {alt_sel}, max(t.sim) AS sim '
+        f'FROM "{table}" o '
+        f"CROSS JOIN LATERAL ("
+        f"SELECT word_similarity(w, :residual) AS sim "
+        f"FROM regexp_split_to_table("
+        f"lower(COALESCE(o.\"{column}\", ''){alt_concat}), :splitre) AS w "
+        f"WHERE length(w) >= :minw) t "
+        f'WHERE (o."enddate" IS NULL OR o."enddate" >= now()) '
+        f'AND o."{column}" ~* :scope '
+        f'GROUP BY o."sid", o."{column}", o."{alt}"'
+        if alt else
+        f'SELECT o."sid" AS sid, o."{column}" AS name, NULL AS shortname, '
+        f"max(t.sim) AS sim FROM \"{table}\" o "
+        f"CROSS JOIN LATERAL ("
+        f"SELECT word_similarity(w, :residual) AS sim "
+        f"FROM regexp_split_to_table("
+        f"lower(COALESCE(o.\"{column}\", '')), :splitre) AS w "
+        f"WHERE length(w) >= :minw) t "
+        f'WHERE (o."enddate" IS NULL OR o."enddate" >= now()) '
+        f'AND o."{column}" ~* :scope '
+        f'GROUP BY o."sid", o."{column}"'
+    )
+    rows: List[Dict[str, Any]] = []
+    try:
+        for r in session.execute(stmt, {
+            "residual": residual, "splitre": GREMIUM_WORD_SPLIT_RE,
+            "minw": GREMIUM_MIN_WORD_LEN, "scope": scope,
+        }).mappings():
+            rows.append({
+                "sid": r["sid"], "name": r["name"],
+                "shortname": r.get("shortname"), "sim": float(r["sim"] or 0.0),
+            })
+    except Exception:  # noqa: BLE001 — non-postgres test backends/tests
+        return []
+    return rows
+
+
+def _pick_gremium_body(candidates: List[Dict[str, Any]], residual: str,
+                       threshold: float, delta: float,
+                       top_k: int = DEFAULT_GREMIUM_TOP_K) -> Optional[Dict[str, Any]]:
+    """Pick the best body among trigram candidates by compound evidence.
+
+    Deterministic tiers per candidate (name+shortname words vs query words):
+    exact word match > compound containment (a word is a substring of the
+    other, both >= GREMIUM_MIN_COMPOUND_LEN) > pg word_similarity above
+    ``threshold``. Returns {orgs, alternates, note} or None when nothing
+    matches; ``orgs`` holds the organizations named like the best ranking
+    body, ``alternates`` the runner-ups of the same tier within ``delta``.
+    """
+    qwords = [w for w in residual.split()
+              if len(w) >= GREMIUM_MIN_WORD_LEN
+              and w not in GREMIUM_NAME_STOPWORDS]
+
+    ranked: List[Dict[str, Any]] = []
+    for c in candidates:
+        owords = [w for w in _gremium_words(
+            (c.get("name") or "") + " " + (c.get("shortname") or ""))
+            if w not in GREMIUM_NAME_STOPWORDS]
+        exact = sum(len(w) for w in owords if w in qwords)
+        compound = sum(
+            len(w) for w in owords
+            if len(w) >= GREMIUM_MIN_COMPOUND_LEN and w not in qwords
+            and any(len(q) >= GREMIUM_MIN_COMPOUND_LEN
+                    and (w in q or q in w) for q in qwords)
+        )
+        sim = float(c.get("sim") or 0.0)
+        if exact:
+            composite, sec = _GREMIUM_SCORE_EXACT, float(exact)
+        elif compound:
+            composite, sec = _GREMIUM_SCORE_COMPOUND, float(compound)
+        elif sim > threshold:
+            composite, sec = 1.0 + min(sim, _GREMIUM_TRIGRAM_CAP), sim
+        else:
+            continue
+        ranked.append({
+            "sid": c.get("sid"), "name": c.get("name") or "",
+            "composite": composite, "sec": sec,
+            "norm": normalize_value(c.get("name") or ""),
+        })
+    if not ranked:
+        return None
+    ranked.sort(key=lambda r: (-r["composite"], -r["sec"], r["norm"], r["sid"]))
+    ranked = ranked[:max(1, int(top_k))]
+
+    best = ranked[0]
+    orgs = [r["name"] for r in ranked if r["norm"] == best["norm"]]
+    alternates = [r for r in ranked
+                  if r["norm"] != best["norm"]
+                  and r["composite"] >= best["composite"] - delta]
+    out = {"orgs": orgs, "alternates": [r["name"] for r in alternates],
+           "note": ""}
+    if alternates:
+        names = ", ".join(r["name"] for r in alternates)
+        out["note"] = (
+            f"mehrere Gremien passend zur Anfrage gefunden; "
+            f"'{best['name']}' verwendet (auch gefunden: {names})"
+        )
+    return out
+
+
+def _extract_gremium_body(session, residual: str, scope: str,
+                          spec: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Kind-scoped body extraction from the residual query (change:
+    generic-gremium-routing): candidates = live organizations whose name
+    matches the kind scope (config regex), scored by
+    :func:`_pick_gremium_body`. Returns {orgs, alternates, note} or None
+    when no body is recognizable (callers fall through to the broad kind
+    scope via the exact/substring path)."""
+    threshold = float(spec.get("threshold", DEFAULT_GREMIUM_THRESHOLD))
+    delta = float(spec.get("ambiguity_delta", DEFAULT_GREMIUM_DELTA))
+    top_k = int(spec.get("top_k", DEFAULT_GREMIUM_TOP_K))
+    candidates = _gremium_word_sims(session, residual, spec, scope)
+    if not candidates:
+        return None
+    return _pick_gremium_body(candidates, residual, threshold, delta, top_k)
+
 
 
 # German months for the meeting-date filter (change:
@@ -1160,8 +1390,12 @@ class IntentRouter:
         norm_q = normalize_value(query)
         grem_term = None
         for term in gremium_vocab or []:
-            if term and re.search(r"\b" + re.escape(normalize_value(term)) + r"\b",
-                                  norm_q):
+            # containment (change: generic-gremium-routing): kind words sit
+            # at the HEAD of compounds ("gemeinderatssitzung") or buried as
+            # suffixes/genitives ("umweltausschuss", "bauausschusses") — a
+            # boundary regex misses both; containment is the documented
+            # gremium option-matching convention
+            if term and normalize_value(term) in norm_q:
                 grem_term = term
                 break
         if grem_term is None or (month is None and names_last is None):
@@ -1205,8 +1439,12 @@ class IntentRouter:
             m_month, m_year = gremium_meeting_extract(query, term)
             if m_month is None:
                 m_month, m_year = extract_meeting_date(query)
-            grem = resolve_gremium(session, term, groups,
-                                   month=m_month, year=m_year)
+            # change: generic-gremium-routing — pass the raw query + the
+            # slot's trigram body-resolution spec so the kind-level slot
+            # value resolves to the concrete body (district/committee)
+            grem = resolve_gremium(
+                session, term, groups, month=m_month, year=m_year,
+                query=query, body_spec=_gremium_trigram_spec(intent))
             resolved["gremium"] = grem
             if grem.get("empty") and grem.get("note"):
                 # change: fix-gremium-session-docs-thread — month filter
@@ -1470,8 +1708,9 @@ def is_gremium_session_query(query: str,
     names = [g.get("primary", "") for g in groups] + [
         m for g in groups for m in (g.get("merged") or [])]
     for name in names:
-        if name and re.search(
-                r"\b" + re.escape(normalize_value(name)) + r"\b", norm_q):
+        # containment (change: generic-gremium-routing): compounds ("gemein­
+        # ratssitzung") name the gremium inside the word
+        if name and normalize_value(name) in norm_q:
             return True
     # aliases live in the slot vocabulary (e.g. "gr" for Gemeinderat) —
     # DB-scan once; the same query the decode uses via build_slot_vocab
@@ -1479,8 +1718,7 @@ def is_gremium_session_query(query: str,
         from src.db import get_engine
         vocab = build_slot_vocab(get_engine(readonly=True).connect(), gremium_intent, "gremium")
         for term in vocab:
-            if term and re.search(
-                    r"\b" + re.escape(normalize_value(term)) + r"\b", norm_q):
+            if term and normalize_value(term) in norm_q:
                 return True
     except Exception:  # pragma: no cover - vocab failure → config-only path
         pass
