@@ -50,6 +50,10 @@ def isolated(monkeypatch, tmp_path):
                         tmp_path / "erasure_state" / "watermark.json")
     monkeypatch.setattr("src.privacy.public_key_available", lambda: True)
     monkeypatch.setattr("src.privacy.private_key_available", lambda: True)
+    # hermetic gate DDL provisioning: the default succeeds unless a test
+    # overrides ensure_gate_ddl / gate_enabled itself
+    monkeypatch.setattr("src.update.pgIngestGate.ensure_gate_ddl",
+                        lambda engine=None: None)
     # hermetic binary check: pretend pg_dump/pg_restore exist unless a test
     # overrides which() itself
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/fake")
@@ -187,6 +191,61 @@ def test_db_unreachable_reported(isolated, monkeypatch):
 
     monkeypatch.setattr(ru, "get_engine", broken_engine)
     problems = ru.preflight(selected=["ocr"])
+    assert any("database unreachable" in p for p in problems)
+
+
+# ----------------------------------------------------------------------
+# ingest-gate DDL provisioning (sync/ocr consult the gate)
+# ----------------------------------------------------------------------
+
+def test_preflight_gate_ensured_for_gate_phases(isolated, monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr("src.update.pgIngestGate.ensure_gate_ddl",
+                        lambda engine=None: seen.append(engine))
+    assert ru.preflight(selected=["sync", "ocr"]) == []
+    assert len(seen) == 1  # one provisioning pass, not one per phase
+    assert "ingest-gate DDL" in capsys.readouterr().out
+
+
+def test_preflight_gate_failure_named(isolated, monkeypatch):
+    monkeypatch.setattr("src.update.pgIngestGate.ensure_gate_ddl",
+                        lambda engine=None:
+                        "ingest-gate DDL unusable (boom)")
+    problems = ru.preflight(selected=["sync"])
+    assert ["ingest-gate DDL unusable (boom)"] == problems
+
+
+def test_preflight_gate_untouched_without_gate_phases(isolated, monkeypatch):
+    def must_not_run(engine=None):
+        raise AssertionError("gate DDL provisioning ran without sync/ocr")
+
+    monkeypatch.setattr("src.update.pgIngestGate.ensure_gate_ddl",
+                        must_not_run)
+    assert ru.preflight(selected=["tags", "snapshot"]) == []
+
+
+def test_preflight_gate_legacy_mode_skips(isolated, monkeypatch):
+    def must_not_run(engine=None):
+        raise AssertionError("legacy mode must not touch the gate DDL")
+
+    monkeypatch.setenv("RISKI_INGEST_GATE", "legacy")
+    monkeypatch.setattr("src.update.pgIngestGate.ensure_gate_ddl",
+                        must_not_run)
+    assert ru.preflight(selected=["sync", "ocr"]) == []
+
+
+def test_preflight_gate_skipped_when_db_down(isolated, monkeypatch):
+    def broken_engine(*a, **k):
+        raise RuntimeError("no route to host")
+
+    monkeypatch.setattr(ru, "get_engine", broken_engine)
+
+    def must_not_run(engine=None):
+        raise AssertionError("gate DDL provisioning ran on a dead DB")
+
+    monkeypatch.setattr("src.update.pgIngestGate.ensure_gate_ddl",
+                        must_not_run)
+    problems = ru.preflight(selected=["sync"])
     assert any("database unreachable" in p for p in problems)
 
 

@@ -16,35 +16,43 @@ from sqlalchemy import create_engine, text
 from src.update import pgIngestGate as g
 
 
+def _create_fixture_schema(conn, checksum_columns: bool = True) -> None:
+    """File + link-graph/table shape needed by the view (sqlite stand-in)."""
+    file_cols = ('sid INTEGER PRIMARY KEY, "oparlKey" VARCHAR(255), '
+                 '"downloadurl" VARCHAR(500), "modified" VARCHAR(64), '
+                 'teaser TEXT, isProtocoll INTEGER DEFAULT 0, '
+                 'protocolResultScope VARCHAR(64), deleted INTEGER DEFAULT 0')
+    if checksum_columns:
+        file_cols += (', checksum VARCHAR(64), checksum_algorithm '
+                      'VARCHAR(16), ingested_at TIMESTAMP')
+    conn.execute(text(f'CREATE TABLE "File" ({file_cols})'))
+    for t, cols in (
+        ("Meeting", "sid INTEGER PRIMARY KEY, start_date DATE, date DATE"),
+        ("File__meeting__Meeting", '"srcSid" INTEGER, "tgtSid" INTEGER'),
+        ("AgendaItem", "sid INTEGER PRIMARY KEY, \"meetingSid\" INTEGER"),
+        ("AgendaItem__auxiliaryFile__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
+        ("AgendaItem__consultation__Consultation", '"srcSid" INTEGER, "tgtSid" INTEGER'),
+        ("Consultation", "sid INTEGER PRIMARY KEY, \"meetingSid\" INTEGER"),
+        ("Paper__auxiliaryFile__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
+        ("Paper__consultation__Consultation", '"srcSid" INTEGER, "tgtSid" INTEGER'),
+        ("Meeting__auxiliaryFile__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
+        ("Meeting__invitation__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
+        ("Meeting__resultsProtocol__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
+        ("Meeting__verbatimProtocol__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
+        ("File_chunks", '"file_sid" INTEGER'),
+        ("file_tags_assoc_compat", "oparl_key VARCHAR(255)"),
+        ("fileStageStatus", '"oparlKey" VARCHAR(255), stage VARCHAR(32), '
+                            'status VARCHAR(16), reason VARCHAR(500), attempts INTEGER, '
+                            '"updatedAt" TIMESTAMP'),
+    ):
+        conn.execute(text(f'CREATE TABLE "{t}" ({cols})'))
+
+
 @pytest.fixture()
 def engine(tmp_path):
     eng = create_engine("sqlite://")
     with eng.begin() as conn:
-        conn.execute(text('CREATE TABLE "File" (sid INTEGER PRIMARY KEY, '
-                          '"oparlKey" VARCHAR(255), "downloadurl" VARCHAR(500), '
-                          '"modified" VARCHAR(64), teaser TEXT, isProtocoll INTEGER DEFAULT 0, '
-                          'protocolResultScope VARCHAR(64), deleted INTEGER DEFAULT 0, '
-                          'checksum VARCHAR(64), checksum_algorithm VARCHAR(16), ingested_at TIMESTAMP)'))
-        for t, cols in (
-            ("Meeting", "sid INTEGER PRIMARY KEY, start_date DATE, date DATE"),
-            ("File__meeting__Meeting", '"srcSid" INTEGER, "tgtSid" INTEGER'),
-            ("AgendaItem", "sid INTEGER PRIMARY KEY, \"meetingSid\" INTEGER"),
-            ("AgendaItem__auxiliaryFile__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
-            ("AgendaItem__consultation__Consultation", '"srcSid" INTEGER, "tgtSid" INTEGER'),
-            ("Consultation", "sid INTEGER PRIMARY KEY, \"meetingSid\" INTEGER"),
-            ("Paper__auxiliaryFile__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
-            ("Paper__consultation__Consultation", '"srcSid" INTEGER, "tgtSid" INTEGER'),
-            ("Meeting__auxiliaryFile__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
-            ("Meeting__invitation__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
-            ("Meeting__resultsProtocol__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
-            ("Meeting__verbatimProtocol__File", '"srcSid" INTEGER, "tgtSid" INTEGER'),
-            ("File_chunks", '"file_sid" INTEGER'),
-            ("file_tags_assoc_compat", "oparl_key VARCHAR(255)"),
-            ("fileStageStatus", '"oparlKey" VARCHAR(255), stage VARCHAR(32), '
-                                'status VARCHAR(16), reason VARCHAR(500), attempts INTEGER, '
-                                '"updatedAt" TIMESTAMP'),
-        ):
-            conn.execute(text(f'CREATE TABLE "{t}" ({cols})'))
+        _create_fixture_schema(conn)
     g.ensure_view(eng)
     # module functions default to get_engine(); tests inject this fixture
     # sqlite engine (module attribute only — never src.db globally)
@@ -253,6 +261,62 @@ def test_gate_kill_switch(monkeypatch):
     assert g.gate_enabled() is False
     monkeypatch.setenv("RISKI_INGEST_GATE", "")
     assert g.gate_enabled() is True
+
+
+# ----------------------------------------------------------------------
+# ensure_gate_ddl (preflight auto-provisioning; the deployment symptom:
+# view/columns never ensured on a host)
+# ----------------------------------------------------------------------
+
+def _deployment_state_engine(checksum_columns: bool = True):
+    """Full fixture schema but WITHOUT the view — the deployment-host
+    state that degrades the crawler to folder behavior."""
+    eng = create_engine("sqlite://")
+    with eng.begin() as conn:
+        _create_fixture_schema(conn, checksum_columns=checksum_columns)
+    return eng
+
+
+def test_ensure_gate_ddl_provisions_missing_view():
+    """Columns present, view absent: one call provisions the view and the
+    probe passes; the second call stays clean (idempotent DDL)."""
+    eng = _deployment_state_engine()
+    assert g.ensure_gate_ddl(eng) is None
+    assert g.ensure_gate_ddl(eng) is None
+    conn = eng.connect()
+    try:
+        rows = conn.execute(text(
+            "SELECT download_url FROM file_ingest_state WHERE false"
+        )).fetchall()
+    finally:
+        conn.close()
+    assert rows == []
+
+
+def test_ensure_gate_ddl_provisions_columns_too():
+    """Columns AND view missing (a host that never ran the ensure CLI):
+    the additive columns land on File, the view is usable afterwards."""
+    eng = _deployment_state_engine(checksum_columns=False)
+    assert g.ensure_gate_ddl(eng) is None
+    conn = eng.connect()
+    try:
+        cols = {r[1] for r in conn.execute(
+            text('PRAGMA table_info("File")'))}
+        rows = conn.execute(text(
+            "SELECT checksum FROM file_ingest_state WHERE false"
+        )).fetchall()
+    finally:
+        conn.close()
+    assert {"checksum", "checksum_algorithm", "ingested_at"} <= cols
+    assert rows == []
+
+
+def test_ensure_gate_ddl_reports_broken_target():
+    eng = create_engine("sqlite://")  # no File table at all
+    err = g.ensure_gate_ddl(eng)
+    assert err is not None
+    assert "ingest-gate DDL unusable" in err
+    assert "pgIngestGate ensure" in err
 
 
 def test_being_rismdl_synced_names():

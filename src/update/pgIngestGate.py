@@ -16,6 +16,11 @@ document needs downloading and processing:
 * skip matrix + blob verdicts: see design D4/D8; the verdicts ride in
   the stage ledger (``fileStageStatus``, stage ``blob``), bound to the
   checksum that produced them.
+* DDL is not a migration: ``ensure_columns``/``ensure_view`` are applied
+  via the CLI, and the riskiUpdate startup preflight provisions them
+  automatically for the gate consumers (sync/ocr —
+  ``ensure_gate_ddl``); a host without the DDL degrades to folder
+  behavior.
 * cleanup: manual, dry-run-first artifact reclamation.
 
 Kill switch: ``RISKI_INGEST_GATE=legacy`` reverts every consumer to the
@@ -27,7 +32,7 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from sqlalchemy import text
 
@@ -72,8 +77,14 @@ def ensure_columns(engine=None) -> None:
     engine = engine or get_engine()
     with engine.begin() as conn:
         dialect = conn.dialect.name
+        if dialect == "sqlite":
+            # sqlite ALTER TABLE has no IF NOT EXISTS — resolve presence upfront
+            have = {r[1] for r in conn.execute(
+                text('PRAGMA table_info("File")'))}
         for name, typ in DDL_COLUMNS:
             if dialect == "sqlite":
+                if name in have:
+                    continue
                 conn.execute(text(f'ALTER TABLE "File" ADD COLUMN {name} {typ}'))
             else:
                 conn.execute(text(
@@ -185,6 +196,29 @@ def ensure_view(engine=None) -> None:
         # renames between revisions (CREATE OR REPLACE cannot rename)
         conn.execute(text(f'DROP VIEW IF EXISTS "{VIEW_NAME}"'))
         conn.execute(text(f'CREATE VIEW "{VIEW_NAME}" AS {_VIEW_CLASS_SQL}'))
+
+
+def ensure_gate_ddl(engine=None) -> Optional[str]:
+    """Provision the gate DDL (columns + view) and prove it usable.
+
+    Idempotent, additive — the same contract as the CLI verbs. Returns
+    None when the crawl/OCR consumers get a working gate; a non-empty
+    string names the failure for a caller's problem list (the consumers
+    themselves degrade to folder behavior — see oparlUpdate/pgOcr)."""
+    try:
+        ensure_columns(engine)
+        ensure_view(engine)
+        probe = engine if engine is not None else get_engine(readonly=True)
+        with probe.connect() as conn:
+            conn.execute(text(
+                "SELECT checksum, checksum_algorithm, ingested_at "
+                f"FROM {VIEW_NAME} WHERE false"))
+    except Exception as exc:  # noqa: BLE001 — the caller reports, never raises
+        return (f"ingest-gate DDL unusable — crawl/OCR degrade to folder "
+                f"behavior ({type(exc).__name__}: {exc}); provision it with "
+                f"'python -m src.update.pgIngestGate ensure' or remedy the "
+                f"reported cause")
+    return None
 
 
 # ----------------------------------------------------------------------

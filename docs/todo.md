@@ -118,6 +118,46 @@
   change required); optionally set `REASONING_EFFORT = low` in the
   deployment `private.py` to cut mistral-5 reasoning latency.
 
+## 18. ingest-gate DDL never applied on the deployment host — UPDATED
+##      2026-12-28 (self-heal landed in-repo; operator pulls + optional
+##      backfill)
+
+- **Symptom**: deployment machine's riskiUpdate logs
+  `download gate unavailable (... relation "file_ingest_state" does not
+  exist ...)` at crawl start and then "runs normally". Cause: the gate
+  DDL (`File.checksum/checksum_algorithm/ingested_at` + the
+  `file_ingest_state` view) is not a migration file — it is idempotent
+  DDL shipped in `src/update/pgIngestGate.py`, applied only by the CLI
+  (`ensure` / `backfill-hashes`); this was done 2026-12-03 on the
+  primary store (52,173 hashes, todo §8) but never on the deployment
+  host's DB. The crawl degrades by design to pre-gate folder behavior
+  (`src/update/oparlUpdate.py` ~:629, pgOcr.py:97): no skip decisions,
+  no checksum stamping of new downloads (empty gate_index → no
+  oparl_key), cleanup refused.
+- **Self-heal landed in-repo 2026-12-28** (pull on the deployment host,
+  no config change): the riskiUpdate preflight now provisions the gate
+  DDL automatically when sync/ocr are selected (`_preflight_gate_problems`
+  → `pgIngestGate.ensure_gate_ddl`, idempotent columns + view + zero-row
+  probe; skipped when the DB is unreachable or
+  `RISKI_INGEST_GATE=legacy`); a provisioning failure aborts the run
+  pre-phase with a named message. Unit tests: 5 preflight cases + 3 gate
+  DDL cases (suite 802 passed / 1 skipped). Verified live: dropped the
+  runtime view → `--check --phases ocr` exit 0 re-created it and passed.
+  Docs synced: README (gate + preflight bullets, --check comment),
+  `docs/ingestGate.md`, riskiUpdate module docstring.
+- **Still operator-side on the deployment host**: nothing mandatory —
+  the first post-pull run provisions the DDL itself. Only if that host
+  holds PRE-GATE PDFs in `ko_pdf` that should become cleanup-eligible
+  and drift-protected, run once:
+  `.venv/bin/python -m src.update.pgIngestGate backfill-hashes --apply`
+  (with `RISKI_DATA_DIR` exported per todo §15).
+- **Standing constraint (operator 2026-12-28): this dev box gets NO
+  cron/scheduler for the update pipeline** — runs here are manual only;
+  scheduled cron lives on the deployment host(s).
+- **Acceptance**: next run logs `[preflight] ok: ingest-gate DDL`,
+  `download gate index: N files` (N>0) and `download gate decisions: {...}`
+  with nonzero `skipped_unchanged`; no `download gate unavailable` line.
+
 ## 3. Grounding verification completion (documentation trail) — DONE 2026-12-03
 
 - **Evidence**: kgStatus.md build checklist hidden (all rows verified
@@ -370,8 +410,9 @@
     (PERSON_NAME_PUBLIC_KEY for sync, PERSON_NAME_PRIVATE_KEY for
     pii_masks via src.privacy PEM parsing; pg_dump/pg_restore for
     snapshot/grounding; DB reachability; pdf_dir/extracted_dir contract
-    clash vs RISKI_DATA_DIR). `--check` re-runs exactly it without doing
-    anything. `run_update(..., preflight_dirs=False)` default keeps old
+    clash vs RISKI_DATA_DIR). `--check` runs exactly the same preflight
+    without executing any phase (the ingest-gate DDL provisioning was
+    added later — todo §18). `run_update(..., preflight_dirs=False)` default keeps old
     call behavior (tests/legacy callers unaffected).
   - `scripts/kgUpdateVerify.py` + `src/db/db_snapshot.py`: snapshot dir
     honors `RISKI_SNAPSHOT_DIR`/shared `DEFAULT_SNAPSHOT_DIR`.

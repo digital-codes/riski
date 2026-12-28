@@ -43,9 +43,15 @@ Failure philosophy (amended proposal, 2026-10-25 / 2026-11-26):
   PERSON_NAME_PRIVATE_KEY for pii_masks — PEM-parsed via src.privacy),
   pg_dump/pg_restore on PATH for snapshot/grounding, DB reachability, and
   the path-contract consistency (instance-config dirs must sit inside the
-  RISKI_DATA_DIR tree). A failed preflight stops the run BEFORE any phase
-  with a named problem list (`--check` re-runs exactly it without doing
-  anything). Data-root contract: ``RISKI_DATA_DIR`` rewrites the crawler's
+  RISKI_DATA_DIR tree). For the gate-consuming phases (sync/ocr) it also
+  provisions the ingest-gate DDL — File checksum columns +
+  ``file_ingest_state`` view (idempotent additive, same contract as
+  ``python -m src.update.pgIngestGate ensure``; ``RISKI_INGEST_GATE=legacy``
+  skips it) — because the gate schema is not a migration and a host
+  without it silently degrades the crawler to folder behavior. A failed
+  preflight stops the run BEFORE any phase with a named problem list
+  (`--check` runs exactly the same preflight without executing any
+  phase). Data-root contract: ``RISKI_DATA_DIR`` rewrites the crawler's
   instance-config path defaults (see src/instanceConfig.py) — deployments
   no longer need ``RISKI_PATHS__*`` for consistency, only for per-key
   overrides.
@@ -647,6 +653,29 @@ def _preflight_script_problems(selected: List[str]) -> List[str]:
     return []
 
 
+def _preflight_gate_problems(selected: List[str]) -> List[str]:
+    """DB download-gate readiness: the gate DDL (File checksum columns +
+    ``file_ingest_state`` view) is not a migration — it is provisioned
+    only by the pgIngestGate CLI, and a host that never ran it silently
+    degrades the crawler/OCR to folder behavior (missing-skip decisions,
+    no checksum stamping). The preflight provisions the idempotent DDL
+    for the phases consulting the gate (same additive contract as
+    ``pgIngestGate ensure``); ``RISKI_INGEST_GATE=legacy`` disables the
+    gate entirely."""
+    if not {"sync", "ocr"} & set(selected):
+        return []
+    from src.update.pgIngestGate import ensure_gate_ddl, gate_enabled
+
+    if not gate_enabled():
+        return []
+    err = ensure_gate_ddl()
+    if err:
+        return [err]
+    print("[preflight] ok: ingest-gate DDL (File columns + "
+          "file_ingest_state view)", flush=True)
+    return []
+
+
 def preflight(phases: Optional[str] = None, skip: Optional[str] = None,
               selected: Optional[List[str]] = None) -> List[str]:
     """Initialise all target directories of the selected phases, validate
@@ -671,6 +700,10 @@ def preflight(phases: Optional[str] = None, skip: Optional[str] = None,
     db_problem = _preflight_db_problem()
     if db_problem:
         problems.append(db_problem)
+    else:
+        # gate DDL needs a reachable DB; with the DB down the generic
+        # problem above is already named
+        problems.extend(_preflight_gate_problems(names))
     return problems
 
 

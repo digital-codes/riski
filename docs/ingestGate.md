@@ -21,6 +21,16 @@ The gate stores the evidence in the database instead.
 | `verify-past [--fraction F]` | rolling re-hash sample of skipped past files (env `RISKI_GATE_VERIFY_FRACTION`, default 0.01 in the module, crawl uses the env directly) — bounds the silent-replacement risk |
 | `cleanup [--apply] [--keep-within-days N]` | per-class census (deletable files, reclaimable bytes); deletes `ko_pdf`/`ko_extracted` artifacts of past ∧ fully-ingested ∧ checksum-known files; refuses before hashes are backfilled |
 
+The gate DDL is **not a migration**: the columns + view exist only after
+`ensure` ran on a host's DB, and the crawl/OCR silently degrade to
+pre-gate folder behavior while it is missing. The riskiUpdate startup
+preflight therefore provisions the same idempotent DDL automatically
+when the `sync`/`ocr` phases are selected (`ensure_gate_ddl`, verified
+by a zero-row view probe; `RISKI_INGEST_GATE=legacy` skips it).
+`ensure` remains the manual CLI (and the fallback named by the
+preflight's problem message); `backfill-hashes` for a host holding
+pre-gate PDFs stays a manual, reviewable step.
+
 ## Classification (`file_ingest_state` view)
 
 Derived per run, never materialized:
