@@ -9,6 +9,13 @@
 # (src/instanceConfig.py DEFAULTS — identical to this file's values).
 # Path override for this file itself: RISKI_INSTANCE_CONFIG.
 #
+# Coarse exception (change: update-preflight-dirs, 2026-12-28): the
+# RISKI_DATA_DIR env var rewrites the four directory defaults below at
+# run time to <RISKI_DATA_DIR>/ko{,_pdf,_extracted,_sums} — it beats this
+# file's pinned paths (a foreign deployment exporting only RISKI_DATA_DIR
+# must not be quarantined back onto /mnt_ai), while a fine-grained
+# RISKI_PATHS__<KEY> env override still wins per key.
+#
 # When this file is absent (or every value commented out), the pipeline
 # behaves exactly like the current Karlsruhe deployment.
 #

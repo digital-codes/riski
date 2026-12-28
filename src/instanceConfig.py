@@ -11,6 +11,18 @@ code-level defaults (``DEFAULTS`` — the current Karlsruhe deployment). When
 neither env override nor config file is present, every value equals
 today's behavior, so existing deployments and tests need no config file.
 
+Coarse data-root contract (change: update-preflight-dirs, 2026-12-28):
+``RISKI_DATA_DIR`` — the same env the orchestrator (``src/riskiUpdate.py``)
+and ``src/update/pgIngestGate.py`` already honor — rewrites the four
+``paths`` directory defaults to ``<RISKI_DATA_DIR>/ko{,_pdf,_extracted,_sums}``.
+Precedence mirrors the documented rule (env > file > defaults): a
+fine-grained ``RISKI_PATHS__*`` env override beats it, it beats the
+instance config file's pinned paths (the shipped ``config/instance.yaml``
+documents the Karlsruhe defaults and must not quarantine a foreign
+deployment back onto ``/mnt_ai``). One env var only — no
+``RISKI_PATHS__*`` quartet — re-routes crawler + enrichment to the same
+foreign tree.
+
 Known second-instance target (verification, see design D6/open questions):
 Dresden — https://oparl.dresden.de/system (public OParl 1.1, single body
 "0001", SOMACOS Session); requires its own database name and download
@@ -37,6 +49,18 @@ ENV_NESTING_SEP = "__"
 
 # Code-level defaults == today's Karlsruhe deployment (single source of
 # truth; an absent instance config reproduces current behavior exactly).
+DEFAULT_DATA_DIR = "/mnt_ai/data/odd26/ris"
+
+# path keys that derive from RISKI_DATA_DIR (see module docstring): key ->
+# subdirectory below the data root. The derived values replace the
+# Karlsruhe defaults below at the DEFAULTS stage of _build_config().
+DATA_DIR_DERIVED_PATHS = {
+    "json_dir": "ko",
+    "pdf_dir": "ko_pdf",
+    "extracted_dir": "ko_extracted",
+    "sums_dir": "ko_sums",
+}
+
 DEFAULTS: Dict[str, Dict[str, Any]] = {
     "oparl": {
         # OParl 1.1 system URL and crawl scope (change: oparl-endpoint-web2
@@ -53,10 +77,10 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
         "url_rewrites": [],
     },
     "paths": {
-        "json_dir": "/mnt_ai/data/odd26/ris/ko",
-        "pdf_dir": "/mnt_ai/data/odd26/ris/ko_pdf",
-        "extracted_dir": "/mnt_ai/data/odd26/ris/ko_extracted",
-        "sums_dir": "/mnt_ai/data/odd26/ris/ko_sums",
+        "json_dir": f"{DEFAULT_DATA_DIR}/ko",
+        "pdf_dir": f"{DEFAULT_DATA_DIR}/ko_pdf",
+        "extracted_dir": f"{DEFAULT_DATA_DIR}/ko_extracted",
+        "sums_dir": f"{DEFAULT_DATA_DIR}/ko_sums",
         "log_filename": "ko_update_crawl.log",
         # per-deployment feature-config files (referenced, not duplicated)
         "intents_file": "config/intents.yaml",
@@ -243,11 +267,29 @@ def _load_config_file(path: str) -> Dict[str, Any]:
     return data
 
 
+def _apply_data_dir(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Rewrite ``RISKI_DATA_DIR``-derived paths (coarse env contract; the
+    fine-grained ``RISKI_PATHS__*`` overlay applied after it still wins
+    per key). ``cfg`` is modified in place and returned."""
+    data_dir = (os.getenv("RISKI_DATA_DIR") or "").strip()
+    if not data_dir:
+        return cfg
+    paths = dict(cfg.get("paths") or {})
+    root = Path(data_dir)
+    for key, sub in DATA_DIR_DERIVED_PATHS.items():
+        paths[key] = str(root / sub)
+    cfg["paths"] = paths
+    return cfg
+
+
 def _build_config() -> Dict[str, Any]:
     cfg = copy.deepcopy(DEFAULTS)
     path = config_path()
     if os.path.exists(path):
         cfg = _deep_merge(cfg, _load_config_file(path))
+    # coarse env contract AFTER the file (env > file), BEFORE the
+    # fine-grained RISKI_PATHS__* overlay (fine-grained > coarse)
+    cfg = _deep_merge(cfg, _apply_data_dir(cfg))
     cfg = _deep_merge(cfg, _env_overrides())
     return cfg
 

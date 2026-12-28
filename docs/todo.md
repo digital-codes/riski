@@ -299,7 +299,43 @@
   query → bauausschuss slot). Unit tests: chunk boundary at 26/27,
   argmax merge, no-probability fallback; suite 718 passed, 1 skipped.
 
-## Deferred by design (keep visible, do not treat as bugs)
+## 15. startup preflight + RISKI_DATA_DIR contract for foreign
+##      deployment hosts — applied in-repo 2026-12-28 (operator: ship to
+##      the ka-ris deployment host) — NEW
+
+- **What was open**: on the ka-ris deployment host, exporting only
+  `RISKI_DATA_DIR`/`RISKI_SNAPSHOT_DIR` + the two person-key paths left
+  the crawler (oparlUpdate/syncIncremental) on the instance-config
+  Karlsruhe defaults (`/mnt_ai/data/odd26/ris/...`) — `os.makedirs`
+  crashed with `PermissionError: [Errno 13] '/mnt_ai'` in the sync
+  phase, and `scripts/kgUpdateVerify.py` carried a second hardcoded
+  `/mnt_ai/data/riski/snapshots` for the grounding phase.
+- **Fixes in-repo (all unit-tested, 787 passed)**:
+  - `src/instanceConfig.py`: `RISKI_DATA_DIR` now rewrites the implicit
+    path defaults to `<data_dir>/ko{,_pdf,_extracted,_sums}`; precedence
+    `RISKI_PATHS__*` env > `RISKI_DATA_DIR` > config file > Karlsruhe
+    defaults (the shipped `config/instance.yaml` can no longer quarantine
+    a foreign deployment onto `/mnt_ai`).
+  - `src/riskiUpdate.py` startup preflight: before the phase loop (and
+    before any DB access) every target directory of the SELECTED phases
+    is created + probe-written, and the required exports are validated
+    (PERSON_NAME_PUBLIC_KEY for sync, PERSON_NAME_PRIVATE_KEY for
+    pii_masks via src.privacy PEM parsing; pg_dump/pg_restore for
+    snapshot/grounding; DB reachability; pdf_dir/extracted_dir contract
+    clash vs RISKI_DATA_DIR). `--check` re-runs exactly it without doing
+    anything. `run_update(..., preflight_dirs=False)` default keeps old
+    call behavior (tests/legacy callers unaffected).
+  - `scripts/kgUpdateVerify.py` + `src/db/db_snapshot.py`: snapshot dir
+    honors `RISKI_SNAPSHOT_DIR`/shared `DEFAULT_SNAPSHOT_DIR`.
+- **Owner action**: pull this revision on the deployment host and run
+  `python src/riskiUpdate.py --check --phases ocr` (dirs created, exit 0)
+  followed by the full set it cron-runs. With this preflight live, a
+  missing `PERSON_NAME_PUBLIC_KEY` (sync) or `PERSON_NAME_PRIVATE_KEY`
+  (pii_masks) aborts at startup with a named message instead of failing
+  mid-import (tightens the operator env wiring from todo §12/§14).
+- **Stale-doc sweep**: none needed beyond README (`config/instance.yaml`
+  comment block, README update-workflow bullets, riskiUpdate docstring
+  updated in the same revision).## Deferred by design (keep visible, do not treat as bugs)
 
 - rismdl's own `Grounding` table population — belongs to the future
   generic-datamodel migration (kg-tuning-import D5/D6).

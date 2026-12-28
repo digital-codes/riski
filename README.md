@@ -85,6 +85,9 @@ One command, cron-safe:
 python src/riskiUpdate.py          # snapshot → sync → ocr → summaries →
                                    # content → teasers → geo → tags →
                                    # pii_masks → protocols → grounding
+python src/riskiUpdate.py --check  # startup preflight only: create/prove all
+                                   # target dirs + validate env of the selected
+                                   # phases (exit 0 = ready, problems listed)
 ```
 
 - `snapshot` and `sync` are critical (run stops on failure; baseline stays put so the next run re-fetches the window); all enrichment phases are best-effort and idempotent — failed items are tracked in the stage ledger and retried next run.
@@ -97,6 +100,9 @@ python src/riskiUpdate.py          # snapshot → sync → ocr → summaries →
 - Snapshots are `pg_dump -Fc` files (verified before any write); restore swaps only after a fresh verified database is restored (`src.db.db_snapshot.restore_snapshot`). Nothing in the pipeline masks raw text — geo inference needs raw street names; the masked mirrors are separate `*_pii` columns.
 - After Person imports changed names, force-rebuild the mirrors: `python -m src.update.pgPiiMask --force`. Post person-privacy cutover the masking vocabulary is decrypted from `"Person_meta"` (needs `PERSON_NAME_PRIVATE_KEY` in the cron env — without it the mirrors degrade loudly to verbatim copies; `docs/dataprotection.md`).
 - `pii_masks` = vocabulary backfill **+ erasure stage** (change: pii-person-erasure-mirrors): the NER/LLM erasure engine (`scripts/pii_person_mask.py`, persistent decisions cache shared between runs) re-derives every run's changed mirror rows — chunk-stale sids plus new `File.sids` above a persisted watermark — so vocabulary mirrors of fresh content get upgraded to the multi-stage erasure quality. Limits so scheduled runs stay bounded (task 4.3): `RISKI_PII_ERASURE_MAX_FILES` (default 250 files/run, deferred sids roll over to the next run), per-row LLM discovery is capped at 12 windows by the engine, phase delegates `RISKI_PII_ERASURE_TIMEOUT` per table pass (default 5400 s), and `RISKI_PII_ERASURE=0` disables the stage. Change CSVs + statistics land under `results/pii_erasure_updates/<stamp>/` and per-run counts in the update report (task 4.2). `RISKI_PII_ERASURE_APPLY=0` observes without writes; the first run bootstraps the watermark to max(sid) — a one-off `--force` re-derives the full corpus.
+
+- Startup preflight (change: update-preflight-dirs): before the phase loop, riskiUpdate creates and proves every target directory of the SELECTED phases — crawl json/pdf/log dirs, ocr md/pdf dirs, sums dir, erasure artifacts + watermark dirs, snapshot/report dir, summary-log dir — and validates the required env exports of those phases (`PERSON_NAME_PUBLIC_KEY` for sync, `PERSON_NAME_PRIVATE_KEY` for pii_masks, PEM-parsed), the `pg_dump`/`pg_restore` binaries (snapshot/grounding) and DB reachability. A failed preflight stops the run BEFORE any phase with a named problem list; `python src/riskiUpdate.py --check [--phases …] [--skip …]` re-runs exactly it without doing anything (exit 0 = ready).
+- Data-root contract: `RISKI_DATA_DIR` rewrites the crawler's instance-config path defaults (`json_dir`/`pdf_dir`/`extracted_dir`/`sums_dir` = `<RISKI_DATA_DIR>/ko{,_pdf,_extracted,_sums}` — precedence `RISKI_PATHS__*` env > `RISKI_DATA_DIR` > config file > Karlsruhe defaults; the shipped `config/instance.yaml` pins `/mnt_ai` and cannot quarantine a `RISKI_DATA_DIR` deployment). One env var re-routes crawler + enrichment phases onto the same tree; `RISKI_SNAPSHOT_DIR` moves the snapshots/reports (also honored by `scripts/kgUpdateVerify.py`).
 
 Nightly cron pattern (deployment host `/srv/riski`, system `python3`):
 

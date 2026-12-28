@@ -34,6 +34,9 @@ Runner = Callable[[List[str], dict], Tuple[int, str, str]]
 # tables expected in the TOC / restored database (main OParl tables)
 VERIFY_TABLES = ("Paper", "File", "AgendaItem", "Meeting")
 
+# historical local default (orphaned by RISKI_SNAPSHOT_DIR contracts)
+DEFAULT_SNAPSHOT_DIR = "/mnt_ai/data/riski/snapshots"
+
 # extension statements a non-superuser restore chokes on (benign to skip:
 # the extensions must pre-exist in the target database, see README)
 _TOC_EXCLUDE_PATTERN = "EXTENSION"
@@ -98,7 +101,7 @@ def _verify_toc(toc_output: str, what: str) -> None:
 
 def create_snapshot(
     db_name: str = DB_NAME,
-    target_dir: str | Path = "/mnt_ai/data/riski/snapshots",
+    target_dir: str | Path = DEFAULT_SNAPSHOT_DIR,
     runner: Runner = default_runner,
 ) -> Path:
     """Dump *db_name* (custom format) and verify the result. Returns the

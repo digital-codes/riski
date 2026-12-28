@@ -160,6 +160,66 @@ class TestHelpers:
         assert get_instance_config()["geo"]["city"] == "B"
 
 
+class TestDataDirContract:
+    """change: update-preflight-dirs (2026-12-28): the coarse
+    RISKI_DATA_DIR contract of riskiUpdate/pgIngestGate rewrites the
+    paths defaults; precedence env > file > defaults, with the
+    fine-grained RISKI_PATHS__* env winning over the coarse var."""
+
+    def test_data_dir_rewrites_path_defaults(self, monkeypatch):
+        monkeypatch.setenv("RISKI_DATA_DIR", "/data/riski")
+        cfg = get_instance_config()
+        assert cfg["paths"]["json_dir"] == "/data/riski/ko"
+        assert cfg["paths"]["pdf_dir"] == "/data/riski/ko_pdf"
+        assert cfg["paths"]["extracted_dir"] == "/data/riski/ko_extracted"
+        assert cfg["paths"]["sums_dir"] == "/data/riski/ko_sums"
+        # other path keys untouched
+        assert cfg["paths"]["log_filename"] == "ko_update_crawl.log"
+
+    def test_no_data_dir_keeps_karlsruhe_defaults(self):
+        assert get_instance_config()["paths"]["json_dir"] == \
+            DEFAULTS["paths"]["json_dir"]
+        assert get_instance_config()["paths"]["pdf_dir"] == \
+            DEFAULTS["paths"]["pdf_dir"]
+
+    def test_defaults_dict_itself_untouched(self, monkeypatch):
+        monkeypatch.setenv("RISKI_DATA_DIR", "/data/riski")
+        get_instance_config()
+        assert DEFAULTS["paths"]["json_dir"] == "/mnt_ai/data/odd26/ris/ko"
+
+    def test_fine_grained_env_beats_data_dir(self, monkeypatch):
+        monkeypatch.setenv("RISKI_DATA_DIR", "/data/riski")
+        monkeypatch.setenv("RISKI_PATHS__PDF_DIR", "/other/pdf")
+        cfg = get_instance_config()
+        assert cfg["paths"]["pdf_dir"] == "/other/pdf"
+        assert cfg["paths"]["json_dir"] == "/data/riski/ko"
+
+    def test_data_dir_beats_config_file(self, monkeypatch, tmp_path):
+        """The deployment failure mode this change fixes: the SHIPPED
+        instance.yaml pins the Karlsruhe /mnt_ai paths — a foreign host
+        exporting only RISKI_DATA_DIR must not be quarantined back."""
+        monkeypatch.setenv("RISKI_DATA_DIR", "/data/riski")
+        p = tmp_path / "instance.yaml"
+        p.write_text(yaml.safe_dump({"paths": {"json_dir": "/file/json"}}))
+        monkeypatch.setenv("RISKI_INSTANCE_CONFIG", str(p))
+        clear_cache()
+        cfg = get_instance_config()
+        assert cfg["paths"]["json_dir"] == "/data/riski/ko"
+        assert cfg["paths"]["pdf_dir"] == "/data/riski/ko_pdf"
+
+    def test_file_without_paths_beats_nothing_odd(self, monkeypatch, tmp_path):
+        """A config file that does not touch paths cannot interfere with
+        the derivation."""
+        monkeypatch.setenv("RISKI_DATA_DIR", "/data/riski")
+        p = tmp_path / "instance.yaml"
+        p.write_text(yaml.safe_dump({"geo": {"city": "Dresden"}}))
+        monkeypatch.setenv("RISKI_INSTANCE_CONFIG", str(p))
+        clear_cache()
+        cfg = get_instance_config()
+        assert cfg["geo"]["city"] == "Dresden"
+        assert cfg["paths"]["json_dir"] == "/data/riski/ko"
+
+
 class TestEnvBeatsPrivate:
     """change: instance-agnostic-config (task 5.3): every private.py
     credential/endpoint is resolvable via environment variable, and the

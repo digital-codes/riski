@@ -34,6 +34,21 @@ Failure philosophy (amended proposal, 2026-10-25 / 2026-11-26):
   failed and retried next run); exit codes: 0 = all executed stages
   done/empty, 1 = critical failure, 2 = partial success with recorded
   failures.
+- **Startup preflight (change: update-preflight-dirs, 2026-12-28).** Before
+  the phase loop, every target directory the SELECTED phases' scripts touch
+  is created (`mkdir -p`) and proven writable (crawl json/pdf dirs, crawl
+  log dir, ocr md/pdf dirs, sums dir, erasure artifacts + watermark dirs,
+  snapshot/report dir, summary-log dir); the required env exports of the
+  selected phases are validated (PERSON_NAME_PUBLIC_KEY for sync,
+  PERSON_NAME_PRIVATE_KEY for pii_masks — PEM-parsed via src.privacy),
+  pg_dump/pg_restore on PATH for snapshot/grounding, DB reachability, and
+  the path-contract consistency (instance-config dirs must sit inside the
+  RISKI_DATA_DIR tree). A failed preflight stops the run BEFORE any phase
+  with a named problem list (`--check` re-runs exactly it without doing
+  anything). Data-root contract: ``RISKI_DATA_DIR`` rewrites the crawler's
+  instance-config path defaults (see src/instanceConfig.py) — deployments
+  no longer need ``RISKI_PATHS__*`` for consistency, only for per-key
+  overrides.
 - **Report.** A markdown report is re-rendered after every phase (an
   interrupted run still leaves a usable report) into the snapshot
   directory. It states the run's GOALS verbatim (``--phases``/
@@ -48,7 +63,8 @@ Failure philosophy (amended proposal, 2026-10-25 / 2026-11-26):
   semantics, path override ``RISKI_SUMMARY_LOG``).
 
 Usage:
-    python src/riskiUpdate.py [--phases sync,enrich] [--skip teasers]
+    python src/riskiUpdate.py [--check]
+                              [--phases sync,enrich] [--skip teasers]
                               [--last-date ISO] [--phase-timeout SECONDS]
 """
 
@@ -76,11 +92,17 @@ from sqlalchemy import text
 
 from src.db import DB_NAME, get_engine
 from src.db.stageLedger import STATUS_DONE, STATUS_EMPTY, STATUS_FAILED, StageLedger
+from src.instanceConfig import DEFAULT_DATA_DIR, section as _section
 
 # ----------------------------------------------------------------------
 # data directories (match the pipeline scripts' operational defaults)
 # ----------------------------------------------------------------------
-DATA_DIR = Path(os.getenv("RISKI_DATA_DIR", "/mnt_ai/data/odd26/ris"))
+
+# Coarse data root shared with the pipeline scripts' env contract
+# (pgIngestGate reads the same var directly; oparlUpdate's dirs derive
+# from the instance config, which back-derives its path defaults from
+# RISKI_DATA_DIR — see src/instanceConfig.py).
+DATA_DIR = Path(os.getenv("RISKI_DATA_DIR", DEFAULT_DATA_DIR))
 PDF_DIR = DATA_DIR / "ko_pdf"
 MD_DIR = DATA_DIR / "ko_extracted"
 SUMS_DIR = DATA_DIR / "ko_sums"
@@ -204,7 +226,11 @@ def _run_with_deadline(fn: Callable[[], Any], timeout: float) -> Any:
 def _phase_sync(ctx: RunContext, last_date: Optional[str]) -> Dict[str, Any]:
     from src.update import syncIncremental
 
-    code = syncIncremental.sync(last_date=last_date)
+    # explicit crawl output dir = the instance config's json_dir (env
+    # RISKI_PATHS__JSON_DIR > config file > RISKI_DATA_DIR-derived
+    # /mnt_ai default): identical to the dir the preflight initialised
+    code = syncIncremental.sync(
+        last_date=last_date, output_folder=_section("paths")["json_dir"])
     if code != 0:
         raise RuntimeError(f"syncIncremental exited {code}")
     # run-row counters from the just-finished run
@@ -467,6 +493,188 @@ def _reconcile_stage(ledger: StageLedger, stage: str, definition: Dict[str, Any]
 
 
 # ----------------------------------------------------------------------
+# startup preflight (change: update-preflight-dirs, 2026-12-28)
+#
+# Initialises and validates EVERY target directory the selected phases'
+# scripts use and the required env exports BEFORE any phase runs — the
+# deployment failure mode this prevents: a host exporting only
+# RISKI_DATA_DIR left oparlUpdate's crawl dirs on the instance-config
+# Karlsruhe defaults (/mnt_ai/... on a foreign host → PermissionError in
+# the sync phase after the report had already been filed). Problems are
+# named, collected, and returned; the caller decides to abort.
+# ----------------------------------------------------------------------
+
+PHASE_NAMES: tuple = ("snapshot", "sync", "ocr", "summaries", "content",
+                      "teasers", "geo", "tags", "pii_masks", "protocols",
+                      "grounding")
+
+
+def _selected_names(phases: Optional[str], skip: Optional[str]) -> List[str]:
+    """Phase-name selection without the ledger-backed registry (used by
+    ``--check`` and the preflight); same semantics as PhaseRegistry.select."""
+    wanted = PHASE_NAMES
+    if phases:
+        names = [p.strip() for p in phases.split(",") if p.strip()]
+        unknown = [w for w in names if w not in wanted]
+        if unknown:
+            raise SystemExit(f"unknown phase(s): {', '.join(unknown)}")
+        wanted = [n for n in wanted if n in names]
+    if skip:
+        skipped = {p.strip() for p in skip.split(",") if p.strip()}
+        wanted = [n for n in wanted if n not in skipped]
+    return list(wanted)
+
+
+def _probe_writable(d: Path) -> Optional[str]:
+    """Create *d* (mkdir -p) and prove writability with a real file
+    round-trip; None on success, else a one-line error description."""
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        probe = d / f".riski_update_probe_{os.getpid()}"
+        with open(probe, "w", encoding="utf-8") as fh:
+            fh.write("")
+        probe.unlink()
+    except OSError as exc:
+        return f"{d}: {exc}"
+    return None
+
+
+def _preflight_dirs(selected: List[str]) -> Dict[str, Path]:
+    """label -> directory every selected phase's script will touch. The
+    report/snapshot + summary-log dirs are always included (both are
+    written even when the phase loop never starts)."""
+    paths = _section("paths")
+    dirs: Dict[str, Path] = {
+        "report/snapshot dir": Path(SNAPSHOT_DIR),
+        "summary-log dir": Path(SUMMARY_LOG).parent,
+    }
+    if "sync" in selected:
+        dirs["crawl json_dir"] = Path(paths["json_dir"])
+        dirs["crawl pdf_dir"] = Path(paths["pdf_dir"])
+        crawl_log = Path(paths["log_filename"])
+        if not crawl_log.is_absolute():
+            crawl_log = Path.cwd() / crawl_log
+        dirs["crawl log dir"] = crawl_log.parent
+    if "ocr" in selected:
+        dirs["ocr pdf_dir"] = PDF_DIR
+        dirs["ocr md_dir"] = MD_DIR
+    if "summaries" in selected or "content" in selected:
+        dirs["summary sums_dir"] = SUMS_DIR
+    if "pii_masks" in selected:
+        from src.update.pgPiiMask import (ERASURE_ARTIFACTS_DIR,
+                                          ERASURE_STATE_PATH)
+
+        dirs["erasure artifacts dir"] = Path(ERASURE_ARTIFACTS_DIR)
+        dirs["erasure watermark dir"] = Path(ERASURE_STATE_PATH).parent
+    if "grounding" in selected:
+        dirs["kg verify results dir"] = Path.cwd() / "results"
+    return dirs
+
+
+def _preflight_contract_problems() -> List[str]:
+    """Fail fast when the two env contracts disagree where it breaks
+    phases: the crawler's PDF dir and MD cache must sit inside the same
+    tree the enrichment phases derive from RISKI_DATA_DIR. (json_dir and
+    sums_dir consumers are self-contained — the crawler imports exactly
+    what it crawled, so no cross-phase mixup can occur there.)"""
+    paths = _section("paths")
+    expected = {"pdf_dir": PDF_DIR, "extracted_dir": MD_DIR}
+    problems = []
+    for key, exp in expected.items():
+        configured = paths.get(key)
+        if configured and Path(configured) != Path(exp):
+            problems.append(
+                f"path contract clash: instance config paths.{key} = "
+                f"{configured} but the enrichment phases use {exp} "
+                f"(RISKI_DATA_DIR={DATA_DIR}) — crawler and enrichment "
+                "would write to different trees; set RISKI_DATA_DIR to "
+                f"the tree root or override with RISKI_PATHS__"
+                f"{key.upper()}")
+    return problems
+
+
+def _preflight_env_problems(selected: List[str]) -> List[str]:
+    """The env exports required by the SELECTED phases; validators come
+    from src.privacy (PEM-parsing, file:// + inline-PEM aware, non-raising)."""
+    from src import privacy
+
+    problems = []
+    if "sync" in selected and not privacy.public_key_available():
+        problems.append(
+            "PERSON_NAME_PUBLIC_KEY is not set or not a readable RSA "
+            "public PEM — the privacy-mode import fails loudly on the "
+            "first person record (docs/dataprotection.md); set it before "
+            "running sync")
+    if "pii_masks" in selected and not privacy.private_key_available():
+        problems.append(
+            "PERSON_NAME_PRIVATE_KEY is not set or not a readable RSA "
+            "private PEM — the pii_masks masking vocabulary would stay "
+            "verbatim (degraded mirrors); required in the update env "
+            "(docs/dataprotection.md)")
+    return problems
+
+
+def _preflight_binary_problems(selected: List[str]) -> List[str]:
+    import shutil
+
+    if not {"snapshot", "grounding"} & set(selected):
+        return []
+    missing = [b for b in ("pg_dump", "pg_restore")
+               if shutil.which(b) is None]
+    return [f"{name} not found on PATH (snapshot/grounding need "
+            "pg_dump -Fc dumps verified via pg_restore --list)"
+            for name in missing]
+
+
+def _preflight_db_problem() -> Optional[str]:
+    try:
+        engine = get_engine()
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception as exc:  # noqa: BLE001 - reported, never raised
+        return (f"database unreachable ({DB_NAME}): "
+                f"{type(exc).__name__}: {exc}")
+    return None
+
+
+def _preflight_script_problems(selected: List[str]) -> List[str]:
+    if "grounding" not in selected:
+        return []
+    script = Path(__file__).resolve().parent.parent / "scripts" / \
+        "kgUpdateVerify.py"
+    if not script.is_file():
+        return [f"grounding chain script missing: {script}"]
+    return []
+
+
+def preflight(phases: Optional[str] = None, skip: Optional[str] = None,
+              selected: Optional[List[str]] = None) -> List[str]:
+    """Initialise all target directories of the selected phases, validate
+    the required env exports / binaries / DB reachability, and return a
+    list of human-readable problems (empty = ready to run)."""
+    names = selected if selected is not None else _selected_names(phases, skip)
+
+    problems: List[str] = []
+    dirs_ok = []
+    for label, d in _preflight_dirs(names).items():
+        err = _probe_writable(d)
+        if err is None:
+            dirs_ok.append((label, d))
+        else:
+            problems.append(f"cannot initialise {label} — {err}")
+    for label, d in dirs_ok:
+        print(f"[preflight] ok: {label} {d}", flush=True)
+    problems.extend(_preflight_contract_problems())
+    problems.extend(_preflight_env_problems(names))
+    problems.extend(_preflight_binary_problems(names))
+    problems.extend(_preflight_script_problems(names))
+    db_problem = _preflight_db_problem()
+    if db_problem:
+        problems.append(db_problem)
+    return problems
+
+
+# ----------------------------------------------------------------------
 # orchestrator
 # ----------------------------------------------------------------------
 
@@ -549,7 +757,8 @@ def run_update(phases: Optional[str] = None, skip: Optional[str] = None,
                last_date: Optional[str] = None,
                phase_timeout: Optional[float] = None,
                poison_threshold: int = 3,
-               report_dir: Optional[str] = None) -> int:
+               report_dir: Optional[str] = None,
+               preflight_dirs: bool = False) -> int:
     ctx = RunContext(started_at=datetime.now(timezone.utc).isoformat())
     global PHASE_TIMEOUT
     if phase_timeout is not None:
@@ -558,6 +767,24 @@ def run_update(phases: Optional[str] = None, skip: Optional[str] = None,
     if not acquire_lock():
         print("another riskiUpdate run holds the lock — exiting", flush=True)
         return EXIT_OK
+
+    # startup preflight (change: update-preflight-dirs): initialise + prove
+    # every target directory of the selected phases and validate the env
+    # exports BEFORE anything touches the DB — a failing preflight stops
+    # the run before a phase can crash mid-way on an uninitialised target
+    # tree (the StageLedger below needs the database, the preflight doesn't)
+    if preflight_dirs:
+        problems = preflight(selected=_selected_names(phases, skip))
+        if problems:
+            print("[preflight] FAILED — run stopped before any phase:",
+                  flush=True)
+            for p in problems:
+                print(f"  - {p}", flush=True)
+            print("[preflight] fix the listed items and re-run "
+                  "(python src/riskiUpdate.py --check re-reports them)",
+                  flush=True)
+            release_lock()
+            return EXIT_CRITICAL
 
     ledger = StageLedger()
     registry = build_registry(ctx, ledger, last_date=last_date)
@@ -912,11 +1139,25 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="per-phase deadline in seconds (default: RISKI_PHASE_TIMEOUT or 7200)")
     parser.add_argument("--poison-threshold", type=int, default=3,
                         help="report items whose stage failed >= N consecutive runs")
+    parser.add_argument("--check", action="store_true",
+                        help="initialise/validate all target directories and required "
+                             "env exports of the selected phases, then exit "
+                             "(0 = ready, 1 = problems listed)")
     args = parser.parse_args(argv)
+    if args.check:
+        problems = preflight(phases=args.phases, skip=args.skip)
+        if problems:
+            print("[preflight] problems found:", flush=True)
+            for p in problems:
+                print(f"  - {p}", flush=True)
+            return EXIT_CRITICAL
+        print("[preflight] all checks passed — ready to run.", flush=True)
+        return EXIT_OK
     return run_update(phases=args.phases, skip=args.skip,
                       last_date=args.last_date,
                       phase_timeout=args.phase_timeout,
-                      poison_threshold=args.poison_threshold)
+                      poison_threshold=args.poison_threshold,
+                      preflight_dirs=True)
 
 
 if __name__ == "__main__":

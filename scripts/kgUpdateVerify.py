@@ -9,9 +9,10 @@ registry (cursor-gated, best-effort class).
 
 Sequence per run:
 
-1. SNAPSHOT — pg_dump -Fc of riski_agentic into
-   /mnt_ai/data/riski/snapshots/ (verified with pg_restore --list);
-   critical: on failure the run stops.
+1. SNAPSHOT — pg_dump -Fc of riski_agentic into RISKI_SNAPSHOT_DIR
+   (default /mnt_ai/data/riski/snapshots; same env contract as
+   riskiUpdate; verified with pg_restore --list); critical: on failure
+   the run stops.
 2. KG PHASES — the kg stages, each individually idempotent:
    identify (resumable set-diff), chains, protocols, abstimmung,
    statements (inline crosscheck, cloud models), tags (SystemOne),
@@ -42,10 +43,12 @@ from src import private as pr
 from sqlalchemy import text
 
 from src.db import get_engine
-from src.db.db_snapshot import create_snapshot
+from src.db.db_snapshot import DEFAULT_SNAPSHOT_DIR, create_snapshot
 
 
-SNAP_DIR = "/mnt_ai/data/riski/snapshots"
+# same env contract as riskiUpdate (RISKI_SNAPSHOT_DIR); the shared
+# db_snapshot default keeps the historical /mnt_ai path for local runs
+SNAP_DIR = os.getenv("RISKI_SNAPSHOT_DIR", DEFAULT_SNAPSHOT_DIR)
 
 # statement extraction backend for the chain's statements phase
 # (change: nemotron-import). Production pin: deepinfra/nemotron — flipped

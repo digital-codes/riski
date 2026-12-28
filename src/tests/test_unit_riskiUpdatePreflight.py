@@ -1,0 +1,250 @@
+"""Unit tests for the riskiUpdate startup preflight (change:
+update-preflight-dirs, 2026-12-28): directory initialisation + writability
+probes, env-export validation per selected phase, path-contract clash
+detection, CLI --check wiring. No live DB, no real crawler, no real LLM."""
+
+import pytest
+from sqlalchemy import create_engine
+
+from src import riskiUpdate as ru
+
+pytestmark = pytest.mark.unit
+
+
+class _StubLedger:
+    """build_registry needs nothing from the ledger at build time."""
+
+
+@pytest.fixture()
+def isolated(monkeypatch, tmp_path):
+    """Isolated orchestrator paths: module constants re-pointed at a tmp
+    tree, instance-config paths via the section loader, cwd = tmp.
+
+    The preflight reads several values lazily (src.update.pgPiiMask
+    erasure paths, src.privacy validators) — every hermetic override is
+    captured here in one place."""
+    data = tmp_path / "data"
+    monkeypatch.setattr(ru, "DATA_DIR", data)
+    monkeypatch.setattr(ru, "PDF_DIR", data / "ko_pdf")
+    monkeypatch.setattr(ru, "MD_DIR", data / "ko_extracted")
+    monkeypatch.setattr(ru, "SUMS_DIR", data / "ko_sums")
+    monkeypatch.setattr(ru, "SNAPSHOT_DIR", str(tmp_path / "snaps"))
+    monkeypatch.setattr(ru, "SUMMARY_LOG",
+                        tmp_path / "logdir" / "summary.jsonl")
+    paths = {
+        "json_dir": str(data / "ko"),
+        "pdf_dir": str(data / "ko_pdf"),
+        "extracted_dir": str(data / "ko_extracted"),
+        "sums_dir": str(data / "ko_sums"),
+        "log_filename": str(tmp_path / "crawl.log"),
+    }
+    monkeypatch.setattr(ru, "_section",
+                        lambda name: dict(paths) if name == "paths" else {})
+    monkeypatch.setattr(ru, "get_engine",
+                        lambda *a, **k: create_engine("sqlite://"))
+    import src.update.pgPiiMask as m
+
+    monkeypatch.setattr(m, "ERASURE_ARTIFACTS_DIR",
+                        tmp_path / "erasure_artifacts")
+    monkeypatch.setattr(m, "ERASURE_STATE_PATH",
+                        tmp_path / "erasure_state" / "watermark.json")
+    monkeypatch.setattr("src.privacy.public_key_available", lambda: True)
+    monkeypatch.setattr("src.privacy.private_key_available", lambda: True)
+    # hermetic binary check: pretend pg_dump/pg_restore exist unless a test
+    # overrides which() itself
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/fake")
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+# ----------------------------------------------------------------------
+# phase-name selection (ledger-free)
+# ----------------------------------------------------------------------
+
+def test_selected_names_filter_skip():
+    assert ru._selected_names("sync,ocr", "ocr") == ["sync"]
+    assert ru._selected_names(None, "tags") == [n for n in ru.PHASE_NAMES
+                                                if n != "tags"]
+
+
+def test_selected_names_unknown_phase():
+    with pytest.raises(SystemExit):
+        ru._selected_names("nope", None)
+
+
+def test_phase_names_match_registry():
+    registry = ru.build_registry(ru.RunContext(), _StubLedger())
+    assert registry.names() == list(ru.PHASE_NAMES)
+
+
+# ----------------------------------------------------------------------
+# directory initialisation + probing
+# ----------------------------------------------------------------------
+
+def test_preflight_creates_and_probes_selected_dirs(isolated):
+    problems = ru.preflight(selected=["sync", "ocr", "summaries",
+                                      "pii_masks", "grounding"])
+    assert problems == []
+    data = isolated / "data"
+    for d in (data / "ko", data / "ko_pdf", data / "ko_extracted",
+              data / "ko_sums", isolated / "snaps", isolated / "logdir",
+              isolated / "erasure_artifacts", isolated / "erasure_state",
+              isolated / "results"):
+        assert d.is_dir(), d
+
+
+def test_preflight_unwritable_dir_reported(isolated, monkeypatch):
+    # make the snapshot dir fail: occupy the path with a regular FILE so
+    # mkdir(parents=True) gets a real errno-17/20/13 style failure
+    blocker = isolated / "snaps"
+    blocker.write_text("not a directory")
+    problems = ru.preflight(selected=["snapshot"])
+    assert problems, "blocking the snapshot dir must be detected"
+    assert "report/snapshot dir" in problems[0]
+
+
+def test_preflight_never_selects_unselected_dirs(isolated):
+    ru.preflight(selected=["tags"])
+    # tags has no directories of its own; only the always-on ones exist
+    assert (isolated / "snaps").is_dir()
+    assert not (isolated / "data" / "ko").exists()
+
+
+# ----------------------------------------------------------------------
+# contract clash detection (RISKI_DATA_DIR vs instance-config paths)
+# ----------------------------------------------------------------------
+
+def test_preflight_consistent_config_has_no_clash(isolated):
+    assert ru.preflight(selected=["sync", "ocr", "summaries"]) == []
+
+
+def test_preflight_contract_clash_named(isolated, monkeypatch):
+    paths = {
+        "json_dir": str(isolated / "data" / "ko"),
+        "pdf_dir": str(isolated / "elsewhere" / "ko_pdf"),
+        "extracted_dir": str(isolated / "data" / "ko_extracted"),
+        "sums_dir": str(isolated / "data" / "ko_sums"),
+        "log_filename": str(isolated / "crawl.log"),
+    }
+    monkeypatch.setattr(ru, "_section",
+                        lambda name: paths if name == "paths" else {})
+    problems = ru.preflight(selected=["sync", "ocr"])
+    assert any("pdf_dir" in p and "contract clash" in p for p in problems)
+
+
+# ----------------------------------------------------------------------
+# env export validation (per selected phase)
+# ----------------------------------------------------------------------
+
+def test_missing_public_key_blocks_sync(isolated, monkeypatch):
+    monkeypatch.setattr("src.privacy.public_key_available", lambda: False)
+    problems = ru.preflight(selected=["sync"])
+    assert any("PERSON_NAME_PUBLIC_KEY" in p for p in problems)
+
+
+def test_no_public_key_needed_without_sync(isolated, monkeypatch):
+    monkeypatch.setattr("src.privacy.public_key_available", lambda: False)
+    problems = ru.preflight(selected=["ocr"])
+    assert not any("PERSON_NAME_PUBLIC_KEY" in p for p in problems)
+
+
+def test_missing_private_key_blocks_pii_masks(isolated, monkeypatch):
+    monkeypatch.setattr("src.privacy.private_key_available", lambda: False)
+    problems = ru.preflight(selected=["pii_masks"])
+    assert any("PERSON_NAME_PRIVATE_KEY" in p for p in problems)
+
+
+def test_invalid_key_file_value_named(isolated, monkeypatch):
+    # not parseable as a key path: a directory (privacy loader returns
+    # None) — the problem must name the env var, not crash
+    monkeypatch.setenv("PERSON_NAME_PUBLIC_KEY", str(isolated))
+    monkeypatch.setattr("src.privacy.public_key_available", lambda: False)
+    monkeypatch.setattr("src.privacy.private_key_available", lambda: True)
+    problems = ru.preflight(selected=["sync"])
+    assert any("PERSON_NAME_PUBLIC_KEY" in p for p in problems)
+
+
+# ----------------------------------------------------------------------
+# binary + DB checks
+# ----------------------------------------------------------------------
+
+def test_missing_pg_binaries_reported(isolated, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    problems = ru.preflight(selected=["snapshot"])
+    assert any("pg_dump" in p for p in problems)
+    assert any("pg_restore" in p for p in problems)
+
+
+def test_binaries_not_required_without_snapshot_or_grounding(
+        isolated, monkeypatch):
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert ru.preflight(selected=["sync"]) == []
+
+
+def test_db_unreachable_reported(isolated, monkeypatch):
+    def broken_engine(*a, **k):
+        raise RuntimeError("no route to host")
+
+    monkeypatch.setattr(ru, "get_engine", broken_engine)
+    problems = ru.preflight(selected=["ocr"])
+    assert any("database unreachable" in p for p in problems)
+
+
+# ----------------------------------------------------------------------
+# plumbing: run_update + CLI
+# ----------------------------------------------------------------------
+
+@pytest.fixture()
+def orchestrator_env(isolated, monkeypatch):
+    """The phase-executor subset of test_unit_riskiUpdate.env: lock, engine
+    and phase adapters mocked; used for the preflight plumbing tests."""
+    from src.db.stageLedger import StageLedger
+
+    monkeypatch.setattr(ru, "LOCK_FILE", str(isolated / "run.lock"))
+    sqlite_ledger = lambda: StageLedger(engine=create_engine("sqlite://"))  # noqa: E731
+    monkeypatch.setattr(ru, "StageLedger", sqlite_ledger)
+    monkeypatch.setattr(ru, "create_snapshot_phase",
+                        lambda: isolated / "snap.dump")
+    for name in ("_phase_sync", "_phase_ocr", "_phase_summaries",
+                 "_phase_content", "_phase_teasers", "_phase_geo",
+                 "_phase_tags", "_phase_pii_masks", "_phase_protocols",
+                 "_phase_grounding"):
+        monkeypatch.setattr(ru, name, lambda *a, **k: {})
+    monkeypatch.setattr(ru, "PHASE_TIMEOUT", 10.0)
+    return isolated
+
+
+def test_run_update_preflight_aborts_before_phases(orchestrator_env,
+                                                   monkeypatch):
+    rec_calls = []
+    monkeypatch.setattr(ru, "_phase_sync", lambda *a, **k:
+                        rec_calls.append("sync") or {})
+    problems = ["PERSON_NAME_PUBLIC_KEY is not set"]
+    monkeypatch.setattr(ru, "preflight", lambda **k: problems)
+    code = ru.run_update(report_dir=str(orchestrator_env),
+                         preflight_dirs=True)
+    assert code == ru.EXIT_CRITICAL
+    assert rec_calls == []
+
+
+def test_run_update_default_off_keeps_old_behaviour(orchestrator_env):
+    """No preflight_dirs arg → no preflight call (legacy call sites and
+    tests untouched)."""
+    code = ru.run_update(report_dir=str(orchestrator_env))
+    assert code == ru.EXIT_OK
+
+
+def test_main_check_wiring_pass(isolated, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(ru, "preflight",
+                        lambda phases=None, skip=None, selected=None:
+                        seen.update(phases=phases) or [])
+    assert ru.main(["--check", "--phases", "sync,ocr"]) == ru.EXIT_OK
+    assert seen["phases"] == "sync,ocr"
+
+
+def test_main_check_wiring_fail(isolated, monkeypatch, capsys):
+    monkeypatch.setattr(ru, "preflight", lambda **k:
+                        ["cannot initialise x — nope"])
+    assert ru.main(["--check"]) == ru.EXIT_CRITICAL
+    assert "cannot initialise x" in capsys.readouterr().out

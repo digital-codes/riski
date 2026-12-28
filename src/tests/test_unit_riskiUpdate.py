@@ -61,6 +61,9 @@ def test_registry_default_order_and_criticality():
     assert registry.names() == ["snapshot", "sync", "ocr", "summaries",
                                 "content", "teasers", "geo", "tags",
                                 "pii_masks", "protocols", "grounding"]
+    # the ledger-free preflight selects from PHASE_NAMES — must stay in
+    # sync with the registry (update-preflight-dirs)
+    assert list(ru.PHASE_NAMES) == registry.names()
     crit = {p["name"]: p["criticality"] for p in registry._phases}
     assert crit["snapshot"] == ru.CRITICAL
     assert crit["sync"] == ru.CRITICAL
