@@ -79,6 +79,17 @@
                   >
                     Detail
                   </a>
+                  <!-- change: timeline-files-match-summary — meeting
+                       events carry the public session-calendar address -->
+                  <a
+                    v-if="event.type === 'Meeting' && event.webview_url"
+                    :href="event.webview_url"
+                    target="_blank"
+                    class="link-webview"
+                    @click.stop
+                  >
+                    Web-Ansicht
+                  </a>
                 </div>
               </div>
             </div>
@@ -515,6 +526,23 @@ onUnmounted(() => {
 }
 
 .link-detail:hover {
+  background: #eff6ff;
+  text-decoration: underline;
+}
+
+/* change: timeline-files-match-summary — meeting web view (session
+   calendar) link, styled like the detail link */
+.link-webview {
+  font-size: 0.75rem;
+  color: #667eea;
+  text-decoration: none;
+  padding: 2px 8px;
+  border-radius: 4px;
+  transition: all 0.2s ease;
+  flex-shrink: 0;
+}
+
+.link-webview:hover {
   background: #eff6ff;
   text-decoration: underline;
 }

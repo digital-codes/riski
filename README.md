@@ -171,7 +171,7 @@ cd app && npm run dev
 | `POST /search` | Stage 1 recall (no timeline/graph): top files, entities, facets, provenance. Queries are sanitized (German letters/umlauts, digits, punctuation, ≤ 250 chars → HTTP 400 otherwise). |
 | `POST /ask` | Stage 1 with intent routing, slots, options/carry-over (see above). |
 | `POST /followup` | Explicit follow-up turn against the sealed thread state. |
-| `POST /timeline`, `POST /graph` | Stages 2/3 per session (fetch whenever; out-of-order-safe). `scope: documents\|full`. |
+| `POST /timeline`, `POST /graph` | Stages 2/3 per session (fetch whenever; out-of-order-safe). `scope: documents\|full`. Timeline file events are scoped to the summary pane's document set (packet/agenda siblings the summary never lists are suppressed; meeting/paper/agenda context passes — change: `timeline-files-match-summary`; the stage also performs the canonical agenda-block expansion, so both request orders converge). |
 | `POST /expand` | Depth-1 graph neighborhood for client-side merge (Organisation nodes are leaves). |
 | `GET /geo/{session_id}` | GeoJSON FeatureCollection (streets as lines, districts as polygons) for the map — scoped to the summary's enabled documents. |
 | `POST /summarize` | Query-guided summary + per-file metadata; `refine`, `exclude`. |
@@ -185,7 +185,7 @@ Request-flow trace: `RISKI_API_TRACE=1 uvicorn src.apiServer:app` → correlated
 Hash-routed single-page app with a menu dropdown:
 
 - `/` — home: search entry, privacy note, "KI & Risikoeinstufung" AI-Act section.
-- `/work` — the search/exploration UI: summary card (with AI-Act markings, feedback buttons and PDF export), document list, related hints, map, 30-day timeline, network graph (documents-scope default; "Nachbarn laden" expands depth-1), detail panel with OParl record + PDF links + meeting-calendar anchors. The default query is answered from a bundled snapshot (`app/src/assets/sampleData.json`, regenerate with `scripts/capture_initial_response.py`) so the landing view needs no backend call.
+- `/work` — the search/exploration UI: summary card (with AI-Act markings, feedback buttons and PDF export), document list, related hints, map, 30-day timeline (file events scoped to the summary pane's document set; meeting events carry the public Sitzungskalender web view ("Web-Ansicht") next to the OParL detail link), network graph (documents-scope default; "Nachbarn laden" expands depth-1), detail panel with OParl record + PDF links + meeting-calendar anchors. The default query is answered from a bundled snapshot (`app/src/assets/sampleData.json`, regenerate with `scripts/capture_initial_response.py`) so the landing view needs no backend call.
 - `/dokumentation` — German user documentation; `/wissen` — knowledge-graph teaser; `/datenschutz`, `/impressum` — legal pages.
 
 Branding, legal links, map center and default query come from `GET /instance` at startup (Karlsruhe defaults as fallback).

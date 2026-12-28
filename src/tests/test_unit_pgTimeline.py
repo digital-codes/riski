@@ -54,6 +54,36 @@ class TestBuildTimeline:
         events = tl.build_timeline({"Meeting": [{"id": 4, "oparlKey": "4", "name": "x"}]})
         assert events == []
 
+    def test_meeting_webview_url_next_to_detail(self):
+        """change: timeline-files-match-summary — meeting events carry the
+        public session-calendar address (termin-<number>)."""
+        events = tl.build_timeline({
+            "Meeting": [{
+                "id": 9, "oparlKey": "10531",
+                "oparlId": "https://web2.karlsruhe.de/ris/oparl/bodies/0001/meetings/10531",
+                "name": "Gemeinderat", "start_date": datetime(2026, 5, 1),
+            }]
+        })
+        assert events[0]["webview_url"] == (
+            "https://sitzungskalender.karlsruhe.de/db/ratsinformation/termin-10531")
+
+    def test_non_meeting_events_have_no_webview(self):
+        events = tl.build_timeline({
+            "Paper": [{"id": 2, "oparlKey": "vo/33952",
+                       "oparlId": "https://web2.karlsruhe.de/ris/oparl/bodies/0001/papers/vo/33952",
+                       "name": "Vorlage", "date": datetime(2024, 6, 10)}]
+        })
+        assert "webview_url" not in events[0]
+
+    def test_webview_falls_back_to_numeric_key(self):
+        events = tl.build_timeline({
+            "Meeting": [{
+                "id": 3, "oparlKey": "1545", "oparlId": None,
+                "name": "Gemeinderat", "start_date": datetime(2007, 12, 11),
+            }]
+        })
+        assert events[0]["webview_url"].endswith("termin-1545")
+
     def test_sorted_by_date(self):
         events = tl.build_timeline({
             "Paper": [
@@ -62,6 +92,154 @@ class TestBuildTimeline:
             ]
         })
         assert [e["name"] for e in events] == ["a", "b"]
+
+
+class TestTimelineFileScope:
+    """change: timeline-files-match-summary — build_timeline's file-event
+    gate (design D2): File/AuxFile events are scoped to the summary pane's
+    document set; context events always pass."""
+
+    @staticmethod
+    def _typed():
+        return {
+            "Meeting": [{"id": 1, "oparlKey": "m1", "oparlId": "m1",
+                         "name": "Rat", "start_date": datetime(2024, 5, 1)}],
+            "Paper": [{"id": 2, "oparlKey": "p1", "oparlId": "p1",
+                       "name": "Vorlage", "date": datetime(2024, 4, 1)}],
+            "AuxFile": [
+                {"id": 3, "oparlKey": "pane1", "oparlId": "pane1",
+                 "name": "Hauptdokument", "date": datetime(2024, 4, 2)},
+                {"id": 4, "oparlKey": "sibling", "oparlId": "sibling",
+                 "name": "Paket-Geschwister", "date": datetime(2024, 4, 3)},
+            ],
+        }
+
+    def test_packet_sibling_dropped_context_kept(self):
+        events = tl.build_timeline(self._typed(), allowed_keys={"pane1"})
+        types = [e["type"] for e in events]
+        assert types.count("Meeting") == 1
+        assert types.count("Paper") == 1
+        names = {e["oparlKey"] for e in events
+                 if e["type"] in ("File", "AuxFile")}
+        assert names == {"pane1"}
+
+    def test_allowed_none_stays_unfiltered(self):
+        events = tl.build_timeline(self._typed())
+        assert any(e["oparlKey"] == "sibling" for e in events)
+
+    def test_grouped_timeline_uses_gated_stream(self):
+        """The grouped card and the timeline_events stats are built from
+        the same filtered stream (stats agree with the card)."""
+        events = tl.build_timeline(self._typed(), allowed_keys={"pane1"})
+        groups = tl.group_timeline_events(events)
+        card_events = [e for g in groups for e in g["events"]]
+        assert {e["oparlKey"] for e in card_events
+                if e["type"] in ("File", "AuxFile")} == {"pane1"}
+
+
+class TestVouchedContextKeys:
+    """change: timeline-files-match-summary (design D5) — context events
+    are pane-vouched through the edge log; file nodes absorb propagation."""
+
+    @staticmethod
+    def _edges():
+        return [
+            # pane file -> its paper -> consultation -> meeting -> agenda
+            {"source": "File_pane", "relation": "mainFile",
+             "target": "Paper_vote"},
+            {"source": "Paper_vote", "relation": "consultation",
+             "target": "Consultation_c1"},
+            {"source": "Consultation_c1", "relation": "meeting",
+             "target": "Meeting_m1"},
+            # FK:Consultation.agendaItemSid — the TOP of the consultation
+            {"source": "Consultation_c1", "relation": "agendaItem",
+             "target": "AgendaItem_a1"},
+            # UNRELATED packet sibling: another paper's packet file (an
+            # unpane File node — absorbs, never propagates)
+            {"source": "Paper_stranger", "relation": "auxiliaryFile",
+             "target": "AuxFile_sibling"},
+            {"source": "AuxFile_sibling", "relation": "meeting",
+             "target": "Meeting_stranger"},
+            # name-seeded agenda block: agenda item not pane-vouched but
+            # adjacent — its meeting must stay unvouched
+            {"source": "AgendaItem_seed", "relation": "auxiliaryFile",
+             "target": "AuxFile_seeddoc"},
+            {"source": "AgendaItem_seed", "relation": "meeting",
+             "target": "Meeting_block"},
+        ]
+
+    def test_chain_through_context_nodes_vouched(self):
+        keys = tl._vouched_context_keys(self._edges(), allowed_keys={"pane"})
+        assert {"vote", "c1", "m1", "a1"} <= keys
+
+    def test_unrelated_packet_meeting_not_vouched(self):
+        keys = tl._vouched_context_keys(self._edges(), allowed_keys={"pane"})
+        assert "Meeting_stranger" not in keys
+        assert "Paper_stranger" not in keys
+
+    def test_unrelated_block_meeting_not_vouched(self):
+        keys = tl._vouched_context_keys(self._edges(), allowed_keys={"pane"})
+        assert "Meeting_block" not in keys
+        assert "AgendaItem_seed" not in keys
+
+    def test_pane_document_itself_not_in_context_set(self):
+        """File nodes are the vouching SOURCE, never a context result."""
+        keys = tl._vouched_context_keys(self._edges(), allowed_keys={"pane"})
+        assert not any(k.endswith("pane") for k in keys)
+        assert not any("sibling" in k for k in keys)
+
+    def test_organization_hub_never_bridges(self):
+        """The 'Meeting_1545' lesson (user report, "fällung platanen"):
+        Consultation__organization links nearly every consultation to the
+        body — org hubs must never vouch or bridge context chains."""
+        edges = [
+            {"source": "File_pane", "relation": "mainFile",
+             "target": "Paper_seed"},
+            {"source": "Paper_seed", "relation": "consultation",
+             "target": "Consultation_mine"},
+            # the consultation's organization hub
+            {"source": "Consultation_mine", "relation": "organization",
+             "target": "Organization_hub"},
+            {"source": "Consultation_other", "relation": "organization",
+             "target": "Organization_hub"},
+            # the unrelated consultation's meeting (Dec 2007 …)
+            {"source": "Consultation_other", "relation": "meeting",
+             "target": "Meeting_stranger"},
+        ]
+        keys = tl._vouched_context_keys(edges, allowed_keys={"pane"})
+        assert "mine" in keys                       # own chain vouched
+        assert "seed" in keys                       # the pane file's paper
+        assert "hub" not in keys                    # hubs never vouch
+        assert "other" not in keys                  # no hub bridging
+        assert "stranger" not in keys
+
+    def test_meeting_does_not_fan_out_to_other_agenda_items(self):
+        """A vouched meeting must not vouch the papers of unrelated TOPs."""
+        edges = [
+            {"source": "File_pane", "relation": "meeting",
+             "target": "Meeting_m1"},
+            {"source": "Meeting_m1", "relation": "agendaItem",
+             "target": "AgendaItem_other"},
+            {"source": "AgendaItem_other", "relation": "meeting",
+             "target": "Meeting_m2"},
+        ]
+        keys = tl._vouched_context_keys(edges, allowed_keys={"pane"})
+        assert "m1" in keys
+        assert "other" not in keys
+        assert "m2" not in keys
+
+    def test_gated_build_timeline_suppresses_unvouched_meetings(self):
+        typed = {
+            "Meeting": [
+                {"id": 1, "oparlKey": "m1", "oparlId": "m1", "name": "pane",
+                 "start_date": datetime(2024, 5, 1)},
+                {"id": 2, "oparlKey": "Meeting_stranger", "oparlId": "x",
+                 "name": "stranger", "start_date": datetime(2024, 5, 2)},
+            ],
+        }
+        events = tl.build_timeline(
+            typed, allowed_context_keys={"m1"})
+        assert [e["oparlKey"] for e in events] == ["m1"]
 
 
 class TestGroupTimelineEvents:

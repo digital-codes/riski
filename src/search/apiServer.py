@@ -1344,7 +1344,11 @@ def _ensure_stage2(sess: Dict[str, Any]) -> None:
     try:
         from src.search.pgTimeline import timeline_stage
 
-        stage2 = timeline_stage(db_session, sess["stage1"])
+        # change: timeline-files-match-summary — the stage performs the
+        # canonical answer-set expansion (writes sess["result"]["top_files"]
+        # + top_files_expanded) so summary pane and timeline carry the same
+        # document set in both request orders
+        stage2 = timeline_stage(db_session, sess["stage1"], sess)
     finally:
         db_session.close()
     sess["_stage2"] = stage2

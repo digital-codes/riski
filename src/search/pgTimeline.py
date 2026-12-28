@@ -1,4 +1,20 @@
 
+"""Search pipeline: staged recall, association-table traversal, grouped
+timeline and network-graph serialization, plus the geo availability gate
+(change: progressive-frontend-rendering).
+
+change: timeline-files-match-summary — the timeline's FILE events are
+scoped to the summary pane's document set (the agenda-block-expanded
+answer set): packet siblings of hit papers and unrelated agenda-block
+documents never render as file events; context events (Meetings,
+AgendaItems, Papers, Consultations) anchor them to their OParl dates. The
+stage owns the canonical answer-set expansion (both request orders
+converge) and the traversal completes to the verified relation inventory
+(context carriers: File__meeting__Meeting, the typed meeting document
+junctions, subordinated-paper series — see design D6/`graphModel.
+ADJACENCY`; the kg shared-tag channel is deliberately excluded).
+"""
+
 # Dual-mode import support: allow running this file directly as a script
 # (``python src/<name>.py``) as well as importing it as ``src.<name>``.
 try:
@@ -7,6 +23,7 @@ except ImportError:
     pass
 import os
 import json
+import re
 import requests
 from typing import List, Dict, Any, Optional, Tuple
 from datetime import datetime
@@ -648,6 +665,31 @@ def _block_expand_query_terms(query: str, stop_terms) -> List[str]:
             if len(w) >= 3]
 
 
+def _agenda_block_expand_core(session, query: str, related_objects,
+                              edges, top_files) -> List[Dict[str, Any]]:
+    """Expansion argument assembly + core (change:
+    timeline-files-match-summary, design D3): one place that turns a query
+    into query terms, builds the text provider and runs
+    ``expand_top_files_by_agenda_block`` over an in-hand traversal. Returns
+    the expanded list; when no distinctive query tokens exist it returns
+    ``top_files`` unchanged."""
+    from src.search.pgHybridSearch import load_stop_terms
+
+    query_terms = _block_expand_query_terms(query or "", load_stop_terms())
+    if not query_terms:
+        _ensure_log().debug("Agenda block expansion skipped: no distinctive query tokens")
+        return list(top_files)
+
+    def text_provider(oparl_key: str) -> Optional[str]:
+        # change: unify-file-content-in-chunks — text comes exclusively
+        # from File_chunks
+        return document_text(session, oparl_key)
+
+    return expand_top_files_by_agenda_block(
+        related_objects, edges, top_files, query_terms=query_terms,
+        text_provider=text_provider)
+
+
 def block_expand_top_files(session, result: Dict[str, Any],
                            sess: Optional[Dict[str, Any]] = None) -> None:
     """Expand ``result["top_files"]`` with agenda-block sibling documents,
@@ -661,30 +703,16 @@ def block_expand_top_files(session, result: Dict[str, Any],
     name-matched agenda items. Idempotent per session via
     ``sess["top_files_expanded"]``.
 
-    Content reference (verification finding, Knittelberg case): sibling
-    documents must reference the query subject — the query's stop-term-
-    stripped tokens must all appear in the document's stored text. Without
-    distinctive tokens no expansion runs.
+    change: timeline-files-match-summary — when the timeline stage already
+    performed the canonical expansion (``top_files_expanded`` flag), this
+    returns immediately: the timeline and the summary pane share one
+    answer set by construction.
     """
     if sess is not None and sess.get("top_files_expanded"):
         return
     top_files = result.get("top_files") or []
     if not top_files:
         return
-
-    from sqlalchemy import text as _sqltext
-
-    from src.search.pgHybridSearch import load_stop_terms, _strip_terms_py
-
-    # change: quoted-phrase-search — phrase-aware term extraction
-    query_terms = _block_expand_query_terms(result.get("query") or "",
-                                            load_stop_terms())
-
-    def text_provider(oparl_key: str) -> Optional[str]:
-        # change: unify-file-content-in-chunks — text comes exclusively
-        # from File_chunks (the union with File.content double-counted the
-        # head chunk of chunked documents)
-        return document_text(session, oparl_key)
 
     stage2 = (sess or {}).get("_stage2")
     if stage2 and stage2.get("related_objects") is not None:
@@ -697,12 +725,8 @@ def block_expand_top_files(session, result: Dict[str, Any],
         ro = find_related_objects(session, file_sids, agenda_item_sids=name_seeds)
         edges = ro.get("edges", [])
 
-    if query_terms:
-        result["top_files"] = expand_top_files_by_agenda_block(
-            ro, edges, top_files, query_terms=query_terms,
-            text_provider=text_provider)
-    else:
-        _ensure_log().debug("Agenda block expansion skipped: no distinctive query tokens")
+    result["top_files"] = _agenda_block_expand_core(
+        session, result.get("query") or "", ro, edges, list(top_files))
     if sess is not None:
         sess["top_files_expanded"] = True
 
@@ -767,6 +791,16 @@ def find_related_objects(session, file_sids: List[str],
     ma_assoc_tbl = Table('Meeting__agendaItem__AgendaItem', metadata, autoload_with=engine)
     co_assoc_tbl = Table('Consultation__organization__Organization', metadata, autoload_with=engine)
     po_assoc_tbl = Table('Paper__underDirectionOf__Organization', metadata, autoload_with=engine)
+    # change: timeline-files-match-summary (D6) — the verified relation
+    # inventory adds three context carriers (see graphModel.ADJACENCY and
+    # the live row counts: File__meeting__Meeting 9,631 — 9,658 files are
+    # meeting-linked without packet/agenda fallback; typed meeting
+    # documents 974/297/455; paper series 394)
+    fm_assoc_tbl = Table('File__meeting__Meeting', metadata, autoload_with=engine)
+    mi_assoc_tbl = Table('Meeting__invitation__File', metadata, autoload_with=engine)
+    mr_assoc_tbl = Table('Meeting__resultsProtocol__File', metadata, autoload_with=engine)
+    mv_assoc_tbl = Table('Meeting__verbatimProtocol__File', metadata, autoload_with=engine)
+    sp_assoc_tbl = Table('Paper__subordinatedPaper__Paper', metadata, autoload_with=engine)
     
     related_objects = {
         "AgendaItem": [],
@@ -805,7 +839,14 @@ def find_related_objects(session, file_sids: List[str],
     with engine.connect() as conn:
         agenda_items = conn.execute(stmt).fetchall()
 
+    # change: timeline-files-match-summary — dedup by sid (one row per
+    # (agenda item, pane file) pair; two pane files in one TOP would
+    # otherwise double the agenda-item event)
+    agenda_sids_known: set = set()
     for row in agenda_items:
+        if row.sid in agenda_sids_known:
+            continue
+        agenda_sids_known.add(row.sid)
         related_objects["AgendaItem"].append({
             "sid": row.sid,
             "id": row.id,
@@ -1003,7 +1044,16 @@ def find_related_objects(session, file_sids: List[str],
     with engine.connect() as conn:
         papers = conn.execute(stmt).fetchall()
 
+    # change: timeline-files-match-summary — dedup by sid: the junction
+    # join returns one row PER (paper, pane file) pair, and a paper shared
+    # by two answer files otherwise appends twice (duplicate timeline
+    # entries with the same paper link, user report vo/33952). Edges keep
+    # the per-file relations.
+    paper_sids_known: set = set()
     for row in papers:
+        if row.sid in paper_sids_known:
+            continue
+        paper_sids_known.add(row.sid)
         related_objects["Paper"].append({
             "sid": row.sid,
             "id": row.id,
@@ -1058,7 +1108,60 @@ def find_related_objects(session, file_sids: List[str],
             log_edge("Paper", paper_sid_to_key.get(row.paperSid), "auxiliaryFile", "AuxFile",
                      row.oparlKey, "Paper__auxiliaryFile__File")
         _ensure_log().debug(f"Found {len(related_objects['AuxFile'])} additional files related to papers")  # Debugging line
-    
+
+    # 2.c change: timeline-files-match-summary (D6) — paper series context
+    # (Paper__subordinatedPaper__Paper): series papers are Paper CONTEXT
+    # events only (no file carriers — the timeline file gate keeps them out
+    # of the file events naturally). 346 of the 394 series rows touch
+    # packet-scope files, so the series surfaces for real answers.
+    paper_sids_for_series = [p["sid"] for p in related_objects["Paper"]]
+    if paper_sids_for_series:
+        series_seed_map: Dict[int, int] = {}   # neighbour sid → seed sid
+        known_series = {p["sid"] for p in related_objects["Paper"]}
+        with engine.connect() as conn:
+            for col in ("srcSid", "tgtSid"):
+                rows = conn.execute(select(
+                    sp_assoc_tbl.c.srcSid, sp_assoc_tbl.c.tgtSid
+                ).where(getattr(sp_assoc_tbl.c, col).in_(
+                    paper_sids_for_series))).fetchall()
+                for r in rows:
+                    neighbour = r.tgtSid if col == "srcSid" else r.srcSid
+                    seed = r.srcSid if col == "srcSid" else r.tgtSid
+                    if neighbour not in known_series:
+                        series_seed_map[neighbour] = seed
+            neighbours = sorted(series_seed_map)
+            if neighbours:
+                stmt = select(
+                    paper_tbl.c.sid,
+                    paper_tbl.c.id,
+                    paper_tbl.c.oparlKey,
+                    paper_tbl.c.oparlId,
+                    paper_tbl.c.name,
+                    paper_tbl.c.date,
+                    paper_tbl.c.reference,
+                    paper_tbl.c.papertype,
+                    paper_tbl.c.bodySid,
+                ).where(paper_tbl.c.sid.in_(neighbours))
+                series_papers = conn.execute(stmt).fetchall()
+                for row in series_papers:
+                    known_series.add(row.sid)
+                    related_objects["Paper"].append({
+                        "sid": row.sid,
+                        "id": row.id,
+                        "oparlKey": row.oparlKey,
+                        "oparlId": row.oparlId,
+                        "name": row.name,
+                        "date": row.date,
+                        "reference": row.reference,
+                        "paperType": row.papertype,
+                        "bodySid": row.bodySid
+                    })
+                    log_edge("Paper", paper_sid_to_key.get(
+                                 series_seed_map[row.sid]),
+                             "subordinatedPaper", "Paper", row.oparlKey,
+                             "Paper__subordinatedPaper__Paper")
+        _ensure_log().debug(
+            f"Series papers as context: {len(series_seed_map)} added")
     # 3. Find Meetings connected to Files
     stmt = (
         select(
@@ -1081,7 +1184,13 @@ def find_related_objects(session, file_sids: List[str],
     with engine.connect() as conn:
         meetings = conn.execute(stmt).fetchall()
 
+    # change: timeline-files-match-summary — dedup by sid (one row per
+    # (meeting, pane file) pair); meeting sids stay known for the 3b walk
+    meeting_sids_known: set = set()
     for row in meetings:
+        if row.sid in meeting_sids_known:
+            continue
+        meeting_sids_known.add(row.sid)
         related_objects["Meeting"].append({
             "sid": row.sid,
             "id": row.id,
@@ -1093,6 +1202,103 @@ def find_related_objects(session, file_sids: List[str],
         })
         log_edge("Meeting", row.oparlKey, "auxiliaryFile", "File",
                  sid_to_file_key.get(row.fileSid), "Meeting__auxiliaryFile__File")
+
+    # 3b. change: timeline-files-match-summary (D6) — the direct file↔meeting
+    # carrier (File__meeting__Meeting): 9,658 files are meeting-linked
+    # without packet/agenda fallback; without this walk their meeting
+    # context (meeting node, agenda, protocols) stays traversal-blind.
+    stmt = (
+        select(
+            meeting_tbl.c.sid,
+            meeting_tbl.c.id,
+            meeting_tbl.c.oparlKey,
+            meeting_tbl.c.oparlId,
+            meeting_tbl.c.name,
+            meeting_tbl.c.start_date,
+            meeting_tbl.c.end_date,
+            fm_assoc_tbl.c.srcSid.label("fileSid"),
+        )
+        .select_from(
+            fm_assoc_tbl.join(
+                meeting_tbl, fm_assoc_tbl.c.tgtSid == meeting_tbl.c.sid
+            )
+        )
+        .where(fm_assoc_tbl.c.srcSid.in_(file_sids.values()))
+    )
+    with engine.connect() as conn:
+        fm_meetings = conn.execute(stmt).fetchall()
+
+    meeting_keys_known = {m["oparlKey"] for m in related_objects["Meeting"]}
+    for row in fm_meetings:
+        if row.oparlKey not in meeting_keys_known:
+            meeting_keys_known.add(row.oparlKey)
+            related_objects["Meeting"].append({
+                "sid": row.sid,
+                "id": row.id,
+                "oparlKey": row.oparlKey,
+                "oparlId": row.oparlId,
+                "name": row.name,
+                "start_date": row.start_date,
+                "end_date": row.end_date
+            })
+        log_edge("File", sid_to_file_key.get(row.fileSid), "meeting",
+                 "Meeting", row.oparlKey, "File__meeting__Meeting")
+    _ensure_log().debug(
+        f"Meetings recovered via File__meeting__Meeting: "
+        f"{len(fm_meetings)} rows")  # Debugging line
+
+    # 3c. change: timeline-files-match-summary (D6) — the typed meeting
+    # document junctions (invitation / results protocol / verbatim
+    # protocol): the strongest meeting-context anchors, never walked
+    # before. The DOCUMENTS join the meeting context (they never render as
+    # timeline file events — the answer-set gate).
+    meeting_sids_for_docs = [m["sid"] for m in related_objects["Meeting"]]
+    if meeting_sids_for_docs:
+        for mj_tbl, rel_name in (
+            (mi_assoc_tbl, "invitation"),
+            (mr_assoc_tbl, "resultsProtocol"),
+            (mv_assoc_tbl, "verbatimProtocol"),
+        ):
+            stmt = (
+                select(
+                    file_tbl.c.sid,
+                    file_tbl.c.oparlKey,
+                    file_tbl.c.name,
+                    file_tbl.c.filename,
+                    file_tbl.c.oparlId,
+                    file_tbl.c.downloadurl,
+                    file_tbl.c.date,
+                    mj_tbl.c.srcSid.label("meetingSid"),
+                )
+                .select_from(
+                    mj_tbl.join(file_tbl, mj_tbl.c.tgtSid == file_tbl.c.sid)
+                )
+                .where(mj_tbl.c.srcSid.in_(meeting_sids_for_docs))
+            )
+            with engine.connect() as conn:
+                meeting_docs = conn.execute(stmt).fetchall()
+
+            meeting_sid_to_key = {m["sid"]: m["oparlKey"]
+                                  for m in related_objects["Meeting"]}
+            aux_sids_known = {f["sid"] for f in related_objects["AuxFile"]}
+            for row in meeting_docs:
+                if row.sid not in aux_sids_known:
+                    aux_sids_known.add(row.sid)
+                    related_objects["AuxFile"].append({
+                        "sid": row.sid,
+                        "oparlKey": row.oparlKey,
+                        "name": row.name,
+                        "fileName": row.filename,
+                        "oparlId": row.oparlId,
+                        "downloadurl": row.downloadurl,
+                        "date": row.date,
+                    })
+                log_edge("Meeting", meeting_sid_to_key.get(row.meetingSid),
+                         rel_name, "AuxFile", row.oparlKey,
+                         mj_tbl.name)
+        _ensure_log().debug(
+            "Typed meeting documents collected as AuxFile context "
+            f"({len(meeting_sids_for_docs)} meetings)")  # Debugging line
 
     # 4. For Papers, find related Consultations
     paper_sids = [p["sid"] for p in related_objects["Paper"]]
@@ -1271,8 +1477,14 @@ def find_related_objects(session, file_sids: List[str],
         )
         with engine.connect() as conn:
             consultation_orgs = conn.execute(stmt).fetchall()
-        
+
+        # change: timeline-files-match-summary — dedup by sid (one row per
+        # (consultation, org) pair)
+        org_sids_known: set = set()
         for row in consultation_orgs:
+            if row.sid in org_sids_known:
+                continue
+            org_sids_known.add(row.sid)
             related_objects["Organization"].append({
                 "sid": row.sid,
                 "id": row.id,
@@ -1345,9 +1557,119 @@ def find_related_objects(session, file_sids: List[str],
     related_objects["edges"] = edges
     return related_objects
 
-def build_timeline(related_objects: Dict[str, List[Dict]]) -> List[Dict]:
+def _vouched_context_keys(edges: List[Dict[str, str]],
+                          allowed_keys: set) -> set:
+    """Context nodes the summary pane's documents vouch for (change:
+    timeline-files-match-summary, design D5): a Paper/Consultation/Meeting/
+    AgendaItem node qualifies when an edge connects it — through the
+    document's OWN OParl semantics — to a pane-vouched File/AuxFile node.
+
+    Chain rules (the lesson from the "fällung platanen" session, meeting
+    1545 Dec 2007 vouched through org hubs):
+      - ANCHOR hop: from a pane file, every carrier vouches the other end
+        (Paper via mainFile/aux, Meeting via its carriers, AgendaItem via
+        per-TOP aux).
+      - CONTEXT hops: Paper→Consultation (its consultations), Paper→Paper
+        (subordinated series), Consultation→Meeting/AgendaItem/Paper (its
+        FK columns), AgendaItem→Meeting.
+      - HUBS never vouch, never bridge: Organization/Body/Person/Location
+        are excluded (Consultation__organization links nearly every
+        consultation to the body — through orgs the whole corpus becomes
+        one vouched component), and Meeting does NOT fan out to its other
+        agenda items (a meeting of pane documents must not vouch the
+        papers of unrelated TOPs).
+
+    File nodes always absorb propagation. Returns the context node KEYS
+    (the part after the type prefix)."""
+    file_prefixes = ("File_", "AuxFile_")
+    hub_prefixes = ("Organization_", "Body_", "Person_", "Location_")
+    anchor_set = {p + k for k in allowed_keys
+                  for p in ("File_", "AuxFile_")}
+
+    def startswith_any(label: str, prefixes) -> bool:
+        return any(label.startswith(p) for p in prefixes)
+
+    adjacency: Dict[str, List[tuple]] = {}
+    for e in edges:
+        src, tgt = e.get("source", ""), e.get("target", "")
+        adj_list = adjacency.setdefault(src, [])
+        rel = e.get("relation", "")
+        adj_list.append((rel, tgt))
+        adjacency.setdefault(tgt, []).append((rel, src))
+
+    ctx: set = set()            # vouched context node labels
+    frontier = set(anchor_set)
+    changed = True
+    while changed and frontier:
+        changed = False
+        for node in list(frontier):
+            node_type = node.split("_", 1)[0]
+            node_is_anchor = node in anchor_set
+            for rel, other in adjacency.get(node, []):
+                if other in ctx or startswith_any(other, file_prefixes) \
+                        or startswith_any(other, hub_prefixes):
+                    continue
+                other_type = other.split("_", 1)[0]
+                if node_is_anchor:
+                    # anchor: any carrier vouches document-near context
+                    if other_type in ("Paper", "Meeting", "AgendaItem"):
+                        ctx.add(other)
+                        frontier.add(other)
+                        changed = True
+                    continue
+                # context-to-context semantic chains only
+                ok = (
+                    (node_type == "Paper"
+                     and other_type == "Consultation"
+                     and rel == "consultation")
+                    or (node_type == "Paper"
+                        and other_type == "Paper"
+                        and rel == "subordinatedPaper")
+                    or (node_type == "Consultation"
+                        and other_type in ("Meeting", "AgendaItem", "Paper")
+                        and rel in ("meeting", "agendaItem", "paper"))
+                    or (node_type == "AgendaItem"
+                        and other_type == "Meeting"
+                        and rel == "meeting")
+                )
+                if ok:
+                    ctx.add(other)
+                    frontier.add(other)
+                    changed = True
+    return {n.split("_", 1)[1] for n in ctx}
+
+
+# Meeting web view (change: timeline-files-match-summary) — the public
+# session calendar address of a meeting; the number is the OParl meeting id
+# (".../meetings/10531" → "termin-10531")
+MEETING_WEBVIEW_URL_TEMPLATE = (
+    "https://sitzungskalender.karlsruhe.de/db/ratsinformation/termin-")
+
+
+def _meeting_webview_url(obj: Dict[str, Any]) -> Optional[str]:
+    """Public web-view address of a meeting event (termin-<number>) —
+    derived from the OParL id's numeric meeting id, falling back to a
+    numeric oparlKey. None when no number is derivable."""
+    for source in (obj.get("oparlId") or "", str(obj.get("oparlKey") or "")):
+        match = re.search(r"(\d+)(?:/\w*)?$", source.rstrip("/"))
+        if match:
+            return f"{MEETING_WEBVIEW_URL_TEMPLATE}{match.group(1)}"
+    return None
+
+
+def build_timeline(related_objects: Dict[str, List[Dict]],
+                   allowed_keys: Optional[set] = None,
+                   allowed_context_keys: Optional[set] = None) -> List[Dict]:
     """
     Build a timeline from related OParl objects, sorted by date.
+
+    change: timeline-files-match-summary — ``allowed_keys`` scopes the file
+    events (types ``File``/``AuxFile``) to the summary pane's document set
+    (the expanded answer set): packet/agenda sibling documents of the
+    traversal stay OUT of the timeline. Context events (Meeting, AgendaItem,
+    Paper, Consultation) always pass — they anchor the file events to their
+    OParl dates. ``None`` keeps the unfiltered behaviour (defensive
+    default).
     """
     timeline_events = []
     for obj_type, objects in related_objects.items():
@@ -1374,6 +1696,17 @@ def build_timeline(related_objects: Dict[str, List[Dict]]) -> List[Dict]:
             if date_field is None:
                 continue
 
+            # file-event scope: the summary pane's document set
+            if (allowed_keys is not None and obj_type in ("File", "AuxFile")
+                    and obj.get("oparlKey") not in allowed_keys):
+                continue
+            # context-event scope (design D5): only objects the pane's
+            # documents vouch for (directly or via context chains)
+            if (allowed_context_keys is not None
+                    and obj_type in ("Meeting", "AgendaItem", "Paper")
+                    and obj.get("oparlKey") not in allowed_context_keys):
+                continue
+
             event = {
                 "type": obj_type,
                 "id": obj.get("id"),
@@ -1384,6 +1717,13 @@ def build_timeline(related_objects: Dict[str, List[Dict]]) -> List[Dict]:
                 "details": {k: v for k, v in obj.items()
                           if k not in ["start_date", "end_date", "date", "created", "modified"]}
             }
+            # change: timeline-files-match-summary — meeting events carry
+            # the public session-calendar address (termin-<number>) next to
+            # the OParL detail link
+            if obj_type == "Meeting":
+                webview = _meeting_webview_url(obj)
+                if webview:
+                    event["webview_url"] = webview
             timeline_events.append(event)
 
     # Sort by date
@@ -1780,12 +2120,24 @@ def search_stage(
 
 
 @timed
-def timeline_stage(session, stage1: Dict[str, Any]) -> Dict[str, Any]:
+def timeline_stage(session, stage1: Dict[str, Any],
+                   sess: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Stage 2 of the search pipeline (change: progressive-frontend-rendering):
     traverse the association tables once (``find_related_objects``) and
     build the grouped timeline. The traversal result (including the edge
     log) is returned under ``related_objects`` so :func:`graph_stage` can
     reuse it without a second traversal.
+
+    change: timeline-files-match-summary (design D1) — the stage owns the
+    canonical answer-set expansion: with a session it expands the top_files
+    on its own traversal (no second association-table walk) and stores the
+    expanded list back into ``sess["result"]["top_files"]`` +
+    ``sess["top_files_expanded"] = True`` — the exact mutation the
+    /summarize path performs, so summary pane and timeline converge to one
+    document set in BOTH request orders (when /summarize already expanded,
+    the stage skips its own expansion and reads the stored set). Without a
+    session (monolithic path) the expansion runs on the in-memory stage1
+    copy.
 
     Returns ``{"timeline": ..., "related_objects": ..., "timeline_events":
     ..., "typed_objects": ...}``, or empty results when recall found no
@@ -1811,10 +2163,37 @@ def timeline_stage(session, stage1: Dict[str, Any]) -> Dict[str, Any]:
 
     related_objects_documents = find_related_objects(session, file_sids)
 
+    # change: timeline-files-match-summary (D1) — canonical answer-set
+    # expansion on the in-hand full traversal
+    if sess is not None:
+        if sess.get("top_files_expanded"):
+            expanded = list((sess.get("result") or {}).get("top_files")
+                            or top_files)
+        else:
+            expanded = _agenda_block_expand_core(
+                session, stage1.get("query") or "", related_objects,
+                related_objects.get("edges", []), list(top_files))
+            if isinstance(sess.get("result"), dict):
+                sess["result"]["top_files"] = expanded
+            sess["top_files_expanded"] = True
+    else:
+        # monolithic path: expand in memory; search_and_build_timeline
+        # returns stage1's top_files, so mutate the stage copy too
+        expanded = _agenda_block_expand_core(
+            session, stage1.get("query") or "", related_objects,
+            related_objects.get("edges", []), list(top_files))
+        stage1["top_files"] = expanded
+
+    allowed_keys = {f.get("oparlKey") for f in expanded if f.get("oparlKey")}
+
     typed = _typed_objects(related_objects)
 
-    # Build timeline from all related objects
-    timeline_events = build_timeline(typed)
+    # Build the timeline with file events scoped to the answer set and
+    # context events scoped to what those documents vouch for (D5)
+    context_keys = _vouched_context_keys(
+        related_objects.get("edges", []), allowed_keys)
+    timeline_events = build_timeline(typed, allowed_keys=allowed_keys,
+                                     allowed_context_keys=context_keys)
     _ensure_log().debug(f"Timeline events built: {len(timeline_events)}")  # Debugging line
 
     # Group timeline events

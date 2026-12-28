@@ -135,3 +135,167 @@ class TestStagedFlow:
             (e["source"], e["relation"], e["target"])
             for e in graph["edges"]}
         assert mono["geo_available"] == geo_available
+
+
+class TestTimelineFileScope:
+    """change: timeline-files-match-summary — the timeline's file events
+    match the summary pane's document set (staged-results delta), in both
+    request orders, with context events untouched."""
+
+    @pytest.fixture(scope="class")
+    def scope_ids(self, client):
+        ids = []
+        for _ in range(2):
+            r = client.post("/search", json={
+                "query": "Digitalstrategie der Stadt Karlsruhe", "top_k": 10,
+                "summarize": False})
+            assert r.status_code == 200
+            ids.append(r.json()["sessionId"])
+        return ids
+
+    @staticmethod
+    def _file_events(client, sid):
+        rt = client.post("/timeline", json={"session_id": sid})
+        assert rt.status_code == 200
+        events = [e for g in rt.json()["timeline"] for e in g["events"]]
+        return events
+
+    @staticmethod
+    def _summary_keys(client, sid):
+        rs = client.post("/summarize", json={"session_id": sid})
+        assert rs.status_code == 200
+        return {f["oparlKey"] for f in rs.json()["files"] or []}
+
+    def test_timeline_first_no_leaks_then_summary_matches(self, client,
+                                                          scope_ids):
+        sid = scope_ids[0]
+        events = self._file_events(client, sid)
+        summary_keys = self._summary_keys(client, sid)
+        file_keys = {e["oparlKey"] for e in events
+                     if e["type"] in ("File", "AuxFile")}
+        # no timeline file event outside the summary pane's document set
+        assert file_keys <= summary_keys
+        # the stage performed the canonical expansion (task 1.1): the
+        # summarizer skipped its own — flag set before it ran
+        ctx_count = sum(1 for e in events if e["type"] == "Meeting")
+        assert ctx_count > 0          # context events survive
+
+    def test_summary_first_converges_to_same_set(self, client, scope_ids):
+        sid = scope_ids[1]
+        summary_keys = self._summary_keys(client, sid)
+        events = self._file_events(client, sid)
+        file_keys = {e["oparlKey"] for e in events
+                     if e["type"] in ("File", "AuxFile")}
+        assert file_keys <= summary_keys
+        # /summarize-first must converge to the identical document set
+        first_ids = scope_ids[0]
+        rt = client.post("/timeline", json={"session_id": first_ids})
+        events_a = [e for g in rt.json()["timeline"] for e in g["events"]]
+        keys_a = {e["oparlKey"] for e in events_a
+                  if e["type"] in ("File", "AuxFile")}
+        assert keys_a == file_keys
+
+    def test_context_events_unchanged_across_scopes(self, client,
+                                                    scope_ids):
+        counts = []
+        for sid in scope_ids:
+            events = self._file_events(client, sid)
+            counts.append(sum(1 for e in events if e["type"] == "Meeting"))
+        assert counts[0] == counts[1]   # context independent of the order
+
+    def test_monolith_matches_gate(self, client):
+        from src.search.pgTimeline import (
+            get_db_session, search_and_build_timeline)
+
+        session = get_db_session()
+        try:
+            res = search_and_build_timeline(
+                session, "Digitalstrategie der Stadt Karlsruhe", top_k=10)
+        finally:
+            session.close()
+        top = {f.get("oparlKey") for f in res["top_files"]}
+        for group in res["timeline"]:
+            for e in group["events"]:
+                if e["type"] in ("File", "AuxFile"):
+                    assert e.get("oparlKey") in top
+
+    def test_meeting_context_recovered_via_direct_carrier(self, client):
+        """A file anchored ONLY via File__meeting__Meeting (design D4 gap:
+        9,658 such files) gets its meeting context; its file event stays
+        gated to the answer set."""
+        import sqlalchemy as sa
+
+        from src.search.pgTimeline import get_db_session, timeline_stage
+
+        session = get_db_session()
+        try:
+            conn = session.get_bind().connect()
+            row = conn.execute(sa.text("""
+                SELECT f.sid, f."oparlKey", f.name, f.date FROM "File" f
+                WHERE EXISTS (SELECT 1 FROM "File__meeting__Meeting" fm
+                              WHERE fm."srcSid" = f.sid)
+                  AND NOT EXISTS (SELECT 1 FROM "Paper__auxiliaryFile__File" pa
+                                  WHERE pa."tgtSid" = f.sid)
+                  AND NOT EXISTS (SELECT 1 FROM "AgendaItem__auxiliaryFile__File" af
+                                  WHERE af."tgtSid" = f.sid)
+                  AND f.name IS NOT NULL LIMIT 1""")).first()
+            if row is None:
+                pytest.skip("no file_meeting-anchored file in live data")
+            conn.close()
+            stage1 = {"query": row[2] or "sitzung",
+                      "top_files": [{"sid": row[0], "oparlKey": row[1],
+                                     "name": row[2], "fileName": None,
+                                     "downloadurl": None, "oparlId": None,
+                                     "date": row[3], "distance": None,
+                                     "match": {}}],
+                      "matched_entities": []}
+            sess = {"result": {"query": stage1["query"],
+                               "top_files": list(stage1["top_files"]),
+                               "matched_entities": []}}
+            stage2 = timeline_stage(session, stage1, sess)
+            events = stage2["timeline_events"]
+            assert any(e["type"] == "Meeting" for e in events)
+            assert not any(e["type"] in ("File", "AuxFile")
+                           and e.get("oparlKey") != row[1]
+                           for e in events)
+        finally:
+            session.close()
+
+
+class TestTraversalDedup:
+    """change: timeline-files-match-summary — the traversal dedups objects
+    by sid: a paper shared by two pane files (one (paper, file) junction
+    row each) must yield ONE object/event, not one per file (user report:
+    paper vo/33952 rendered twice)."""
+
+    def test_paper_shared_by_two_pane_files_appends_once(self):
+        import sqlalchemy as sa
+
+        from src.search.pgTimeline import (
+            find_related_objects, get_db_session)
+
+        session = get_db_session()
+        try:
+            conn = session.get_bind().connect()
+            one_paper = conn.execute(sa.text("""
+                SELECT pf."srcSid" FROM "Paper__auxiliaryFile__File" pf
+                GROUP BY pf."srcSid" HAVING count(*) >= 2 LIMIT 1""")).scalar()
+            if one_paper is None:
+                pytest.skip("no paper with two auxiliary files in live data")
+            rows = conn.execute(sa.text("""
+                SELECT f.sid, f."oparlKey",
+                       (SELECT p."oparlKey" FROM "Paper" p WHERE p.sid = :pid)
+                FROM "Paper__auxiliaryFile__File" pf
+                JOIN "File" f ON f.sid = pf."tgtSid"
+                WHERE pf."srcSid" = :pid
+                ORDER BY f.sid LIMIT 2"""), {"pid": one_paper}).fetchall()
+            conn.close()
+            if len(rows) < 2:
+                pytest.skip("no two auxiliary files of one paper in live data")
+            file_sids = {r[1]: r[0] for r in rows}
+            ro = find_related_objects(session, file_sids)
+            paper_sids = [p["sid"] for p in ro["Paper"]]
+            assert len(paper_sids) == len(set(paper_sids)), (
+                "paper objects duplicated across pane files")
+        finally:
+            session.close()
