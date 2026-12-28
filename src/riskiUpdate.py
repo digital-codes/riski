@@ -338,20 +338,23 @@ def _phase_tags(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
 
 
 def _phase_pii_masks(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
-    """Refresh the PII-masked text mirrors (change: mask-pii-text).
+    """Refresh the PII-masked text mirrors (change: mask-pii-text); the
+    phase = vocabulary backfill + ERASURE STAGE over this run's changed
+    rows (change: pii-person-erasure-mirrors, task 4.1): scripts/
+    pii_person_mask.py re-derives the mirrors of new/stale sids through
+    the NER/LLM erasure pipeline with the persistent decisions cache
+    shared between runs, budget-capped (RISKI_PII_ERASURE_MAX_FILES).
     UNCONDITIONAL on every update run (user amendment): columns are ensured
     and mirrors incrementally rebuilt, so they always exist and stay fresh —
     ``pii.use_pii_text`` gates only the summarizer's CONSUMPTION of the
     mirrors, never their maintenance (a kill switch that also stopped
     maintenance would let mirrors go stale and re-enabling would serve
     outdated masks). ``--force`` remains a manual maintenance run (Person
-    imports change names)."""
-    from src.update.pgPiiMask import run_backfill
+    imports change names; full rebuild including the erasure engine)."""
+    from src.update.pgPiiMask import run_stage
 
-    engine = get_engine()
-    with engine.connect() as conn:
-        n_chunks, n_teasers = run_backfill(conn)
-    return {"chunk_mirrors": n_chunks, "teaser_mirrors": n_teasers}
+    counters = _run_with_deadline(run_stage, PHASE_TIMEOUT)
+    return counters or {}
 
 
 def _phase_protocols(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
@@ -824,6 +827,27 @@ def render_report(ctx: RunContext, registry: PhaseRegistry,
             PhaseResult(name, "best-effort", "skipped")
         lines.append(f"| {name} | {p.criticality} | {p.status} | {p.duration} |")
     lines.append("")
+
+    # phase counters + artifact paths (change: pii-person-erasure-mirrors
+    # task 4.2): per-run masking statistics and CSV/stat file locations
+    # land in the report (the run snapshot dir keeps the report next to
+    # the data, the erasure artifacts live under results/ per its env
+    # default)
+    counters: Dict[str, Any] = {}
+    for name in registry.names():
+        p = executed.get(name) if name in executed else \
+            all_results.get(name)
+        if p is not None and p.status == "ok" and p.counters:
+            counters[name] = p.counters
+    if counters:
+        lines.append("## Phase counters\n")
+        for name in registry.names():
+            if name in counters:
+                lines.append(
+                    f"- {name}: "
+                    + json.dumps(counters[name], ensure_ascii=False,
+                                 sort_keys=True, default=str))
+        lines.append("")
 
     if ctx.sync_stats:
         lines.append("## Sync\n")

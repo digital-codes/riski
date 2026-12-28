@@ -983,6 +983,36 @@ class Redactor:
         return "".join(out), erases
 
     # -- driver ---------------------------------------------------------------
+    def _load_sids_file(self):
+        """Batch sid list for --sids-file (None when the flag is unset);
+        empty file → empty list (run short-circuits with a note)."""
+        path = self.args.sids_file
+        if not path:
+            return None
+        sids = []
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            try:
+                sids.append(int(line))
+            except ValueError:
+                raise SystemExit(f"--sids-file: not an integer: {line!r}")
+        return sorted(set(sids))
+
+    def _write_stats(self):
+        """Run statistics JSON (change: pii-person-erasure-mirrors task
+        4.2) — consumed by the update pipeline's pii_masks phase; masks
+        counted as the mask/ctx/weak/llm/salvage verdicts applied."""
+        if not self.args.stats_json:
+            return
+        st = dict(self.stats)
+        st["masks"] = (st.get("mask", 0) + st.get("ctx", 0)
+                       + st.get("weak", 0) + st.get("ctxloc", 0))
+        payload = {"table": self.args.table, "stats": st}
+        with open(self.args.stats_json, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=1)
+
     def run(self):
         args = self.args
         conn = self._connect()
@@ -1001,7 +1031,31 @@ class Redactor:
             dw.writerow(("table", "row", "verdict", "reason", "span", "window"))
         last_key = (-1,) if args.table == "File" else (-1, -1)
         sid = getattr(args, "sid", None)
-        if args.table == "File":
+        sids = self._load_sids_file()
+        if sids is not None and not sids:
+            print(f"[pii-person] --sids-file empty: nothing to process "
+                  f"({args.table})", flush=True)
+            self._write_stats()
+            self._summary()
+            return
+        if sids is not None:
+            # batch row scoping (change: pii-person-erasure-mirrors task
+            # 4.1): the update pipeline's per-run file set; the decisions
+            # cache stays SHARED (bypass stays bound to the --sid review
+            # mode)
+            if args.table == "File":
+                fetch = ('SELECT sid, teaser, teaser_pii FROM "File" '
+                         "WHERE teaser IS NOT NULL AND teaser <> '' "
+                         "AND sid = ANY(%s) AND sid > %s ORDER BY sid "
+                         "LIMIT %s")
+            else:
+                fetch = ('SELECT file_sid, chunk_index, text, text_pii '
+                         'FROM "File_chunks" '
+                         "WHERE text IS NOT NULL AND text <> '' "
+                         "AND file_sid = ANY(%s) "
+                         "AND (file_sid, chunk_index) > (%s, %s) "
+                         "ORDER BY file_sid, chunk_index LIMIT %s")
+        elif args.table == "File":
             fetch = ('SELECT sid, teaser, teaser_pii FROM "File" '
                      "WHERE teaser IS NOT NULL AND teaser <> '' "
                      "AND sid > %s ORDER BY sid LIMIT %s")
@@ -1022,13 +1076,22 @@ class Redactor:
                     "AND (file_sid, chunk_index) > (%s, %s)")
             upd_sql, upd_fields = SQL_UPD_CHUNK, 3
         sid_params = (sid,) if sid is not None else ()
+        if sids is not None:
+            upd_sql, upd_fields = (SQL_UPD_FILE, 2) if args.table == "File" \
+                else (SQL_UPD_CHUNK, 3)
+            sid_params = sids
         processed = 0
         remaining = args.limit if args.limit else 0
         try:
             while True:
-                cur.execute(fetch, (*sid_params, *last_key,
-                                    min(BATCH_ROWS, remaining)
-                                    if args.limit else BATCH_ROWS))
+                if sids is not None:
+                    cur.execute(fetch, (sids, *last_key,
+                                        min(BATCH_ROWS, remaining)
+                                        if args.limit else BATCH_ROWS))
+                else:
+                    cur.execute(fetch, (*sid_params, *last_key,
+                                        min(BATCH_ROWS, remaining)
+                                        if args.limit else BATCH_ROWS))
                 rows = cur.fetchall()
                 if not rows:
                     break
@@ -1106,6 +1169,7 @@ class Redactor:
             if sid is not None and processed == 0:
                 print(f"[pii-person] no maskable rows for sid={sid} "
                       f"({args.table})", flush=True)
+        self._write_stats()
         self._summary()
 
     def _connect(self):
@@ -1252,6 +1316,16 @@ def parse_args(argv=None):
     p.add_argument("--sid", type=int, default=None,
                    help="row-scoped run: only this File sid (File: that "
                         "teaser row; File_chunks: all chunks of that file)")
+    p.add_argument("--sids-file", default=None,
+                   help="batch row scoping: plain-text file of File sids, "
+                        "one per line (File: those teaser rows; "
+                        "File_chunks: all chunks of those files). Unlike "
+                        "--sid this SHARES the decisions cache between "
+                        "runs (update-pipeline mode).")
+    p.add_argument("--stats-json", default=None,
+                   help="write run statistics (rows/changed/masks/errors) "
+                        "as JSON to this path — consumed by the update "
+                        "pipeline's pii_masks phase")
     p.add_argument("--detail-csv", default=None,
                    help="optional per-candidate review CSV")
     p.add_argument("--decisions-cache",

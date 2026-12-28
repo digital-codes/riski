@@ -85,13 +85,21 @@ control.
   written back in plaintext) and the mirrors mask those names as before
 
 ### Requirement: Idempotent backfill on every update
-The system SHALL maintain the masked mirrors as part of EVERY update run: a
-trailing phase ensures both mirror columns exist and rebuilds mirrors for
-rows written without one or with a length mismatch (catch-up; producers
-write mirrors at write time). A force mode SHALL rebuild all mirrors
-(needed after `Person` imports change names). Maintenance SHALL run
-unconditionally, never gated by `use_pii_text`. Re-runs SHALL NOT duplicate
-or corrupt data; interrupted runs resume.
+The system SHALL maintain the masked mirrors as part of every update run.
+The trailing backfill phase SHALL rebuild mirrors for stale, changed, or
+unmasked rows by re-deriving them from the raw columns through the erasure
+pipeline of the `pii-person-erasure` capability, instead of pure vocabulary
+matching. Producers keep writing vocabulary mirrors in the same transaction;
+maintenance runs unconditionally, never gated by `use_pii_text`; reruns with
+the decisions cache SHALL NOT change mirror text; interrupted runs resume;
+the raw `text`/`teaser` columns SHALL never be written; the force mode SHALL
+rebuild all mirrors unchanged.
+
+#### Scenario: Backfill upgrades a vocabulary-only mirror
+- **WHEN** a file's chunks carry write-time vocabulary mirrors but contain
+  person names the vocabulary pass cannot see (e.g. a bare given name)
+- **THEN** the next update's backfill pass masks or erases them per the
+  erasure pipeline without touching `text` itself
 
 #### Scenario: Columns exist after every update
 - **WHEN** an update run completes (on a fresh database or an existing one)

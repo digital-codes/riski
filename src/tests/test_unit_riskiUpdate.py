@@ -315,16 +315,14 @@ def test_pii_masks_phase_runs_backfill_when_enabled(monkeypatch):
                         lambda name: {"use_pii_text": True})
     seen = {}
 
-    def fake_backfill(conn, **kwargs):
-        seen["conn"] = conn
-        return 5, 2
+    def fake_stage(**kwargs):
+        seen["kwargs"] = kwargs
+        return {"chunk_mirrors": 5, "teaser_mirrors": 2}
 
-    monkeypatch.setattr("src.update.pgPiiMask.run_backfill", fake_backfill)
-    monkeypatch.setattr(ru, "get_engine",
-                        lambda *a, **k: create_engine("sqlite://"))
+    monkeypatch.setattr("src.update.pgPiiMask.run_stage", fake_stage)
     counters = ru._phase_pii_masks(ru.RunContext(), None)
     assert counters == {"chunk_mirrors": 5, "teaser_mirrors": 2}
-    assert seen["conn"] is not None
+    assert seen["kwargs"] == {}
 
 
 def test_pii_masks_phase_runs_regardless_of_flag(monkeypatch):
@@ -334,10 +332,14 @@ def test_pii_masks_phase_runs_regardless_of_flag(monkeypatch):
     monkeypatch.setattr("src.instanceConfig.section",
                         lambda name: {"use_pii_text": False})
     ran = []
-    monkeypatch.setattr("src.update.pgPiiMask.run_backfill",
-                        lambda conn, **k: ran.append(conn) or (3, 1))
-    monkeypatch.setattr(ru, "get_engine",
-                        lambda *a, **k: create_engine("sqlite://"))
+
+    def fake_stage(**kwargs):
+        ran.append(kwargs)
+        return {"chunk_mirrors": 3, "teaser_mirrors": 1,
+                "erasure": "nothing to do"}
+
+    monkeypatch.setattr("src.update.pgPiiMask.run_stage", fake_stage)
     counters = ru._phase_pii_masks(ru.RunContext(), None)
-    assert counters == {"chunk_mirrors": 3, "teaser_mirrors": 1}
     assert len(ran) == 1
+    assert counters["chunk_mirrors"] == 3
+    assert counters["erasure"] == "nothing to do"

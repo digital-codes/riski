@@ -66,6 +66,30 @@
 - **Evidence**: `log/llm_debug.log` kgTopicStory.filter.1 @ 18:21:48
   (sanierung: 0/160 related) and @ 18:41:58 (kaiserstrasse: 0/160).
 
+## 16. pii erasure: one-off full rebuild covers rows predating the stage
+##    (change pii-person-erasure-mirrors archived 2026-12-28) — NEW 2026-12-28
+##    (owner action)
+
+- **What**: the update pipeline's `pii_masks` phase now runs the erasure
+  stage (NER/LLM engine, change pii-person-erasure-mirrors) scoped to
+  chunk-stale sids + new sids above the watermark
+  (`tmp/pii_redact/backfill_watermark.json`). The FIRST stage run
+  bootstraps the watermark to max(File.sid) — rows ingested AFTER the
+  2026-12-01 manual erasure production runs (the 2026-12-27 sync window:
+  ~780 PDFs / ~300 new chunks + teaser rewrites) keep their producer
+  vocabulary mirrors unless re-derived once.
+- **Owner action**: run `python -m src.update.pgPiiMask --force` once
+  (uncapped full rebuild through the erasure engine, cache-driven, budget
+  note:   note: do it under `.venv/bin/python` outside cron hours;
+  spaCy-only re-derivation with cache hits is bounded but takes time — the
+  2026-12-28 live probe wanted ~112 masks + 21 street restores on ONE
+  post-cutover sid). Acceptance: afterwards
+  `RISKI_PII_ERASURE_APPLY=0 RISKI_PII_ERASURE_NO_LLM=1 python -m
+  src.update.pgPiiMask` reports zero would-modify rows (fixed point), and
+  the `results/pii_erasure_updates/` artifacts show the expected masks.
+- **Update runs are unaffected**: every scheduled run re-derives its own
+  changed rows incrementally (budget 250 files/run, deferred roll over).
+
 ## 3. Grounding verification completion (documentation trail) — DONE 2026-12-03
 
 - **Evidence**: kgStatus.md build checklist hidden (all rows verified

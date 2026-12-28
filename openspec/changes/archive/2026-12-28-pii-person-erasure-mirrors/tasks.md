@@ -116,14 +116,37 @@
       FORCES fresh decisions (persisted decisions cache bypassed — no
       read, no write; cache mtime unchanged live-verified)
 
-- [ ] 4.1 Register the erasure pass as the backfill stage in the update
+- [x] 4.1 Register the erasure pass as the backfill stage in the update
       orchestration (runs after teaser/chunk backfill; force mode keeps
       full rebuild), reusing the decisions cache between runs
-      — DELAYED by owner decision (2026-12-01): 4.x postponed for now.
-- [ ] 4.2 Add run statistics + artifact paths to the update run report so
+      — DONE 2026-12-28 (postponed 2026-12-01, implemented on owner
+      request): `pgPiiMask.run_stage` = vocabulary backfill THEN the
+      erasure stage; `run_erasure_stage` scopes to chunk-stale sids plus
+      new sids above a persisted sid watermark
+      (`tmp/pii_redact/backfill_watermark.json`, bootstraps to max(sid));
+      budget cap `RISKI_PII_ERASURE_MAX_FILES` (250, deferred roll over);
+      force = uncapped full rebuild; the engine gets batch row scoping
+      (`--sids-file`, decisions cache SHARED — the cache bypass stays
+      bound to `--sid` review runs). riskiUpdate `_phase_pii_masks` calls
+      `run_stage` under the phase deadline. Live smoke (dry-run, one
+      post-2026-12-01 sid): 112 masks + 57 context masks + 21 street
+      restores wanted, 0 errors, cache-resolved windows, no writes.
+- [x] 4.2 Add run statistics + artifact paths to the update run report so
       per-update masking counts land in `results/` runs instead of tmp/
-- [ ] 4.3 Decide and document LLM budget for scheduled runs (batch/wave
+      — DONE 2026-12-28: the engine writes `--stats-json` per pass; the
+      stage writes change CSVs + stats + sid lists under
+      `results/pii_erasure_updates/<stamp>/` and returns them as phase
+      counters; the update report renders a new `Phase counters` block
+      (render_report) with per-phase statistics/artifact paths.
+- [x] 4.3 Decide and document LLM budget for scheduled runs (batch/wave
       limits) so periodic updates cannot run unbounded
+      — DECIDED + DOCUMENTED 2026-12-28: per run <= 250 files
+      (`RISKI_PII_ERASURE_MAX_FILES`), engine-capped discovery windows
+      (12/row) and batch 16 sentences/call, table-pass deadline
+      `RISKI_PII_ERASURE_TIMEOUT` (5400 s), phase deadline, dry-run +
+      `--no-llm` observation knobs (`RISKI_PII_ERASURE_APPLY` /
+      `RISKI_PII_ERASURE_NO_LLM`); documented in pgPiiMask docstring +
+      README pii_masks bullet.
 
 ## 5. Documentation and audit trail
 
@@ -132,7 +155,7 @@
 - [x] 5.2 `results/pii_redact_20261130/` with README inventory, changes/
       (PII-free), detail/logs/audits (local-only), tools/
 - [x] 5.3 OpenSpec change `pii-person-erasure-mirrors` (this change)
-- [ ] 5.4 Sync specs after apply (`openspec sync-specs`) and archive the
+- [x] 5.4 Sync specs after apply (`openspec sync-specs`) and archive the
       change
 - [x] 5.5 Filename surface decision: mask `File.name`/`filename` (same
       procedure) or accept as documented residual in

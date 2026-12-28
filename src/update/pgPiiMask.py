@@ -32,8 +32,14 @@ only by the result summarizer when ``pii.use_pii_text`` is enabled.
 """
 
 import argparse
+import datetime
+import json
+import os
 import re
+import subprocess  # noqa: S404 - fixed repo script invocations only
+import sys
 import time
+from pathlib import Path
 
 # Dual-mode import support: runnable as ``python -m src.update.pgPiiMask``
 # and directly as a script (``python src/update/pgPiiMask.py``).
@@ -50,6 +56,48 @@ log = get_logger("pgPiiMask")
 
 BATCH_SIZE = 500
 PROGRESS_EVERY_S = 15
+
+# ----------------------------------------------------------------------
+# erasure stage (change: pii-person-erasure-mirrors, tasks 4.1-4.3)
+# ----------------------------------------------------------------------
+# The vocabulary backfill above writes same-length person-vocabulary
+# mirrors (write-time producers + this backfill); the ERASURE STAGE then
+# re-derives the row set that changed since the last run through the
+# scripts/pii_person_mask.py engine (spaCy NER + guard chain + context
+# anchors + LLM recall + persistent decisions cache). Budget so periodic
+# updates cannot run unbounded (task 4.3):
+#   RISKI_PII_ERASURE          = 0 disables the stage (kill switch)
+#   RISKI_PII_ERASURE_MAX_FILES = max file sids per run (default 250);
+#                                deferred sids are picked up by the next
+#                                run (per-file LLM discovery is capped at
+#                                12 windows/row by the engine itself)
+#   RISKI_PII_ERASURE_TIMEOUT  = subprocess deadline per table pass
+#                                (default 5400s); interrupted passes
+#                                resume on the next run (batched applies +
+#                                sid watermark only advancing on success)
+#   RISKI_PII_ERASURE_APPLY    = 0 runs the passes WITHOUT --apply
+#                                (would-modify dry-run for day-one
+#                                observation; the watermark then does NOT
+#                                advance)
+#   RISKI_PII_ERASURE_NO_LLM   = 1 adds --no-llm (spaCy+guards only) —
+#                                safe only with the shared decisions
+#                                cache present (day-one/budget mode)
+#   RISKI_PII_ERASURE_STATE    = sid watermark file (below)
+#   RISKI_PII_ERASURE_ARTIFACTS = per-run change CSVs + stats JSON root
+# A first run without a watermark file bootstraps the watermark to the
+# current max(File.sid): rows predating the stage keep their producer
+# vocabulary mirrors (or the manual erasure production runs' output) —
+# a one-off ``--force`` full rebuild re-derives the whole corpus.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ERASURE_SCRIPT = REPO_ROOT / "scripts" / "pii_person_mask.py"
+ERASURE_STATE_PATH = Path(os.getenv(
+    "RISKI_PII_ERASURE_STATE",
+    str(REPO_ROOT / "tmp" / "pii_redact" / "backfill_watermark.json")))
+ERASURE_MAX_FILES = int(os.getenv("RISKI_PII_ERASURE_MAX_FILES", "250"))
+ERASURE_TIMEOUT = float(os.getenv("RISKI_PII_ERASURE_TIMEOUT", "5400"))
+ERASURE_ARTIFACTS_DIR = Path(os.getenv(
+    "RISKI_PII_ERASURE_ARTIFACTS",
+    str(REPO_ROOT / "results" / "pii_erasure_updates")))
 
 # title/address prefix stripper — same conventions as the request-path
 # person vocabulary (person_names() in src/search/pgResultSummarizer.py);
@@ -374,15 +422,193 @@ def run_backfill(conn, force: bool = False, limit: int | None = None,
     return n_chunks, n_teasers
 
 
+def stale_chunk_file_sids(conn) -> list:
+    """File sids whose chunk mirrors are stale/unmasked — regenerating
+    chunks leaves ``text_pii NULL`` (the chunk INSERT never sets the
+    column), raw edits break the length parity. These sids also carry their
+    teaser rewrites, so they scope BOTH erasure passes."""
+    rows = conn.execute(text(
+        'SELECT DISTINCT file_sid FROM "File_chunks" '
+        "WHERE text_pii IS NULL "
+        "   OR LENGTH(text_pii) <> LENGTH(text)")).fetchall()
+    return sorted(int(r[0]) for r in rows if r[0] is not None)
+
+
+def _max_file_sid(conn) -> int:
+    return int(conn.execute(text('SELECT COALESCE(MAX(sid), 0) '
+                                 'FROM "File"')).scalar() or 0)
+
+
+def _load_watermark() -> int:
+    """Last File.sid whose mirrors are erasure-derived; -1 = not
+    bootstrapped yet."""
+    try:
+        data = json.loads(ERASURE_STATE_PATH.read_text(encoding="utf-8"))
+        return int(data.get("last_sid", -1))
+    except (OSError, ValueError, TypeError):
+        return -1
+
+
+def _save_watermark(last_sid: int) -> None:
+    ERASURE_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ERASURE_STATE_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"schema": 1, "last_sid": int(last_sid)}),
+                   encoding="utf-8")
+    tmp.replace(ERASURE_STATE_PATH)
+
+
+def _run_erasure_pass(conn, table: str, sids: list | None,
+                      artifacts_dir: Path) -> dict:
+    """One scripts/pii_person_mask.py pass (``--file``/``--chunk``).
+    ``sids`` scopes the pass via ``--sids-file``; ``None`` = unrestricted
+    (force full rebuild). The persistent decisions cache is shared
+    (task 4.1 — only the ``--sid`` review mode bypasses it). Returns the
+    stats dict or raises with the output tail; the change CSV keeps only
+    table+key columns (audit-trail requirement)."""
+    sids_path = artifacts_dir / ("sids_" + table + ".txt")
+    cmd = [sys.executable, str(ERASURE_SCRIPT),
+           "--" + ("file" if table == "File" else "chunk"),
+           "--csv", str(artifacts_dir / ("changes_" + table + ".csv")),
+           "--stats-json", str(artifacts_dir / ("stats_" + table + ".json"))]
+    if os.getenv("RISKI_PII_ERASURE_APPLY", "1").strip().lower() not in {
+            "0", "false", "no", "off"}:
+        cmd.append("--apply")
+    if os.getenv("RISKI_PII_ERASURE_NO_LLM", "0").strip().lower() \
+            not in {"0", "false", "no", "off"}:
+        # spaCy+guards only; SAFE with the shared decisions cache present
+        # (day-one observation / budget tightening)
+        cmd.append("--no-llm")
+    if sids is not None:
+        sids_path.write_text("\n".join(str(s) for s in sids) + "\n",
+                             encoding="utf-8")
+        cmd += ["--sids-file", str(sids_path)]
+    proc = subprocess.run(  # noqa: S603 - fixed repo script, no shell
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        timeout=ERASURE_TIMEOUT)
+    if proc.returncode != 0:
+        tail = "\n".join((proc.stdout or "").splitlines()[-25:])
+        raise RuntimeError(
+            f"pii_person_mask ({table}) exited {proc.returncode}:\n{tail}")
+    try:
+        payload = json.loads((artifacts_dir / (
+            "stats_" + table + ".json")).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"pii_person_mask ({table}) produced no stats "
+                           f"JSON: {exc}") from exc
+    return {"table": table, **payload.get("stats", {})}
+
+
+def run_erasure_stage(force: bool = False, engine=None,
+                      artifacts_root: Path | None = None) -> dict:
+    """Erasure refinement over this run's changed file set (tasks 4.1-4.3).
+
+    Scope (``force=False``): sids with stale/unmasked chunk mirrors plus
+    sids above the watermark (new ingestions); capped at
+    ``ERASURE_MAX_FILES`` (ascending order — oldest first, deferred sids
+    next run). ``force=True`` re-derives the FULL corpus (uncapped, manual
+    maintenance), satisfying the 'force mode keeps full rebuild' contract.
+    Returns the counters for the update report (task 4.2), including the
+    artifact paths. The watermark advances only when both passes ran."""
+    now = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    artifacts_dir = (artifacts_root or ERASURE_ARTIFACTS_DIR) / now
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    counters: dict = {"erasure_artifacts": str(artifacts_dir)}
+
+    if force:
+        sids = None                     # unrestricted, no watermark write
+        counters["scope"] = "full-rebuild"
+    else:
+        engine = engine or get_engine()
+        with engine.connect() as conn:
+            stale = stale_chunk_file_sids(conn)
+            max_sid = _max_file_sid(conn)
+        watermark = _load_watermark()
+        if watermark < 0:
+            _save_watermark(max_sid)
+            counters["bootstrap"] = max_sid
+            watermark = max_sid
+        new_sids = list(range(watermark + 1, max_sid + 1))
+        union = sorted(set(stale) | set(new_sids))
+        if len(union) > ERASURE_MAX_FILES:
+            counters["deferred_files"] = len(union) - ERASURE_MAX_FILES
+            union = union[:ERASURE_MAX_FILES]   # oldest first
+        sids = union
+        counters["scoped_files"] = len(sids)
+    if sids is not None and not sids:
+        counters["erasure"] = "nothing to do"
+        return counters
+
+    stats_acc: dict = {}
+    errors: dict = {}
+    for table in ("File", "File_chunks"):
+        try:
+            stats_acc[table] = _run_erasure_pass(
+                None, table, sids, artifacts_dir)
+        except Exception as exc:  # noqa: BLE001 - best-effort stage part
+            errors[table] = f"{type(exc).__name__}: {str(exc)[:200]}"
+
+    counters["erasure_stats"] = stats_acc
+    if errors:
+        counters["erasure_errors"] = errors
+        return counters                    # watermark untouched: resume
+    apply_on = os.getenv("RISKI_PII_ERASURE_APPLY", "1").strip().lower() \
+        not in {"0", "false", "no", "off"}
+    if sids is not None and apply_on:
+        _save_watermark(max(sids))
+        counters["watermark"] = max(sids)
+    return counters
+
+
+def run_stage(force: bool = False, limit: int | None = None,
+              batch_size: int = BATCH_SIZE) -> dict:
+    """Full pii_masks phase: the vocabulary backfill (columns ensured,
+    NULL/length-mismatch mirrors rebuilt — the producer-consistent
+    baseline) followed by the erasure stage over the same changed rows
+    (runs AFTER teaser/chunk backfill per task 4.1). Counters combine both
+    parts; the raw columns are never written in either."""
+    engine = get_engine()
+    erasure_enabled = os.getenv("RISKI_PII_ERASURE", "1").strip().lower() \
+        not in {"0", "false", "no", "off"}
+
+    # stale/unmasked sids BEFORE the vocabulary backfill fills the NULLs
+    stale: list = []
+    if not force and erasure_enabled:
+        with engine.connect() as conn:
+            stale = stale_chunk_file_sids(conn)
+
+    with engine.connect() as conn:
+        n_chunks, n_teasers = run_backfill(conn, force=force, limit=limit,
+                                           batch_size=batch_size)
+
+    counters: dict = {"chunk_mirrors": n_chunks, "teaser_mirrors": n_teasers}
+    if not erasure_enabled:
+        counters["erasure"] = "disabled (RISKI_PII_ERASURE=0)"
+        return counters
+    try:
+        erasure = run_erasure_stage(force=force, engine=engine)
+    except Exception as exc:  # noqa: BLE001 - erasure is best-effort
+        counters["erasure"] = f"{type(exc).__name__}: {str(exc)[:200]}"
+        return counters
+    counters.update(erasure)
+    if stale:
+        counters["stale_chunk_files"] = len(stale)
+    return counters
+
+
 def parse_args():
     p = argparse.ArgumentParser(
         description="Build PII-masked text mirrors (File_chunks.text_pii, "
-                    "File.teaser_pii) from the Person name vocabulary")
+                    "File.teaser_pii): vocabulary backfill + erasure stage "
+                    "(scripts/pii_person_mask.py, change "
+                    "pii-person-erasure-mirrors)")
     p.add_argument("--force", action="store_true",
                    help="rebuild ALL mirrors (needed after Person imports "
                         "changed names — length checks cannot detect those)")
+    p.add_argument("--no-erasure", action="store_true",
+                   help="vocabulary backfill only (skip the erasure stage)")
     p.add_argument("--limit", type=int, default=None,
-                   help="process at most N rows per table")
+                   help="process at most N rows per table (vocabulary "
+                        "backfill)")
     p.add_argument("--batch-size", type=int, default=BATCH_SIZE,
                    help=f"rows per commit batch (default {BATCH_SIZE})")
     return p.parse_args()
@@ -390,14 +616,20 @@ def parse_args():
 
 def main():
     args = parse_args()
-    engine = get_engine()
-    with engine.connect() as conn:
-        n_chunks, n_teasers = run_backfill(
-            conn, force=args.force, limit=args.limit,
-            batch_size=args.batch_size)
+    if args.no_erasure:
+        engine = get_engine()
+        with engine.connect() as conn:
+            n_chunks, n_teasers = run_backfill(
+                conn, force=args.force, limit=args.limit,
+                batch_size=args.batch_size)
+        mode = "force" if args.force else "incremental"
+        print(f"Done ({mode}, erasure skipped): {n_chunks} chunk mirrors, "
+              f"{n_teasers} teaser mirrors written")
+        return
+    counters = run_stage(force=args.force, limit=args.limit,
+                         batch_size=args.batch_size)
     mode = "force" if args.force else "incremental"
-    print(f"Done ({mode}): {n_chunks} chunk mirrors, {n_teasers} teaser "
-          f"mirrors written")
+    print(f"Done ({mode}): {counters}")
 
 
 if __name__ == "__main__":
