@@ -661,7 +661,14 @@ def crawl_oparl(root_url: str, start_from: str, recorder=None,
                 gate_stats["skipped_unchanged"] += 1
                 # rolling re-hash verification (bounded fraction) guards the
                 # skip against silent server-side replacement (design D2)
-                frac = float(os.getenv("RISKI_GATE_VERIFY_FRACTION", "0"))
+                # config-anchored (change: config-anchored-env-defaults):
+                # same env name, crawl-side anchor
+                # update.gate_verify_fraction_crawl (historical 0 = off)
+                from src.instanceConfig import flag as _flag_unused  # noqa: F401
+                from src.instanceConfig import setting as _setting
+                frac = float(_setting(
+                    "update", "gate_verify_fraction_crawl",
+                    env="RISKI_GATE_VERIFY_FRACTION"))
                 if frac > 0 and gate_row.get("checksum") \
                         and _random.random() < frac:
                     blob = fetch_pdf(current_url)

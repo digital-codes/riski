@@ -48,13 +48,15 @@ _req_var: ContextVar[Optional[str]] = ContextVar(
 
 
 def trace_enabled() -> bool:
-    """Whether the API debug trace is on (env ``RISKI_API_TRACE``)."""
+    """Whether the API debug trace is on (env ``RISKI_API_TRACE``;
+    default anchored in ``telemetry.api_trace``, change:
+    config-anchored-env-defaults)."""
     global _env_cache
-    raw = os.getenv(ENV_FLAG, "0")
-    if _env_cache is not None and _env_cache[0] == raw:
+    from src.instanceConfig import flag
+    on = flag("telemetry", "api_trace", env=ENV_FLAG)
+    if _env_cache is not None and _env_cache[0] == on:
         return _env_cache[1]
-    on = raw.strip().lower() in _TRUTHY_ON
-    _env_cache = (raw, on)
+    _env_cache = (on, on)
     return on
 
 

@@ -1794,8 +1794,8 @@ def ask(session, query: str, cfg: Optional[Dict[str, Any]] = None,
 
 
 def _parallel_enabled() -> bool:
-    import os
+    # default anchored in ``search.parallel_signals`` (change:
+    # config-anchored-env-defaults)
+    from src.instanceConfig import flag
 
-    return os.getenv("RISKI_PARALLEL_SIGNALS", "1").strip().lower() not in {
-        "0", "false", "no", "off",
-    }
+    return flag("search", "parallel_signals", env="RISKI_PARALLEL_SIGNALS")

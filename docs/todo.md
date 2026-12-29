@@ -6,6 +6,38 @@
 > archiving (strike items or update their state). Newest evidence/commands
 > per item; keep entries thorough enough to resume cold.
 
+## 20. env knobs default from config — change
+##      `config-anchored-env-defaults` — DONE 2026-12-29 (archived)
+
+- **What**: owner rule — env-controlled knobs (REMOTE_LLM_LOG,
+  RISKI_GROUNDING_TIMEOUT, …) must never carry verbatim literal defaults
+  at call sites; defaults live in `instanceConfig.DEFAULTS` (mirrored by
+  `config/instance.yaml`), resolved via `flag()`/`setting()` with legacy
+  env names declared in `ALIASES`.
+- **Evidence**: 10/10 tasks done; unit suite 837 passed / 1 skipped.
+  ~40 call sites migrated (remote, telemetry, search switches incl.
+  ask pool, update orchestrator, pii erasure, stories, pgGen workers,
+  pgChunks teaser ceiling, thread-token age); enforcement guard
+  (`test_no_verbatim_env_defaults_outside_allowlist`) greps src/ +
+  scripts/ for verbatim `getenv`/`environ.get` defaults outside
+  `ALLOWED_ENV_BOOTSTRAP` and fails the suite. Two deliberate notes
+  documented in design/tasks: `RISKI_GATE_VERIFY_FRACTION` maps to TWO
+  anchors (drift check 0.01, crawl-side inline 0.0 — historical
+  two-default contract preserved); `KG_APP_INTEGRATION` /
+  `RISKI_STORY_*_FALLBACK` now parse the standard truthy set (relaxed
+  from `== "1"` / narrow sets — None of today's deployments rely on the
+  difference). Bootstrap/credentials exempt (`RISKI_INSTANCE_CONFIG`,
+  `RISKI_DATA_DIR`, POSTGRES_*, `RISKI_USER`/`RISKI_PASSWORD` legacy
+  analysis scripts, `RIS_DATABASE_URL`, `SYSONE_TIMEOUT`).
+- **Full migration list**: `docs/config-migration-2026-12-29.md`
+  (39 keys: 7 search, 8 remote, 2 telemetry, 17 update, 5 stories —
+  incl. late catches `RISKI_API_TRACE` (variable-based getenv in
+  apiTrace), `RISKI_CHUNK_HARD`, `RISKI_IMPORT_WORKERS`,
+  `STATE_TOKEN_MAX_AGE`; absence-sentinel switches
+  `RISKI_INGEST_GATE` / `RISKI_BM25_RECALL` stay un-anchored by
+  design). Spec deltas synced to `openspec/specs/instance-config/`;
+  suite 837 passed / 1 skipped at archive time.
+
 ## 19. interactive `/ask` latency: change `ask-parallel-recall` — DONE
 ##      2026-12-29 (archived; probe → model-dependent verdict)
 

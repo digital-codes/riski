@@ -32,6 +32,8 @@ from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from src.instanceConfig import setting as _ic_setting
+
 SERVER_SECRET: bytes | None = (
     os.environ["STATE_TOKEN_SECRET"].encode("utf-8")
     if os.environ.get("STATE_TOKEN_SECRET") is not None
@@ -39,7 +41,8 @@ SERVER_SECRET: bytes | None = (
 )
 
 STATE_TOKEN_MAX_AGE = int(
-    os.environ.get("STATE_TOKEN_MAX_AGE", str(7 * 24 * 3600))
+    _ic_setting("search", "state_token_max_age",
+                env="STATE_TOKEN_MAX_AGE")
 )
 
 _SESSION_RE_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")

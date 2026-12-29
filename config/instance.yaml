@@ -92,6 +92,16 @@ search:
   # RISKI_ASK_PARALLEL=0 (disables the ask-path pool entirely — shards
   # AND the summary-context prewarm run without the pool).
   listwise_shards: 4
+  # change: config-anchored-env-defaults — the knobs below keep their
+  # historic env names (see ALIASES in src/instanceConfig.py); their
+  # defaults are anchored here and in src/instanceConfig.py DEFAULTS.
+  parallel_signals: true          # RISKI_PARALLEL_SIGNALS: hybrid recall fan-out
+  phrase_recall: true             # RISKI_PHRASE_RECALL (kill switch)
+  chunk_recall: true              # RISKI_CHUNK_RECALL (kill switch)
+  ask_parallel: true              # RISKI_ASK_PARALLEL=0: ask pool off (shards sequential + prewarm off)
+  kg_app_integration: true        # KG_APP_INTEGRATION (apiServer rollout flag)
+  facet_ttl: 600.0                # RISKI_FACET_TTL (seconds; 0 disables the facet cache)
+  state_token_max_age: 604800     # STATE_TOKEN_MAX_AGE (thread state, 7d)
 
 pii:
   # Storage-level PII masking (change: mask-pii-text). The mirrors
@@ -140,3 +150,46 @@ frontend:
   data_sources:
     - name: "Sitzungskalender der Stadt Karlsruhe"
       url: "https://sitzungskalender.karlsruhe.de/db/ratsinformation/start"
+
+# change: config-anchored-env-defaults — the sections below anchor the
+# env knobs' default values (env names in ALIASES, src/instanceConfig.py);
+# do NOT duplicate defaults at call sites. Every key must stay identical
+# to the DEFAULTS entries (parity-guarded by the unit suite).
+remote:
+  llm_log: true                   # REMOTE_LLM_LOG: prompt-bearing call debug log
+  prompt_enforce: ""              # REMOTE_PROMPT_ENFORCE: "" (soft) | "strict"
+  max_retries: 3                  # REMOTE_MAX_RETRIES: chat retry budget
+  base_delay: 1.0                 # REMOTE_BASE_DELAY: chat retry backoff base (s)
+  embed_dim: 1024                 # EMB_DIM / EMBED_DIM fallback (private.py wins first)
+  reasoning_effort: ""            # REMOTE_REASONING_EFFORT enum hint ("" = omit)
+  llm_log_path: null              # REMOTE_LLM_LOG_PATH (null = repo log/llm_debug.log)
+  prompts_config: null            # RISKI_PROMPTS_CONFIG (null = repo config/instruction_prompts.json)
+
+telemetry:
+  timing: false                   # RISKI_TIMING: @timed stage timing logger
+  api_trace: false                # RISKI_API_TRACE: apiServer request tracing
+
+update:
+  snapshot_dir: "/mnt_ai/data/riski/snapshots"   # RISKI_SNAPSHOT_DIR
+  lock_file: "/tmp/riski-update.lock"            # RISKI_UPDATE_LOCK
+  summary_log: "results/update_summary.jsonl"    # RISKI_SUMMARY_LOG (repo-relative)
+  grounding_timeout: 10800        # RISKI_GROUNDING_TIMEOUT (s, 3h)
+  phase_timeout: 7200             # RISKI_PHASE_TIMEOUT (s, 2h/phase)
+  gate_verify_fraction: 0.01      # RISKI_GATE_VERIFY_FRACTION (pgIngestGate drift check)
+  gate_verify_fraction_crawl: 0.0 # same env, crawl-side inline pass (0 = off, historical)
+  import_workers: 4               # RISKI_IMPORT_WORKERS (pgGen import pool)
+  chunk_hard: 8000                # RISKI_CHUNK_HARD (pgChunks hard limit, teaser ceiling anchor)
+  pii_erasure_enabled: true       # RISKI_PII_ERASURE=0 disables the erasure stage
+  pii_erasure_apply: true         # RISKI_PII_ERASURE_APPLY=0 -> derive only
+  pii_erasure_no_llm: false       # RISKI_PII_ERASURE_NO_LLM=1 -> spaCy+guards only
+  pii_erasure_max_files: 250      # RISKI_PII_ERASURE_MAX_FILES
+  pii_erasure_timeout: 5400       # RISKI_PII_ERASURE_TIMEOUT (s)
+  pii_erasure_state: "tmp/pii_redact/backfill_watermark.json"    # RISKI_PII_ERASURE_STATE
+  pii_erasure_artifacts: "results/pii_erasure_updates"           # RISKI_PII_ERASURE_ARTIFACTS
+
+stories:
+  llm_sleep: 1.5                  # RISKI_STORY_LLM_SLEEP (s between LLM calls)
+  llm_retry_sleep: 20.0           # RISKI_STORY_LLM_RETRY_SLEEP (s on failure)
+  olc_fallback: true              # RISKI_STORY_OLC_FALLBACK=0 disables ollama.com fallback
+  di_fallback: true               # RISKI_STORY_DI_FALLBACK=0 disables deepinfra fallback
+  di_model: "mistralai/Mistral-Small-3.2-24B-Instruct-2506"  # RISKI_STORY_DI_MODEL

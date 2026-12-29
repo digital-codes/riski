@@ -123,7 +123,10 @@ def load_stop_terms() -> List[str]:
     path = None
     if pr is not None:
         path = getattr(pr, "LEXICAL_STOP_TERMS_FILE", None)
-    path = path or os.getenv("LEXICAL_STOP_TERMS_FILE") or DEFAULT_STOP_TERMS_FILE
+    from src.instanceConfig import setting
+    path = path or setting(
+        "paths", "lexical_stop_terms_file", env="LEXICAL_STOP_TERMS_FILE"
+    ) or DEFAULT_STOP_TERMS_FILE
     try:
         with open(path, "r", encoding="utf-8") as f:
             lines = f.readlines()
@@ -277,10 +280,11 @@ def lexical_candidates(
 def phrase_recall_enabled() -> bool:
     """Kill switch for quoted-phrase recall (change: quoted-phrase-search).
     Default ON; ``RISKI_PHRASE_RECALL=0`` treats quoted spans as plain text
-    (pre-change behaviour — the sanitizer still accepts the quote char)."""
-    return os.getenv("RISKI_PHRASE_RECALL", "1").strip().lower() not in {
-        "0", "false", "no", "off",
-    }
+    (pre-change behaviour — the sanitizer still accepts the quote char).
+    Default anchored in ``search.phrase_recall`` (change:
+    config-anchored-env-defaults)."""
+    from src.instanceConfig import flag
+    return flag("search", "phrase_recall", env="RISKI_PHRASE_RECALL")
 
 
 def _ilike_escape(phrase: str) -> str:
@@ -448,12 +452,11 @@ def _chunk_recall_enabled() -> bool:
     single/head vectors (chunk_index = 0) — the pre-chunking behaviour — for
     emergency rollback. Note: files whose oversized documents were backfilled
     have their legacy vector replaced, so they drop out of the content signal
-    in that mode until the switch is re-enabled."""
-    import os
+    in that mode until the switch is re-enabled. Default anchored in
+    ``search.chunk_recall`` (change: config-anchored-env-defaults)."""
+    from src.instanceConfig import flag
 
-    return os.getenv("RISKI_CHUNK_RECALL", "1").strip().lower() not in {
-        "0", "false", "no", "off",
-    }
+    return flag("search", "chunk_recall", env="RISKI_CHUNK_RECALL")
 
 
 def _bm25_recall_enabled() -> bool:
@@ -866,7 +869,9 @@ FACET_TTL_DEFAULT = 600.0  # seconds
 def facet_ttl() -> float:
     """TTL for the facet cache (env ``RISKI_FACET_TTL``, 0 disables)."""
     try:
-        return float(os.getenv("RISKI_FACET_TTL", str(FACET_TTL_DEFAULT)))
+        from src.instanceConfig import setting
+        return float(setting("search", "facet_ttl", env="RISKI_FACET_TTL",
+                             cast=float))
     except ValueError:
         return FACET_TTL_DEFAULT
 
@@ -996,11 +1001,11 @@ def _hybrid_executor():
 
 
 def _parallel_signals_enabled() -> bool:
-    import os as _os
+    # default anchored in ``search.parallel_signals`` (change:
+    # config-anchored-env-defaults)
+    from src.instanceConfig import flag
 
-    return _os.getenv("RISKI_PARALLEL_SIGNALS", "1").strip().lower() not in {
-        "0", "false", "no", "off",
-    }
+    return flag("search", "parallel_signals", env="RISKI_PARALLEL_SIGNALS")
 
 
 def _run_all(tasks: List):

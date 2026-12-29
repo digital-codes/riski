@@ -11,6 +11,18 @@ code-level defaults (``DEFAULTS`` — the current Karlsruhe deployment). When
 neither env override nor config file is present, every value equals
 today's behavior, so existing deployments and tests need no config file.
 
+Config-anchored environment defaults (change: config-anchored-env-defaults):
+environment-controlled knobs with defaults NEVER carry verbatim literals
+at their call sites. Each knob's default lives in ``DEFAULTS`` (mirrored
+by ``config/instance.yaml``) and resolves via :func:`flag` /
+:func:`setting`: legacy env name first (``ALIASES`` — e.g. ``REMOTE_LLM_LOG``,
+``RISKI_TIMING``, ``RISKI_GROUNDING_TIMEOUT``), then the config file
+(including the ``RISKI_<SECTION>__<KEY>`` overlay), then the ``DEFAULTS``
+anchor. Bootstrap identifiers (``RISKI_INSTANCE_CONFIG``, ``RISKI_DATA_DIR``),
+credentials and foreign endpoints stay plain ``os.getenv`` reads
+(``ALLOWED_ENV_BOOTSTRAP`` allowlist, enforced by the unit-suite guard).
+``config_key_for_env`` documents each alias's anchor.
+
 Coarse data-root contract (change: update-preflight-dirs, 2026-12-28):
 ``RISKI_DATA_DIR`` — the same env the orchestrator (``src/riskiUpdate.py``)
 and ``src/update/pgIngestGate.py`` already honor — rewrites the four
@@ -190,6 +202,16 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
         # switch: RISKI_ASK_PARALLEL=0 disables the ask-path pool (shards
         # AND the summary-context prewarm run without it).
         "listwise_shards": 4,
+        # change: config-anchored-env-defaults — the env knobs below keep
+        # their historic names (ALIASES in this module) but their defaults
+        # are anchored HERE (never verbatim at a call site).
+        "parallel_signals": True,       # RISKI_PARALLEL_SIGNALS: hybrid recall fan-out
+        "phrase_recall": True,          # RISKI_PHRASE_RECALL (kill switch)
+        "chunk_recall": True,           # RISKI_CHUNK_RECALL (kill switch)
+        "ask_parallel": True,           # RISKI_ASK_PARALLEL=0: ask pool off (shards sequential + prewarm off)
+        "kg_app_integration": True,     # KG_APP_INTEGRATION (apiServer rollout flag)
+        "state_token_max_age": 604800,  # STATE_TOKEN_MAX_AGE (thread state, 7d)
+        "facet_ttl": 600.0,             # RISKI_FACET_TTL (seconds; 0 disables the facet cache)
     },
     "pii": {
         # Storage-level PII masking (change: mask-pii-text): the mirrors
@@ -200,6 +222,57 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
         # mirrors; false = raw text everywhere (kill switch — mirrors stay
         # maintained, re-enabling is instantly safe).
         "use_pii_text": True,
+    },
+    # change: config-anchored-env-defaults — remote client knobs (env
+    # aliases REMOTE_* stay; private.py identity values keep precedence
+    # where the remote client consults it first)
+    "remote": {
+        "llm_log": True,          # REMOTE_LLM_LOG: prompt-bearing call debug log
+        "prompt_enforce": "",     # REMOTE_PROMPT_ENFORCE: "" (soft) | "strict"
+        "max_retries": 3,         # REMOTE_MAX_RETRIES: chat retry budget
+        "base_delay": 1.0,        # REMOTE_BASE_DELAY: chat retry backoff base (s)
+        "embed_dim": 1024,        # EMB_DIM / EMBED_DIM fallback (private.py wins first)
+        "reasoning_effort": "",   # REMOTE_REASONING_EFFORT enum hint ("" = omit)
+        # None anchor = derived repo paths (log/llm_debug.log,
+        # config/instruction_prompts.json) — no literal at the call site
+        "llm_log_path": None,
+        "prompts_config": None,
+    },
+    # change: config-anchored-env-defaults — trace/timing knob
+    "telemetry": {
+        "timing": False,          # RISKI_TIMING: @timed stage timing logger
+        "api_trace": False,       # RISKI_API_TRACE: apiServer request tracing
+    },
+    # update-orchestrator knobs (env aliases RISKI_* stay; the crawl-side
+    # data root stays the bootstrap RISKI_DATA_DIR contract)
+    "update": {
+        "snapshot_dir": "/mnt_ai/data/riski/snapshots",  # RISKI_SNAPSHOT_DIR
+        "lock_file": "/tmp/riski-update.lock",           # RISKI_UPDATE_LOCK
+        # relative paths resolve against the repo root
+        "summary_log": "results/update_summary.jsonl",   # RISKI_SUMMARY_LOG
+        "grounding_timeout": 10800,                      # RISKI_GROUNDING_TIMEOUT (s, 3h)
+        "phase_timeout": 7200,                           # RISKI_PHASE_TIMEOUT (s, 2h/phase)
+        # change: db-ingest-gate — rolling re-hash verification fraction
+        "gate_verify_fraction": 0.01,     # pgIngestGate.verify_drift default
+        "gate_verify_fraction_crawl": 0.0,  # oparlUpdate inline pass (0 = off — historical behavior)
+        "import_workers": 4,       # RISKI_IMPORT_WORKERS (pgGen import pool)
+        "chunk_hard": 8000,        # RISKI_CHUNK_HARD (pgChunks hard limit, teaser ceiling anchor)
+        # pii erasure stage (change: pii-person-erasure-mirrors)
+        "pii_erasure_enabled": True,      # RISKI_PII_ERASURE=0 disables the erasure stage
+        "pii_erasure_apply": True,        # RISKI_PII_ERASURE_APPLY=0 → derive only
+        "pii_erasure_no_llm": False,      # RISKI_PII_ERASURE_NO_LLM=1 → spaCy+guards only
+        "pii_erasure_max_files": 250,     # RISKI_PII_ERASURE_MAX_FILES
+        "pii_erasure_timeout": 5400,      # RISKI_PII_ERASURE_TIMEOUT (s)
+        "pii_erasure_state": "tmp/pii_redact/backfill_watermark.json",   # RISKI_PII_ERASURE_STATE
+        "pii_erasure_artifacts": "results/pii_erasure_updates",          # RISKI_PII_ERASURE_ARTIFACTS
+    },
+    # kg topic-story generator (scripts/kgTopicStory.py)
+    "stories": {
+        "llm_sleep": 1.5,                 # RISKI_STORY_LLM_SLEEP (s between LLM calls)
+        "llm_retry_sleep": 20.0,          # RISKI_STORY_LLM_RETRY_SLEEP (s on failure)
+        "olc_fallback": True,             # RISKI_STORY_OLC_FALLBACK=0 disables ollama.com fallback
+        "di_fallback": True,              # RISKI_STORY_DI_FALLBACK=0 disables deepinfra fallback
+        "di_model": "mistralai/Mistral-Small-3.2-24B-Instruct-2506",  # RISKI_STORY_DI_MODEL
     },
     "web": {
         "cors_origins": [
@@ -230,6 +303,135 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
 def config_path() -> str:
     """Path of the instance config file (env ``RISKI_INSTANCE_CONFIG``)."""
     return os.getenv("RISKI_INSTANCE_CONFIG") or DEFAULT_CONFIG_PATH
+
+
+# ----------------------------------------------------------------------
+# Config-anchored environment defaults (change:
+# config-anchored-env-defaults). Every env-controlled knob with a default
+# value resolves through flag()/setting() below; the literal default
+# lives HERE (DEFAULTS), never at the call site. Legacy env names keep
+# working via ALIASES (env > config file > DEFAULTS anchor).
+# ----------------------------------------------------------------------
+
+# verbatim os.getenv defaults are only acceptable for identifiers that
+# must resolve BEFORE a config can exist, credentials, and foreign-system
+# endpoints — enforced by the unit-suite guard test against this set
+ALLOWED_ENV_BOOTSTRAP = {
+    "RISKI_INSTANCE_CONFIG",   # locates the config file itself
+    "RISKI_DATA_DIR",          # coarse pre-config path contract
+    "POSTGRES_URL", "POSTGRES_RO_URL", "RISKI_PG_ADMIN_DB",  # credentials
+    "RISKI_USER", "RISKI_PASSWORD",  # legacy analysis scripts (credentials)
+    "STATE_TOKEN_SECRET",      # thread-state signing secret (credential)
+    "RIS_DATABASE_URL",        # schema-server foreign endpoint
+    "SYSONE_TIMEOUT",          # foreign decoder endpoint knob
+}
+
+# legacy env name -> (section, key) in DEFAULTS. An entry may map to
+# MULTIPLE anchors when one env name feeding call sites with different
+# historical effective defaults (RISKI_GATE_VERIFY_FRACTION: the ingest
+# gate drift check 0.01, the crawl-side inline pass 0.0) — setting the
+# env overrides both, exactly like before.
+ALIASES: Dict[str, Any] = {
+    "REMOTE_LLM_LOG": ("remote", "llm_log"),
+    "REMOTE_PROMPT_ENFORCE": ("remote", "prompt_enforce"),
+    "REMOTE_MAX_RETRIES": ("remote", "max_retries"),
+    "REMOTE_BASE_DELAY": ("remote", "base_delay"),
+    "EMBED_DIM": ("remote", "embed_dim"),
+    "EMB_DIM": ("remote", "embed_dim"),
+    "REMOTE_REASONING_EFFORT": ("remote", "reasoning_effort"),
+    "LEXICAL_STOP_TERMS_FILE": ("paths", "lexical_stop_terms_file"),
+    "MEETING_WEB_URL_FILE": ("paths", "meeting_web_url_file"),
+    "KG_APP_INTEGRATION": ("search", "kg_app_integration"),
+    "RISKI_PARALLEL_SIGNALS": ("search", "parallel_signals"),
+    "RISKI_PHRASE_RECALL": ("search", "phrase_recall"),
+    "RISKI_CHUNK_RECALL": ("search", "chunk_recall"),
+    "RISKI_ASK_PARALLEL": ("search", "ask_parallel"),
+    "RISKI_FACET_TTL": ("search", "facet_ttl"),
+    "RISKI_TIMING": ("telemetry", "timing"),
+    "RISKI_API_TRACE": ("telemetry", "api_trace"),
+    "REMOTE_LLM_LOG_PATH": ("remote", "llm_log_path"),
+    "RISKI_PROMPTS_CONFIG": ("remote", "prompts_config"),
+    "RISKI_SNAPSHOT_DIR": ("update", "snapshot_dir"),
+    "RISKI_UPDATE_LOCK": ("update", "lock_file"),
+    "RISKI_SUMMARY_LOG": ("update", "summary_log"),
+    "RISKI_GROUNDING_TIMEOUT": ("update", "grounding_timeout"),
+    "RISKI_PHASE_TIMEOUT": ("update", "phase_timeout"),
+    "RISKI_GATE_VERIFY_FRACTION": [
+        ("update", "gate_verify_fraction"),
+        ("update", "gate_verify_fraction_crawl"),
+    ],
+    "RISKI_PII_ERASURE": ("update", "pii_erasure_enabled"),
+    "RISKI_PII_ERASURE_APPLY": ("update", "pii_erasure_apply"),
+    "RISKI_PII_ERASURE_NO_LLM": ("update", "pii_erasure_no_llm"),
+    "RISKI_PII_ERASURE_MAX_FILES": ("update", "pii_erasure_max_files"),
+    "RISKI_PII_ERASURE_TIMEOUT": ("update", "pii_erasure_timeout"),
+    "RISKI_PII_ERASURE_STATE": ("update", "pii_erasure_state"),
+    "RISKI_PII_ERASURE_ARTIFACTS": ("update", "pii_erasure_artifacts"),
+    "RISKI_STORY_LLM_SLEEP": ("stories", "llm_sleep"),
+    "RISKI_STORY_LLM_RETRY_SLEEP": ("stories", "llm_retry_sleep"),
+    "RISKI_STORY_OLC_FALLBACK": ("stories", "olc_fallback"),
+    "RISKI_STORY_DI_FALLBACK": ("stories", "di_fallback"),
+    "RISKI_STORY_DI_MODEL": ("stories", "di_model"),
+    "RISKI_IMPORT_WORKERS": ("update", "import_workers"),
+    "RISKI_CHUNK_HARD": ("update", "chunk_hard"),
+    "STATE_TOKEN_MAX_AGE": ("search", "state_token_max_age"),
+}
+
+_TRUTHY_OFF = {"0", "false", "no", "off"}
+
+
+def config_key_for_env(env_name: str):
+    """The (section, key) anchor(s) a legacy env name maps to (first
+    anchor when multiple); (None, None) when the name is not aliased."""
+    target = ALIASES.get(env_name)
+    if target is None:
+        return (None, None)
+    anchors = target if isinstance(target, list) else [target]
+    return anchors[0]
+
+
+def _alias_anchors(env_name: str):
+    target = ALIASES.get(env_name)
+    if target is None:
+        return []
+    return list(target) if isinstance(target, list) else [target]
+
+
+def _knob_value(section_name: str, key: str, env_names: tuple):
+    """env > config file (incl. RISKI_*__* overlay) > DEFAULTS anchor."""
+    for name in env_names:
+        value = os.getenv(name)
+        if value is not None and value != "":
+            return value
+    return (get_instance_config().get(section_name) or {}).get(key)
+
+
+def _env_names(env: str, env_alt: tuple) -> tuple:
+    return ((env,) if env else ()) + tuple(env_alt)
+
+
+def flag(section_name: str, key: str, env: str = None,
+         env_alt: tuple = ()) -> bool:
+    """Boolean/kill-switch knob (config-anchored default; change:
+    config-anchored-env-defaults). Parsing matches today's convention:
+    lowercase-trimmed value in {"0","false","no","off"} -> False, else
+    True (non-strings via bool())."""
+    value = _knob_value(section_name, key, _env_names(env, env_alt))
+    if isinstance(value, str):
+        return value.strip().lower() not in _TRUTHY_OFF
+    return bool(value)
+
+
+def setting(section_name: str, key: str, env: str = None,
+            env_alt: tuple = (), cast=None):
+    """String/number/path knob (config-anchored default; change:
+    config-anchored-env-defaults). ``cast`` applies exactly like the
+    former ``int(os.getenv(...))`` / ``float(os.getenv(...))`` — raising
+    on garbage values."""
+    value = _knob_value(section_name, key, _env_names(env, env_alt))
+    if cast is not None and value is not None:
+        return cast(value)
+    return value
 
 
 def _env_overrides() -> Dict[str, Any]:

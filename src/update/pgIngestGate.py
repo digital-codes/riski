@@ -352,8 +352,11 @@ def verify_past(fraction: float | None = None, limit: int = 0) -> dict:
 
     from src.update.oparlUpdate import fetch_pdf  # same transport defaults
 
-    fraction = float(fraction or float(
-        os.getenv("RISKI_GATE_VERIFY_FRACTION", "0.01")))
+    from src.instanceConfig import setting
+
+    fraction = float(fraction or setting(
+        "update", "gate_verify_fraction", env="RISKI_GATE_VERIFY_FRACTION",
+        cast=float))
     engine = get_engine()
     with engine.connect() as conn:
         rows = conn.execute(text(

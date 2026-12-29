@@ -142,7 +142,10 @@ def load_meeting_web_base() -> str | None:
     path = None
     if pr is not None:
         path = getattr(pr, "MEETING_WEB_URL_FILE", None)
-    path = path or os.getenv("MEETING_WEB_URL_FILE") or DEFAULT_MEETING_WEB_URL_FILE
+    from src.instanceConfig import setting
+    path = path or setting(
+        "paths", "meeting_web_url_file", env="MEETING_WEB_URL_FILE"
+    ) or DEFAULT_MEETING_WEB_URL_FILE
     try:
         with open(path, "r", encoding="utf-8") as f:
             # one URL per file; comment lines (#) and blanks are ignored

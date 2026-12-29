@@ -45,7 +45,9 @@ SUMMARY_TEMP = 0.2
 # teaser length ceiling (change: fix-result-summarizer): teasers are punted
 # into the summarizer, so they must not exceed the max chunk size by a
 # large factor — 120% of the chunk hard limit.
-MAX_CHUNK_CHARS = int(__import__("os").environ.get("RISKI_CHUNK_HARD", "8000"))
+from src.instanceConfig import setting as _ic_setting
+MAX_CHUNK_CHARS = int(_ic_setting(
+    "update", "chunk_hard", env="RISKI_CHUNK_HARD", cast=int))
 TEASER_CEILING = int(MAX_CHUNK_CHARS * 1.2)
 # map-reduce pre-summary budget per chunk (change: fix-result-summarizer)
 CHUNK_PRE_SUMMARY_WORDS = 40

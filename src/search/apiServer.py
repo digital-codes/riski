@@ -59,13 +59,15 @@ from src.search.apiTrace import (
 from src.db import get_engine
 from src.search.feedbackLog import append_feedback
 from src.search.pgHybridSearch import FilterError, facets
+from src.instanceConfig import flag
 from src.search.pgTimeline import get_db_session, search_stage
 
 app = FastAPI(title="RISKI Search API", version="0.1.0")
 
 _kg_log = logging.getLogger("riski.kg.app")
 # kg-app-integration rollout flag (design D6 rollback path)
-app.state.kg_app_integration = os.getenv("KG_APP_INTEGRATION", "1") == "1"
+_kg_flag = flag("search", "kg_app_integration", env="KG_APP_INTEGRATION")
+app.state.kg_app_integration = _kg_flag
 
 
 def ensure_phrase_text_index(engine=None) -> bool:

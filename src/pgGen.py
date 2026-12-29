@@ -56,7 +56,9 @@ PROGRESS_EVERY = 500
 # Parallelism for the import (JSON parsing and base upserts). Override with
 # RISKI_IMPORT_WORKERS; upsert partitions use one connection per worker and
 # never touch the same rows (entities are partitioned by oparlId).
-IMPORT_WORKERS = max(1, int(os.environ.get('RISKI_IMPORT_WORKERS', '4')))
+from src.instanceConfig import setting as _ic_setting
+IMPORT_WORKERS = max(1, int(_ic_setting(
+    "update", "import_workers", env="RISKI_IMPORT_WORKERS")))
 
 STRING_SIZE = 256
 

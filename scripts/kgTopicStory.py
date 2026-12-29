@@ -79,14 +79,18 @@ STORY_MAX_WORDS = 1000
 NEWSLETTER_EXCERPT_CHARS = 600
 DIGEST_CHARS = 220
 DAY_DIR_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
-LLM_SLEEP = float(os.getenv("RISKI_STORY_LLM_SLEEP", "1.5"))
-LLM_RETRY_SLEEP = float(os.getenv("RISKI_STORY_LLM_RETRY_SLEEP", "20"))
-OLC_FALLBACK = os.getenv("RISKI_STORY_OLC_FALLBACK", "1") not in (
-    "0", "false", "False")
-DI_FALLBACK = os.getenv("RISKI_STORY_DI_FALLBACK", "1") not in (
-    "0", "false", "False")
-DI_MODEL = os.getenv("RISKI_STORY_DI_MODEL",
-                     "mistralai/Mistral-Small-3.2-24B-Instruct-2506")
+from src.instanceConfig import flag as _story_flag
+from src.instanceConfig import setting as _story_setting
+LLM_SLEEP = float(_story_setting("stories", "llm_sleep",
+                                 env="RISKI_STORY_LLM_SLEEP", cast=float))
+LLM_RETRY_SLEEP = float(_story_setting(
+    "stories", "llm_retry_sleep", env="RISKI_STORY_LLM_RETRY_SLEEP",
+    cast=float))
+OLC_FALLBACK = _story_flag("stories", "olc_fallback",
+                           env="RISKI_STORY_OLC_FALLBACK")
+DI_FALLBACK = _story_flag("stories", "di_fallback",
+                          env="RISKI_STORY_DI_FALLBACK")
+DI_MODEL = _story_setting("stories", "di_model", env="RISKI_STORY_DI_MODEL")
 
 UMLAUT_TO_ASCII = {"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss",
                    "Ä": "Ae", "Ö": "Oe", "Ü": "Ue"}

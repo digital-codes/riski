@@ -48,7 +48,8 @@ from src.db.db_snapshot import DEFAULT_SNAPSHOT_DIR, create_snapshot
 
 # same env contract as riskiUpdate (RISKI_SNAPSHOT_DIR); the shared
 # db_snapshot default keeps the historical /mnt_ai path for local runs
-SNAP_DIR = os.getenv("RISKI_SNAPSHOT_DIR", DEFAULT_SNAPSHOT_DIR)
+from src.instanceConfig import setting as _uv_setting
+SNAP_DIR = _uv_setting("update", "snapshot_dir", env="RISKI_SNAPSHOT_DIR") or DEFAULT_SNAPSHOT_DIR
 
 # statement extraction backend for the chain's statements phase
 # (change: nemotron-import). Production pin: deepinfra/nemotron — flipped

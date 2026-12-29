@@ -112,13 +112,13 @@ DATA_DIR = Path(os.getenv("RISKI_DATA_DIR", DEFAULT_DATA_DIR))
 PDF_DIR = DATA_DIR / "ko_pdf"
 MD_DIR = DATA_DIR / "ko_extracted"
 SUMS_DIR = DATA_DIR / "ko_sums"
-SNAPSHOT_DIR = os.getenv("RISKI_SNAPSHOT_DIR", "/mnt_ai/data/riski/snapshots")
+from src.instanceConfig import setting as _ic_setting
+SNAPSHOT_DIR = _ic_setting("update", "snapshot_dir", env="RISKI_SNAPSHOT_DIR")
 # cumulative one-line-per-run summary (change: update-summary-log)
-SUMMARY_LOG = Path(os.getenv(
-    "RISKI_SUMMARY_LOG",
-    str(Path(__file__).resolve().parent.parent / "results" / "update_summary.jsonl"),
-))
-LOCK_FILE = os.getenv("RISKI_UPDATE_LOCK", "/tmp/riski-update.lock")
+_summary_log = _ic_setting("update", "summary_log", env="RISKI_SUMMARY_LOG")
+SUMMARY_LOG = Path(_summary_log) if os.path.isabs(_summary_log or "") \
+    else Path(__file__).resolve().parent.parent / (_summary_log or "results/update_summary.jsonl")
+LOCK_FILE = _ic_setting("update", "lock_file", env="RISKI_UPDATE_LOCK")
 
 CRITICAL = "critical"
 BEST_EFFORT = "best-effort"
@@ -403,7 +403,8 @@ def _phase_protocols(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     return {}
 
 
-GROUNDING_TIMEOUT = float(os.getenv("RISKI_GROUNDING_TIMEOUT", "10800"))  # 3h
+GROUNDING_TIMEOUT = float(_ic_setting(
+    "update", "grounding_timeout", env="RISKI_GROUNDING_TIMEOUT"))  # 3h
 
 
 def _phase_grounding(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
@@ -711,7 +712,8 @@ def preflight(phases: Optional[str] = None, skip: Optional[str] = None,
 # orchestrator
 # ----------------------------------------------------------------------
 
-PHASE_TIMEOUT = float(os.getenv("RISKI_PHASE_TIMEOUT", "7200"))  # 2h per phase
+PHASE_TIMEOUT = float(_ic_setting(
+    "update", "phase_timeout", env="RISKI_PHASE_TIMEOUT"))  # 2h per phase
 
 
 class PhaseRegistry:

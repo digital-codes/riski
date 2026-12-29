@@ -28,14 +28,14 @@ import os
 import time
 from contextlib import contextmanager
 
-_TRUTHY_ON = {"1", "true", "yes", "on"}
-
 logger = logging.getLogger("riski.timing")
 
 
 def enabled() -> bool:
-    """Whether timing output is on (env ``RISKI_TIMING``, default: off)."""
-    return os.getenv("RISKI_TIMING", "0").strip().lower() in _TRUTHY_ON
+    """Whether timing output is on (env ``RISKI_TIMING``, default: off —
+    anchored in ``telemetry.timing``, change: config-anchored-env-defaults)."""
+    from src.instanceConfig import flag
+    return flag("telemetry", "timing", env="RISKI_TIMING")
 
 
 def _ensure_handler() -> None:

@@ -90,14 +90,38 @@ PROGRESS_EVERY_S = 15
 # a one-off ``--force`` full rebuild re-derives the whole corpus.
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ERASURE_SCRIPT = REPO_ROOT / "scripts" / "pii_person_mask.py"
-ERASURE_STATE_PATH = Path(os.getenv(
-    "RISKI_PII_ERASURE_STATE",
-    str(REPO_ROOT / "tmp" / "pii_redact" / "backfill_watermark.json")))
-ERASURE_MAX_FILES = int(os.getenv("RISKI_PII_ERASURE_MAX_FILES", "250"))
-ERASURE_TIMEOUT = float(os.getenv("RISKI_PII_ERASURE_TIMEOUT", "5400"))
-ERASURE_ARTIFACTS_DIR = Path(os.getenv(
-    "RISKI_PII_ERASURE_ARTIFACTS",
-    str(REPO_ROOT / "results" / "pii_erasure_updates")))
+
+
+def _pii_flag(key: str, env: str) -> bool:
+    from src.instanceConfig import flag
+
+    return flag("update", key, env=env)
+
+
+def _pii_setting(key: str, env: str, cast=None):
+    from src.instanceConfig import setting
+
+    return setting("update", key, env=env, cast=cast)
+
+
+def _pii_path(key: str, env: str) -> Path:
+    """Config-anchored path (change: config-anchored-env-defaults):
+    relative settings resolve against the repo root exactly like the
+    former REPO_ROOT-based literal defaults."""
+    from src.instanceConfig import setting
+
+    value = setting("update", key, env=env)
+    return Path(value) if os.path.isabs(value or "") else REPO_ROOT / (value or "")
+
+
+ERASURE_STATE_PATH = _pii_path("pii_erasure_state", "RISKI_PII_ERASURE_STATE")
+ERASURE_MAX_FILES = int(
+    _pii_setting("pii_erasure_max_files", "RISKI_PII_ERASURE_MAX_FILES"))
+ERASURE_TIMEOUT = float(
+    _pii_setting("pii_erasure_timeout", "RISKI_PII_ERASURE_TIMEOUT",
+                 cast=float))
+ERASURE_ARTIFACTS_DIR = _pii_path(
+    "pii_erasure_artifacts", "RISKI_PII_ERASURE_ARTIFACTS")
 
 # title/address prefix stripper — same conventions as the request-path
 # person vocabulary (person_names() in src/search/pgResultSummarizer.py);
@@ -470,11 +494,9 @@ def _run_erasure_pass(conn, table: str, sids: list | None,
            "--" + ("file" if table == "File" else "chunk"),
            "--csv", str(artifacts_dir / ("changes_" + table + ".csv")),
            "--stats-json", str(artifacts_dir / ("stats_" + table + ".json"))]
-    if os.getenv("RISKI_PII_ERASURE_APPLY", "1").strip().lower() not in {
-            "0", "false", "no", "off"}:
+    if _pii_flag("pii_erasure_apply", "RISKI_PII_ERASURE_APPLY"):
         cmd.append("--apply")
-    if os.getenv("RISKI_PII_ERASURE_NO_LLM", "0").strip().lower() \
-            not in {"0", "false", "no", "off"}:
+    if _pii_flag("pii_erasure_no_llm", "RISKI_PII_ERASURE_NO_LLM"):
         # spaCy+guards only; SAFE with the shared decisions cache present
         # (day-one observation / budget tightening)
         cmd.append("--no-llm")
@@ -551,8 +573,7 @@ def run_erasure_stage(force: bool = False, engine=None,
     if errors:
         counters["erasure_errors"] = errors
         return counters                    # watermark untouched: resume
-    apply_on = os.getenv("RISKI_PII_ERASURE_APPLY", "1").strip().lower() \
-        not in {"0", "false", "no", "off"}
+    apply_on = _pii_flag("pii_erasure_apply", "RISKI_PII_ERASURE_APPLY")
     if sids is not None and apply_on:
         _save_watermark(max(sids))
         counters["watermark"] = max(sids)
@@ -567,8 +588,7 @@ def run_stage(force: bool = False, limit: int | None = None,
     (runs AFTER teaser/chunk backfill per task 4.1). Counters combine both
     parts; the raw columns are never written in either."""
     engine = get_engine()
-    erasure_enabled = os.getenv("RISKI_PII_ERASURE", "1").strip().lower() \
-        not in {"0", "false", "no", "off"}
+    erasure_enabled = _pii_flag("pii_erasure_enabled", "RISKI_PII_ERASURE")
 
     # stale/unmasked sids BEFORE the vocabulary backfill fills the NULLs
     stale: list = []

@@ -355,10 +355,11 @@ _ASK_EXECUTOR = None
 def _ask_parallel_enabled() -> bool:
     """Kill switch for the ask-path pool (change: ask-parallel-recall):
     ``RISKI_ASK_PARALLEL=0/false/no/off`` restores the sequential path
-    (shard-shaped execution with one call in flight at a time)."""
-    return os.getenv("RISKI_ASK_PARALLEL", "1").strip().lower() not in {
-        "0", "false", "no", "off",
-    }
+    (shard-shaped execution with one call in flight at a time). Default
+    anchored in ``search.ask_parallel`` (change:
+    config-anchored-env-defaults)."""
+    from src.instanceConfig import flag
+    return flag("search", "ask_parallel", env="RISKI_ASK_PARALLEL")
 
 
 def _ask_executor():

@@ -11,8 +11,12 @@ from typing import Any, Dict, List
 import requests
 import numpy as np
 
+from src.instanceConfig import flag, setting
+
 # ----------------------------------------------------------------------
-# Configuration – resolution order: private.py -> env var -> local default
+# Configuration – resolution order: private.py -> env var -> config anchor
+# (change: config-anchored-env-defaults — the local default lives in
+# instanceConfig.DEFAULTS, never verbatim at a call site)
 # ----------------------------------------------------------------------
 
 
@@ -71,7 +75,9 @@ CHAT_API_KEY = _get_first(
 
 EMBED_BASE_URL = _get("EMB_URL", "EMBED_BASE_URL", "http://localhost:8085/v1")
 EMBED_MODEL = _get("EMB_MDL", "EMBED_MODEL", "bge-m3-Q4_K_M")
-EMBED_DIM = int(_get("EMB_DIM", "EMBED_DIM", os.getenv("EMBED_DIM", "1024")))
+EMBED_DIM = int(_get(
+    "EMB_DIM", "EMBED_DIM",
+    setting("remote", "embed_dim", env="EMBED_DIM")))
 EMBED_API_KEY = _get("EMB_KEY", "EMBED_API_KEY", "")
 
 OCR_URL = _get("OCR_URL", "OCR_URL", "https://api.mistral.ai/v1/ocr")
@@ -93,7 +99,9 @@ TEMPERATURE_CONTROLLED_MARKER = "temperature is controlled"
 REASONING_EFFORT_VALUES = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 # optional knob forwarded only to mistral endpoints (cuts reasoning-model
 # latency; an out-of-enum value fails safe = omitted)
-REASONING_EFFORT = _get("REASONING_EFFORT", "REMOTE_REASONING_EFFORT", "")
+REASONING_EFFORT = _get(
+    "REASONING_EFFORT", "REMOTE_REASONING_EFFORT",
+    setting("remote", "reasoning_effort", env="REMOTE_REASONING_EFFORT"))
 
 
 
@@ -204,7 +212,8 @@ _llm_log_failed = False
 
 
 def _prompt_enforcement_strict() -> bool:
-    return os.getenv("REMOTE_PROMPT_ENFORCE", "").strip().lower() == "strict"
+    return setting("remote", "prompt_enforce",
+                   env="REMOTE_PROMPT_ENFORCE").strip().lower() == "strict"
 
 
 def _llm_log_path() -> Path:
@@ -216,7 +225,7 @@ def _llm_log_path() -> Path:
 
 def _llm_log_enabled() -> bool:
     """Call log is on by default; ``REMOTE_LLM_LOG=0`` opts out."""
-    return os.getenv("REMOTE_LLM_LOG", "1").strip().lower() not in _TRUTHY_OFF
+    return flag("remote", "llm_log", env="REMOTE_LLM_LOG")
 
 
 def _write_log_entry(entry: Dict[str, Any]) -> None:
@@ -349,8 +358,10 @@ def _post(
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
-    max_retries = int(os.getenv("REMOTE_MAX_RETRIES", "3"))
-    base_delay = float(os.getenv("REMOTE_BASE_DELAY", "1.0"))
+    max_retries = int(setting("remote", "max_retries",
+                              env="REMOTE_MAX_RETRIES"))
+    base_delay = float(setting("remote", "base_delay",
+                               env="REMOTE_BASE_DELAY"))
 
     last_exc: Exception | None = None
     
