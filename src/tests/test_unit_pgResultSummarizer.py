@@ -455,7 +455,7 @@ class TestSearchAndSummarizeWrapper:
             def __init__(self, session):
                 pass
 
-            def summarize(self, result, force=False):
+            def summarize(self, result, force=False, context=None):
                 called["summary"] += 1
                 result["summary"] = "S"
 
@@ -1112,3 +1112,80 @@ class TestGroundingPriorityRule:
         # grounding block in the user section
         assert "Ergebnis: einstimmig zugestimmt" in user
         assert "Extrahierte Fakten (kg)" in user
+
+
+class TestSummaryContextPrewarm:
+    """Summary context prewarm consumption (change: ask-parallel-recall):
+    the recall stage fetches teaser-layer texts + downloadurls; the
+    summarizer consumes them per key, falls back live per key, and the
+    assembled prompt/outputs stay identical with and without prewarm."""
+
+    CONTENTS = {"100": ("Teaser A text", None, "http://dl/a"),
+                "101": ("Teaser B text", None, "http://dl/b")}
+
+    def _run(self, result, context, calls_counter):
+        prompted = []
+
+        def fake_chat(messages, **kwargs):
+            prompted.append(messages)
+            return {"content": "Zusammenfassung.", "endpoint": "http://llm",
+                    "model": "test-model",
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5,
+                              "total_tokens": 15}}
+
+        orig = pc.ResultSummarizer._file_text
+
+        def spy(self, key, full=False, chunk_index=None):
+            calls_counter.append((key, full))
+            return orig(self, key, full=full, chunk_index=chunk_index)
+
+        import pytest as _pytest
+        with _pytest.MonkeyPatch.context() as mp:
+            mp.setattr(pc.remote, "chat", fake_chat)
+            mp.setattr(pc.ResultSummarizer, "_file_text", spy)
+            s = ResultSummarizer(FakeSession(self.CONTENTS))
+            s.summarize(result, context=context)
+        return s, prompted
+
+    def test_prewarm_keeps_output_identical_and_skips_fetch(self):
+        import json as _json
+        r1, r2 = make_result(2), make_result(2)
+        prewarm = {"100": {"text": "Teaser A text", "url": "http://dl/a"}}
+        calls_plain, calls_prewarm = [], []
+        s0, p0 = self._run(r1, None, calls_plain)
+        s1, p1 = self._run(r2, prewarm, calls_prewarm)
+        # byte-identical prompt and output fields
+        assert p0[0][1]["content"] == p1[0][1]["content"]
+        assert r1["summary"] == r2["summary"]
+        assert r1["summary_files"] == r2["summary_files"]
+        assert r1["summary_refused"] == r2["summary_refused"]
+        # _file_text invocations: plain = 2 (context build) + 2 (urls);
+        # with prewarm only key 101 is fetched (2x)
+        keys_plain = [k for k, _full in calls_plain]
+        keys_prewarm = [k for k, _full in calls_prewarm]
+        assert keys_plain.count("100") == 2
+        assert keys_prewarm.count("100") == 0
+        assert keys_prewarm.count("101") == 2
+
+    def test_missing_key_falls_back_live(self):
+        r = make_result(2)
+        calls = []
+        # only key 101 prewarmed: key 100 must be fetched live twice
+        prewarm = {"101": {"text": "Teaser B text", "url": "http://dl/b"}}
+        self._run(r, prewarm, calls)
+        keys = [k for k, _f in calls]
+        assert keys.count("100") == 2
+        assert keys.count("101") == 0
+
+    def test_refine_bypasses_prewarm_text(self):
+        r = make_result(1)
+        r["top_files"][0]["match"] = {"content_chunk": 1}
+        calls = []
+        prewarm = {"100": {"text": "Teaser A text", "url": "http://dl/a"}}
+        s, prompted = self._run(r, prewarm, calls)
+        # full-content flag went through; the prewarm TEASER text must not
+        # have been consumed as the context layer
+        assert all(full is True for _k, full in calls if _k == "100")
+        # the document-list url still came from the prewarm (no url fetch)
+        assert sum(1 for k, full in calls
+                   if k == "100" and full is False) == 0

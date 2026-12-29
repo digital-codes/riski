@@ -252,30 +252,50 @@ matches like the minutes into the visible top ranks.
 ## Listwise chat rerank (fragment B, `search.listwise_rerank`, default on)
 
 With the cross-encoder reranker dropped in favour of the SystemOne
-decision model, `search_stage` uses **one** `SUMMARY_MDL` chat call
-(`rerank-listwise` / `rerank-listwise-user` prompts in
-`config/instruction_prompts.json`) to rank the fused-first candidates:
+decision model, `search_stage` ranks the fused-first candidates with
+`SUMMARY_MDL` chat call(s) (`rerank-listwise` /
+`rerank-listwise-user` prompts in
+`config/instruction_prompts.json`) — as ONE call over the whole window
+(`search.listwise_shards: 1`, the pristine behaviour) or as up to 4
+concurrent window shards (`search.listwise_shards: 4`, the shipped
+default; change ask-parallel-recall):
 
 - `search.listwise_window` (default 50) — how many candidates the model
   sees; 50 because minutes protocols fuse at rank 30–45 behind
-  name-vector ghost matches (one call ≈ 8k prompt tokens at 600-char
-  snippets).
+  name-vector ghost matches (~8k prompt tokens at 600-char snippets on
+  a single call; sharded, each shard sees a contiguous fused slice of
+  ~size window/shards with shard-local numbering, merged by shard-local
+  rank with the fused order breaking cross-shard ties).
+- `search.listwise_shards` (default 4, clamped 1..4) — MODEL-DEPENDENT:
+  reasoning chat models (mistral-5*) reason per candidate, so per-call
+  cost scales with prompt size and the shard fan-out wins (measured
+  2026-12-29: 2.4/5.2 s sharded vs 4.8/6.0 s single-call wall);
+  non-reasoning models (mistral-small class) measured WORSE sharded
+  (+0.4..+2.5 s — fixed per-call latency dominates) and keep 1 there.
+  Windows <= 5 candidates always stay single-call; a failing shard
+  degrades its candidates to the fused fallback while the other shards'
+  verdicts stand. Numbers + method: `docs/llm-latency-report.md`.
 - Each candidate shows a **keyword-centred snippet** of its best chunk
   (`_listwise_snippet`, 600 chars): the window is centred on the first
   query-term hit (progressive suffix walk handles German compounds —
   the minutes say "Beteiligungsplattform" while the query was
   "Bürgerbeteiligungsplattform"); without a hit the naive head window
   applies.
-- Model answer: strict JSON `{"relevant": [numbers]}`; listed candidates
-  get decaying rerank scores (1.0 … 0.5, floored at `rerank_cutoff` so
-  they pass the gate), model-judged "not relevant" candidates get a weak
-  score (rejected unless the lexical override applies). Any failure
-  (endpoint, JSON) silently falls back to fused order.
+- Model answer: strict JSON `{"relevant": [numbers]}` (reasoning tokens
+  stay in the usage counters; the content strip carries the verdict);
+  listed candidates get decaying rerank scores over their shard's local
+  window (1.0 … 0.5, floored at `rerank_cutoff` so they pass the gate),
+  model-judged "not relevant" candidates get a weak score (rejected
+  unless the lexical override applies). Any failure (endpoint, JSON)
+  silently falls back to fused order — per shard when sharded.
 - Fired only when `RERANK_MODE is None` (i.e. no cross-encoder); a real
   reranker keeps precedence and listwise stays dormant.
-- Kill switches: `search.listwise_rerank: false`; metric ordering —
-  `rerank_max_candidates` remains the classical rerank window
-  (disjoint from `listwise_window`).
+- Kill switches: `search.listwise_rerank: false`;
+  `RISKI_SEARCH__LISTWISE_SHARDS` (env override of the shard count);
+  `RISKI_ASK_PARALLEL=0` disables the ask-path pool entirely (shards run
+  sequentially AND the parallel summary-context prewarm switches off);
+  metric ordering — `rerank_max_candidates` remains the classical
+  rerank window (disjoint from `listwise_window`).
 
 Measured effect (live, Feb-2026 decision package: minutes 677051 /
 Beschlussvorlage 675635 / Anhang 676268 / Informationsvorlage 665090 /

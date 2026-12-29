@@ -180,6 +180,16 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
         # a 600-char snippet of the best chunk (~8k prompt tokens/call).
         "listwise_rerank": True,
         "listwise_window": 50,
+        # change: ask-parallel-recall — shard fan-out for the listwise
+        # stage, clamped to 1..4 (owner cap on concurrent remote calls).
+        # MODEL-DEPENDENT: default 4 — with reasoning chat models
+        # (mistral-5*) per-call reasoning scales with candidate count, so
+        # the shard fan-out wins (measured 2026-12-29, report update
+        # section); set 1 (the pristine single call) for non-reasoning
+        # models (mistral-small class measured WORSE sharded). Kill
+        # switch: RISKI_ASK_PARALLEL=0 disables the ask-path pool (shards
+        # AND the summary-context prewarm run without it).
+        "listwise_shards": 4,
     },
     "pii": {
         # Storage-level PII masking (change: mask-pii-text): the mirrors

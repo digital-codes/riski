@@ -324,10 +324,13 @@ def _listwise_config() -> Tuple[bool, int]:
     dropped, SystemOne decision model owns query understanding) — with
     ``search.listwise_rerank: false`` / ``RISKI_SEARCH__LISTWISE_RERANK``
     as kill switch and ``search.listwise_window`` (default 50) sizing the
-    single-call batch. 50 because moments like the minutes
+    window batch. 50 because moments like the minutes
     "Protokoll GR 24.02.2026 TOP 3" fuse at rank 30–45 (name-vector ghost
-    matches saturate the top); still ONE chat call (~8k prompt tokens at
-    600-char snippets). Explained in docs/search-weights.md (sync rule)."""
+    matches saturate the top); ONE call over the whole window, or up to
+    ``search.listwise_shards`` (default 4) concurrent shard calls when
+    the window shards (change: ask-parallel-recall ~8k prompt tokens at
+    600-char snippets on the single-call path). Explained in
+    docs/search-weights.md (sync rule)."""
     try:
         from src.instanceConfig import section as _sec
         sc = _sec("search")
@@ -337,6 +340,140 @@ def _listwise_config() -> Tuple[bool, int]:
         )
     except Exception:  # noqa: BLE001 - config failure keeps old behaviour
         return (True, 50)
+
+
+# change: ask-parallel-recall — the rerank/summary latency levers run on a
+# bounded pool; the owner-fixed cap is at most 4 remote calls in flight.
+_ASK_MAX_CONCURRENCY = 4
+# windows at or below this size stay single-call (filtered searches with
+# ~5 candidates gain nothing from a fan-out)
+_LISTWISE_MIN_SHARD_SIZE = 5
+
+_ASK_EXECUTOR = None
+
+
+def _ask_parallel_enabled() -> bool:
+    """Kill switch for the ask-path pool (change: ask-parallel-recall):
+    ``RISKI_ASK_PARALLEL=0/false/no/off`` restores the sequential path
+    (shard-shaped execution with one call in flight at a time)."""
+    return os.getenv("RISKI_ASK_PARALLEL", "1").strip().lower() not in {
+        "0", "false", "no", "off",
+    }
+
+
+def _ask_executor():
+    """Lazy bounded pool for the ask-path latency levers (change:
+    ask-parallel-recall): listwise shard fan-out + summary context
+    prewarm. Mirrors ``pgHybridSearch._hybrid_executor`` but capped at
+    the owner limit of 4 workers."""
+    global _ASK_EXECUTOR
+    if _ASK_EXECUTOR is None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        _ASK_EXECUTOR = ThreadPoolExecutor(
+            max_workers=_ASK_MAX_CONCURRENCY, thread_name_prefix="ask"
+        )
+    return _ASK_EXECUTOR
+
+
+def _listwise_shards() -> int:
+    """Instance config for the listwise shard fan-out (change:
+    ask-parallel-recall): ``search.listwise_shards`` (default 1 = the
+    pre-change single call) with the standard ``RISKI_SEARCH__*`` env
+    overlay. Clamped to [1, 4] — the owner fixed the concurrency cap at
+    4 remote calls."""
+    try:
+        from src.instanceConfig import section as _sec
+        sc = _sec("search")
+        shards = int(sc.get("listwise_shards", 1))
+    except Exception:  # noqa: BLE001 - config failure keeps old behaviour
+        shards = 1
+    return max(1, min(shards, _ASK_MAX_CONCURRENCY))
+
+
+def _listwise_shard_slices(n_candidates: int,
+                           shards: int) -> List[List[int]]:
+    """Contiguous fused-order slice indices for the shard fan-out
+    (change: ask-parallel-recall). Returns one slice per issued call;
+    windows at or below :data:`_LISTWISE_MIN_SHARD_SIZE` (or ``shards``
+    <= 1) stay single-call. Every shard is non-empty and shard sizes
+    differ by at most one (base/remainder split)."""
+    shards = max(1, min(shards, _ASK_MAX_CONCURRENCY))
+    if n_candidates <= _LISTWISE_MIN_SHARD_SIZE or shards <= 1:
+        return [list(range(n_candidates))]
+    shards = min(shards, n_candidates)
+    base, rem = divmod(n_candidates, shards)
+    slices, start = [], 0
+    for i in range(shards):
+        size = base + (1 if i < rem else 0)
+        slices.append(list(range(start, start + size)))
+        start += size
+    return slices
+
+
+# change: ask-parallel-recall — how many fused-first files get their
+# summary context prewarmed during the listwise wait: the gated top_files
+# cut is top_k, the margin covers gate reshuffles (lexical override /
+# rejected rerank heads); key misses fall back to a live fetch.
+_SUMMARY_PREWARM_MARGIN = 5
+
+
+def _prewarm_entry(engine, oparl_key: str, chunk_index) -> Optional[dict]:
+    """Fetch one file's summary-context entry on a DEDICATED connection
+    (pool tasks never share the caller's Session — mirroring the hybrid
+    recall tasks). Returns ``{"text", "url"}`` keyed to what
+    ``ResultSummarizer._file_text(full=False, chunk_index=...)`` needs;
+    None on failure (per-key fallback at the summary stage)."""
+    try:
+        from src.search.pgResultSummarizer import ResultSummarizer
+
+        with engine.connect() as task_conn:
+            rs = ResultSummarizer(task_conn)
+            text_, url = rs._file_text(oparl_key, full=False,
+                                       chunk_index=chunk_index)
+        return {"text": text_, "url": url}
+    except Exception as exc:  # noqa: BLE001 - prewarm must never break recall
+        _ensure_log().debug("summary prewarm miss for %s: %s", oparl_key, exc)
+        return None
+
+
+def _submit_summary_prewarm(session, window_lw, hybrid_match_info, top_k):
+    """Start the summary-context prewarm for the fused-first window
+    (change: ask-parallel-recall): per-file teaser-layer text +
+    downloadurl on the bounded ask pool while the listwise chat call(s)
+    wait. DB reads only — never model/embedding calls. Returns the list
+    of ``(oparlKey, future)`` pairs (empty when disabled by the kill
+    switch or nothing to fetch)."""
+    if not _ask_parallel_enabled() or not window_lw:
+        return []
+    limit = min(len(window_lw), top_k + _SUMMARY_PREWARM_MARGIN)
+    engine = session.get_bind()
+    futures: List = []
+    pool = _ask_executor()
+    for key, _score in window_lw[:limit]:
+        match = hybrid_match_info.get(key) or {}
+        ci = match.get("content_chunk")
+        if ci is None:
+            ci = match.get("phrase_chunk")
+        futures.append((key, pool.submit(_prewarm_entry, engine, key, ci)))
+    return futures
+
+
+def _collect_summary_prewarm(futures) -> Optional[Dict[str, dict]]:
+    """Gather the prewarm futures into ``{oparlKey: entry}`` (None when
+    nothing was prewarmed). Failures degrade to a missing key — the
+    summary stage fetches live."""
+    if not futures:
+        return None
+    store: Dict[str, dict] = {}
+    for key, fut in futures:
+        try:
+            entry = fut.result()
+        except Exception:  # noqa: BLE001 - prewarm must never break recall
+            entry = None
+        if entry is not None:
+            store[key] = entry
+    return store or None
 
 
 # Truncate what we show the listwise model per candidate (the chunk itself
@@ -384,6 +521,52 @@ def _listwise_snippet(text: str, query: str) -> str:
 _LISTWISE_NOT_RELEVANT_SCORE = 0.1
 
 
+def _listwise_parse_order(content: str, n_candidates: int) -> Optional[List[int]]:
+    """Parse the strict-JSON listwise verdict into 1-based candidate
+    positions (returns None on any parse failure)."""
+    import json as _json
+    import re as _re
+    m = _re.search(r"\{.*\}", content, _re.DOTALL)
+    if not m:
+        _ensure_log().warning("listwise rerank: no JSON in model answer")
+        return None
+    try:
+        data = _json.loads(m.group(0))
+        relevant = data.get("relevant") or []
+        return [int(x) for x in relevant
+                if isinstance(x, int) and 1 <= x <= n_candidates]
+    except Exception as exc:  # noqa: BLE001
+        _ensure_log().warning("listwise rerank: unparseable JSON (%s)", exc)
+        return None
+
+
+def _listwise_chat(query: str, shard_candidates, lines: List[str],
+                   call_id: str) -> List[int] | None:
+    """One listwise chat call for a shard: returns the model's relevant
+    positions (1-based within the shard) or None on any failure."""
+    system = remote.get_prompt("rerank-listwise")
+    user_msg = remote.get_prompt("rerank-listwise-user").format(
+        query=query, candidates="\n".join(lines))
+    try:
+        resp = remote.chat(
+            [{"role": "system", "content": system},
+             {"role": "user", "content": user_msg}],
+            temperature=0.0,
+            prompt_id="rerank-listwise",
+            call_id=call_id,
+        )
+        content = resp.get("content") or ""
+    except Exception as exc:  # noqa: BLE001 - rerank failure degrades to fused order
+        _ensure_log().warning("listwise rerank call failed (%s): %s",
+                              call_id, exc)
+        return None
+    if not content:
+        _ensure_log().warning("listwise rerank (%s): empty model answer",
+                              call_id)
+        return None
+    return _listwise_parse_order(content, len(shard_candidates))
+
+
 def listwise_rerank(
     query: str,
     candidates: List[Tuple[str, Dict[str, Any]]],
@@ -391,11 +574,23 @@ def listwise_rerank(
     snippet_lookup,
 ) -> Dict[str, float]:
     """Listwise chat rerank of fused candidates (change:
-    fix-hybrid-search-ranking, fragment B) — plus ONE chat call with the
-    numbered snippets (chunk text via ``snippet_lookup``; name as fallback)
-    and the query; returns ``{oparlKey: rerank_score}`` for candidates the
-    model marked relevant (order → decaying score), empty on any failure
-    (the caller then keeps the fused order).
+    fix-hybrid-search-ranking, fragment B) — chat call(s) with the
+    numbered snippets (chunk text via ``snippet_lookup``; name as
+    fallback) and the query; returns ``{oparlKey: rerank_score}`` for
+    candidates the model marked relevant (order → decaying score),
+    empty on total failure (the caller then keeps the fused order).
+
+    change: ask-parallel-recall — the window MAY split into contiguous
+    fused-order shards (``search.listwise_shards``, capped at 4; small
+    windows stay single-call) run on the bounded ask pool: every shard
+    uses the same prompt contract with shard-local numbering, and merged
+    scores decay within each shard while the cross-shard relative rank
+    stays the fused order (final ordering keys on the gate outcome +
+    fused rank, exactly like the single-call path). A failing shard
+    keeps its candidates unranked — the single-call failure treatment
+    for just those candidates — while successful shards' verdicts still
+    apply. ``RISKI_ASK_PARALLEL=0`` keeps shard-shaped execution but
+    runs the calls sequentially.
 
     Active only when ``RERANK_MODE is None`` (reranking dropped in favour
     of the SystemOne decision model) and ``search.listwise_rerank`` is on;
@@ -406,46 +601,64 @@ def listwise_rerank(
     candidates in fused order (small window)."""
     if not candidates:
         return {}
-    system = remote.get_prompt("rerank-listwise")
-    user_tmpl = remote.get_prompt("rerank-listwise-user")
-    lines = []
-    for i, (oparlKey, cand) in enumerate(candidates, start=1):
-        text = snippet_lookup(oparlKey, chunks.get(oparlKey)) or ""
-        if not text:
-            text = cand.get("name") or ""
-        snippet = _listwise_snippet(text, query)
-        lines.append(f"{i}. {snippet}")
-    user_msg = user_tmpl.format(query=query, candidates="\n".join(lines))
-    try:
-        resp = remote.chat(
-            [{"role": "system", "content": system},
-             {"role": "user", "content": user_msg}],
-            temperature=0.0,
-            prompt_id="rerank-listwise",
-            call_id="pgTimeline.listwise_rerank.1",
-        )
-        content = resp.get("content") or ""
-    except Exception as exc:  # noqa: BLE001 - rerank failure degrades to fused order
-        _ensure_log().warning("listwise rerank call failed: %s", exc)
-        return {}
-    import json as _json
-    import re as _re
-    m = _re.search(r"\{.*\}", content, _re.DOTALL)
-    if not m:
-        _ensure_log().warning("listwise rerank: no JSON in model answer")
-        return {}
-    try:
-        data = _json.loads(m.group(0))
-        relevant = data.get("relevant") or []
-        order = [int(x) for x in relevant if isinstance(x, int) and 1 <= x <= len(candidates)]
-    except Exception as exc:  # noqa: BLE001
-        _ensure_log().warning("listwise rerank: unparseable JSON (%s)", exc)
-        return {}
+    shards_config = _listwise_shards()
+    slices = _listwise_shard_slices(len(candidates), shards_config)
+    sharded = len(slices) > 1
+
+    def _shard_thunk(slice_idx: List[int], shard_no: int):
+        shard_cands = [candidates[p] for p in slice_idx]
+        lines = []
+        for local, pos in enumerate(slice_idx, start=1):
+            oparlKey, cand = candidates[pos]
+            text = snippet_lookup(oparlKey, chunks.get(oparlKey)) or ""
+            if not text:
+                text = cand.get("name") or ""
+            snippet = _listwise_snippet(text, query)
+            lines.append(f"{local}. {snippet}")
+        call_id = f"pgTimeline.listwise_rerank.{shard_no}"
+        return lambda: _listwise_chat(query, shard_cands, lines, call_id)
+
+    thunks = [(slice_idx, _shard_thunk(slice_idx, shard_no))
+              for shard_no, slice_idx in enumerate(slices, start=1)]
+    # shard fan-out on a transient pool (max 4 workers = the owner cap for
+    # remote calls); the module ask pool stays free for the summary
+    # context prewarm the caller runs alongside. Kill switch: sequential
+    # execution, still shard-shaped (same verdict semantics per shard).
+    jobs: List[Tuple[List[int], Optional[List[int]]]] = []
+    if sharded and _ask_parallel_enabled():
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(
+                max_workers=_ASK_MAX_CONCURRENCY,
+                thread_name_prefix="ask") as pool:
+            futures = [(slice_idx, pool.submit(fn))
+                       for slice_idx, fn in thunks]
+            for slice_idx, fut in futures:
+                try:
+                    jobs.append((slice_idx, fut.result()))
+                except Exception as exc:  # noqa: BLE001 - degrade per shard
+                    _ensure_log().warning("listwise shard crashed: %s", exc)
+                    jobs.append((slice_idx, None))
+    else:
+        for slice_idx, fn in thunks:
+            try:
+                jobs.append((slice_idx, fn()))
+            except Exception as exc:  # noqa: BLE001 - degrade per shard
+                _ensure_log().warning("listwise shard crashed: %s", exc)
+                jobs.append((slice_idx, None))
+
     out: Dict[str, float] = {}
-    n = len(candidates)
-    for pos, idx in enumerate(order, start=1):
-        oparlKey = candidates[idx - 1][0]
-        out[oparlKey] = round(1.0 - 0.5 * (pos - 1) / max(1, n), 4)
+    for slice_idx, order in jobs:
+        if order is None:
+            continue  # shard degraded: its candidates stay unranked
+        # same decaying rule as the single call, normalized over the
+        # SHARD's window (the cross-shard rank stays the fused order)
+        for pos, idx in enumerate(order, start=1):
+            oparlKey = candidates[slice_idx[idx - 1]][0]
+            out[oparlKey] = round(
+                1.0 - 0.5 * (pos - 1) / max(1, len(slice_idx)), 4)
+    if not out:
+        return {}
     return out
 
 
@@ -1949,8 +2162,15 @@ def search_stage(
     # rerank_gate_decision like classical rerank scores.
     LISTWISE_ON, LISTWISE_WINDOW = _listwise_config()
     listwise_scores: Dict[str, float] = {}
+    summary_prewarm: Optional[Dict[str, dict]] = None
     if RERANK_MODE is None and LISTWISE_ON and top_scores:
         window_lw = top_scores[:LISTWISE_WINDOW]
+        # change: ask-parallel-recall — prewarm the summary context (file
+        # texts + downloadurls) on the ask pool DURING the listwise wait;
+        # collected after the rerank so /ask never returns before the
+        # futures settle (no cross-thread race for /summarize).
+        prewarm_futures = _submit_summary_prewarm(
+            session, window_lw, hybrid_match_info, top_k)
         cand = [(k, {"name": hybrid_match_info.get(k, {}).get("name")}) for k, _s in window_lw]
         try:
             listwise_scores = listwise_rerank(
@@ -1958,6 +2178,7 @@ def search_stage(
             )
         except Exception as exc:  # noqa: BLE001 - degrade to fused order
             _ensure_log().warning("listwise rerank stage failed: %s", exc)
+        summary_prewarm = _collect_summary_prewarm(prewarm_futures)
         _ensure_log().debug(f"Listwise rerank: {len(listwise_scores)} relevant of {len(window_lw)}")
 
     def _lexical_keys() -> set:
@@ -2100,7 +2321,7 @@ def search_stage(
     trace("recall_done", stage="search_stage", hits=len(top_files),
           entities=len(matched_entities), empty=False)
 
-    return {
+    result: Dict[str, Any] = {
         "query": query,
         "top_files": [{
             "sid": f["sid"],
@@ -2117,6 +2338,12 @@ def search_stage(
         "facets": facets_data,
         "applied_filters": applied_filters,
     }
+    # private in-process key (change: ask-parallel-recall): the summary
+    # context prewarm rides the result for session/inline summarizer
+    # consumers; every client-facing surface pops it back off.
+    if summary_prewarm:
+        result["_summary_prewarm"] = summary_prewarm
+    return result
 
 
 @timed
@@ -2348,7 +2575,11 @@ def search_and_summarize(
     if summarize:
         from src.search.pgResultSummarizer import ResultSummarizer
 
-        ResultSummarizer(session).summarize(result)
+        # change: ask-parallel-recall — the recall stage may have attached
+        # the summary-context prewarm under the private key; consume it
+        # here so the key never leaks into the returned payload
+        ResultSummarizer(session).summarize(
+            result, context=result.pop("_summary_prewarm", None))
     return result
 
 
@@ -2393,7 +2624,11 @@ def main(directory: str, threshold: float = .40, top_k: int = TOP_K, filters: Op
                     # generate a summary of the top files via the result summarizer
                     from src.search.pgResultSummarizer import ResultSummarizer
 
-                    ResultSummarizer(session).summarize(results, force=True)
+                    # change: ask-parallel-recall — drop the private prewarm
+                    # key so the CLI save path stays clean
+                    prewarm = results.pop("_summary_prewarm", None)
+                    ResultSummarizer(session).summarize(
+                        results, force=True, context=prewarm)
                 else:
                     _ensure_log().debug("No top files found above the similarity threshold.")
 

@@ -182,7 +182,17 @@ def _run_summarizer(session, result: Dict[str, Any]) -> None:
     always uses the async /summarize endpoint instead)."""
     from src.search.pgResultSummarizer import ResultSummarizer
 
-    ResultSummarizer(session).summarize(result)
+    # change: ask-parallel-recall — consume the recall-stage summary
+    # context prewarm (popped so the private key never leaks onward)
+    context = result.pop("_summary_prewarm", None)
+    ResultSummarizer(session).summarize(result, context=context)
+
+
+def _take_prewarm(result: Dict[str, Any]) -> Optional[Dict[str, dict]]:
+    """Pop the private ``_summary_prewarm`` key off a stage-1 result
+    (change: ask-parallel-recall) for session-side storage; None when the
+    stage did not prewarm."""
+    return result.pop("_summary_prewarm", None)
 
 
 class SearchRequest(BaseModel):
@@ -810,6 +820,8 @@ def search(req: SearchRequest) -> Dict[str, Any]:
         "timeline": None,      # filled by POST /timeline
         "graph": None,         # filled by POST /graph (stage lock-guarded)
         "result": result,      # client-facing fields; /summarize mutates in place
+        # change: ask-parallel-recall — recall-stage summary context prewarm
+        "summary_prewarm": _take_prewarm(result),
         "stage_lock": threading.Lock(),
     }
     result["sessionId"] = session_id
@@ -1015,6 +1027,10 @@ def ask(req: AskRequest) -> Dict[str, Any]:
             session.close()
 
     session_id = req.session_id or uuid.uuid4().hex
+    # change: ask-parallel-recall — the recall-stage summary context prewarm
+    # moves to the session store; the client payload never carries the
+    # private key. Popped here so every return path below is clean.
+    ask_prewarm = _take_prewarm(result)
     if kg_on and turn is not None:
         resolved_intent = result.get("intent") or "search_topic"
         if result.get("slot_filled"):
@@ -1028,6 +1044,7 @@ def ask(req: AskRequest) -> Dict[str, Any]:
                 "slots": {"gremium": turn["slot_term"].lower()},
                 "stage1": result, "timeline": None, "graph": precomputed_graph,
                 "result": result, "stage_lock": threading.Lock(),
+                "summary_prewarm": _take_prewarm(result),
             }
             result["sessionId"] = session_id
             _trace_response("ask", result)
@@ -1115,6 +1132,8 @@ def ask(req: AskRequest) -> Dict[str, Any]:
         "timeline": None,           # filled by POST /timeline
         "graph": precomputed_graph, # precomputed (meeting mode) or filled by POST /graph
         "result": result,           # client-facing fields; /summarize mutates in place
+        # change: ask-parallel-recall — recall-stage summary context prewarm
+        "summary_prewarm": ask_prewarm,
         "stage_lock": threading.Lock(),
     }
     session_id = session_id or uuid.uuid4().hex
@@ -1310,6 +1329,10 @@ def followup(req: FollowupRequest) -> Dict[str, Any]:
         _sessions[req.session_id] = {
             "query": query, "filters": [], "stage1": result, "timeline": None,
             "graph": None, "result": result,
+            # change: ask-parallel-recall — stage-1 prewarm moves out of the
+            # client payload into the session (_run_summarizer already
+            # popped it when the inline pass ran)
+            "summary_prewarm": _take_prewarm(result),
             "stage_lock": threading.Lock(),
         }
     result["sessionId"] = req.session_id
@@ -1516,11 +1539,16 @@ def summarize(req: SummarizeRequest) -> Dict[str, Any]:
     try:
         from src.search.pgResultSummarizer import ResultSummarizer
 
+        # change: ask-parallel-recall — the refine pass reads the full
+        # content layer, so the recall prewarm (teaser layer) only warms
+        # the document-list urls; summarize consumes what fits and
+        # fetches the rest live.
         ResultSummarizer(db_session).summarize(
             result,
             force=req.refine,
             use_full_content=req.refine,
             exclude=req_exclude,
+            context=sess.get("summary_prewarm"),
         )
     finally:
         db_session.close()

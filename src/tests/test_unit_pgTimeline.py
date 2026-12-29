@@ -645,4 +645,275 @@ class TestSearchWeightsConfigTimeline:
         assert cutoff == 0.55
 
 
+class TestAskParallelConfig:
+    """Config helpers for the ask-path latency levers (change:
+    ask-parallel-recall): shard count default 1 (= pre-change single
+    call), env overlay via the standard RISKI_SEARCH__* mechanism, clamped
+    to the owner cap of 4; RISKI_ASK_PARALLEL kill switch."""
+
+    def test_default_is_sharded(self, monkeypatch):
+        """Config ships sharded (4) — with the reasoning chat model the
+        fan-out pays (report update 2026-12-29; mistral-small class
+        deployments keep 1)."""
+        monkeypatch.delenv("RISKI_SEARCH__LISTWISE_SHARDS", raising=False)
+        from src.instanceConfig import clear_cache
+        clear_cache()
+        try:
+            assert tl._listwise_shards() == 4
+        finally:
+            clear_cache()
+
+    def test_env_override_clamped_to_cap(self, monkeypatch):
+        from src.instanceConfig import clear_cache
+        for raw, expected in (("4", 4), ("3", 3), ("99", 4), ("0", 1)):
+            monkeypatch.setenv("RISKI_SEARCH__LISTWISE_SHARDS", raw)
+            clear_cache()
+            try:
+                assert tl._listwise_shards() == expected
+            finally:
+                clear_cache()
+
+    def test_kill_switch(self, monkeypatch):
+        monkeypatch.setenv("RISKI_ASK_PARALLEL", "0")
+        assert tl._ask_parallel_enabled() is False
+        monkeypatch.setenv("RISKI_ASK_PARALLEL", "1")
+        assert tl._ask_parallel_enabled() is True
+        monkeypatch.delenv("RISKI_ASK_PARALLEL", raising=False)
+        assert tl._ask_parallel_enabled() is True
+
+
+class TestListwiseShardSlices:
+    """Contiguous fused-order shard split (change: ask-parallel-recall)."""
+
+    def test_25_over_4_shards(self):
+        slices = tl._listwise_shard_slices(25, 4)
+        assert len(slices) == 4
+        flat = [i for s in slices for i in s]
+        assert flat == list(range(25))          # contiguous, fused order
+        assert [len(s) for s in slices] == [7, 6, 6, 6]
+
+    def test_12_over_4_shards(self):
+        slices = tl._listwise_shard_slices(12, 4)
+        assert [len(s) for s in slices] == [3, 3, 3, 3]
+
+    def test_small_window_single_call(self):
+        assert tl._listwise_shard_slices(5, 4) == [list(range(5))]
+        assert tl._listwise_shard_slices(3, 4) == [[0, 1, 2]]
+
+    def test_single_shard_config(self):
+        assert tl._listwise_shard_slices(25, 1) == [list(range(25))]
+
+    def test_shards_capped(self):
+        # even a config above the cap never exceeds 4 slices
+        assert len(tl._listwise_shard_slices(32, 8)) == 4
+
+
+class TestListwiseSharded:
+    """Sharded listwise fan-out, merge and degradation (change:
+    ask-parallel-recall)."""
+
+    CANDS = [(f"F_{i:02d}", {"name": f"c{i}"}) for i in range(25)]
+    CHUNKS = {}
+
+    def _mk(self, monkeypatch, responses, calls):
+        """responses: {shard_no: {"relevant": [...]}} or a raised
+        exception per shard; every chat call is captured into *calls*
+        as (call_id, candidate line count)."""
+        import json as _json
+        import src.search.pgTimeline as mod
+
+        monkeypatch.setattr(
+            mod.remote, "get_prompt",
+            lambda pid: "sys" if pid == "rerank-listwise" else "C {candidates}")
+
+        def chat(messages, **kw):
+            content = messages[1]["content"]
+            calls.append((kw["call_id"], content.count("\n") + 1))
+            spec = responses[int(kw["call_id"].rsplit(".", 1)[1])]
+            if isinstance(spec, Exception):
+                raise spec
+            return {"content": _json.dumps(spec)}
+
+        monkeypatch.setattr(mod.remote, "chat", chat)
+        monkeypatch.setattr(mod, "_listwise_shards", lambda: 4)
+
+    def test_shard_count_and_call_ids(self, monkeypatch):
+        calls = []
+        self._mk(monkeypatch, {1: {"relevant": [1]}, 2: {"relevant": [1]},
+                               3: {"relevant": [1]}, 4: {"relevant": [1]}},
+                 calls)
+        out = tl.listwise_rerank("q", self.CANDS, self.CHUNKS,
+                                 lambda k, c: "text")
+        assert [c[0] for c in calls] == [
+            "pgTimeline.listwise_rerank.1", "pgTimeline.listwise_rerank.2",
+            "pgTimeline.listwise_rerank.3", "pgTimeline.listwise_rerank.4"]
+        # 4 shard calls issued; merged verdict covers each shard's first
+        # candidate (F_00, F_07, F_13, F_19 with [7,6,6,6] slices)
+        assert len(calls) == 4
+        for key in ("F_00", "F_07", "F_13", "F_19"):
+            assert key in out
+        assert out["F_00"] == pytest.approx(1.0)
+        assert out["F_07"] == pytest.approx(1.0)   # shard-local decay
+
+    def test_shard_prompts_number_locally(self, monkeypatch):
+        calls = []
+        self._mk(monkeypatch, {1: {"relevant": [1]}, 2: {"relevant": [1]},
+                               3: {"relevant": [1]}, 4: {"relevant": [1]}},
+                 calls)
+        tl.listwise_rerank("q", self.CANDS, self.CHUNKS,
+                           lambda k, c: "text")
+        # shard prompts carry local numbering: 7/6/6/6 candidate lines
+        assert [c[1] for c in calls] == [7, 6, 6, 6]
+
+    def test_merge_covers_all_relevant(self, monkeypatch):
+        calls = []
+        self._mk(monkeypatch, {1: {"relevant": [2]}, 2: {"relevant": []},
+                               3: {"relevant": []}, 4: {"relevant": [1]}},
+                 calls)
+        out = tl.listwise_rerank("q", self.CANDS, self.CHUNKS,
+                                 lambda k, c: "text")
+        # shard 1 local position 2's first relevant = fused F_01; the
+        # decay normalizes over the LOCAL window (7)
+        assert set(out) == {"F_01", "F_19"}
+        assert out["F_01"] == pytest.approx(1.0)
+        assert out["F_19"] == pytest.approx(1.0)  # first relevant in shard
+
+    def test_shard_failure_keeps_other_shards(self, monkeypatch):
+        calls = []
+        self._mk(monkeypatch, {1: RuntimeError("down"), 2: {"relevant": [1]},
+                               3: {"relevant": [1]}, 4: {"relevant": [1]}},
+                 calls)
+        out = tl.listwise_rerank("q", self.CANDS, self.CHUNKS,
+                                 lambda k, c: "text")
+        shard1_keys = {f"F_{i:02d}" for i in range(7)}   # slice 0..6
+        assert shard1_keys & set(out) == set()           # degraded only here
+        assert out["F_07"] == pytest.approx(1.0)
+        assert out["F_13"] == pytest.approx(1.0)
+        assert out["F_19"] == pytest.approx(1.0)
+
+    def test_total_failure_returns_empty(self, monkeypatch):
+        calls = []
+        self._mk(monkeypatch, {1: RuntimeError("x"), 2: RuntimeError("x"),
+                               3: RuntimeError("x"), 4: RuntimeError("x")},
+                 calls)
+        assert tl.listwise_rerank("q", self.CANDS, self.CHUNKS,
+                                  lambda k, c: "t") == {}
+
+    def test_kill_switch_sequential_shards(self, monkeypatch):
+        import threading
+        calls, threads = [], set()
+        self._mk(monkeypatch, {1: {"relevant": [1]}, 2: {"relevant": [1]},
+                               3: {"relevant": [1]}, 4: {"relevant": [1]}},
+                 calls)
+        import src.search.pgTimeline as mod
+        orig_chat = mod.remote.chat
+
+        def spy(messages, **kw):
+            threads.add(threading.get_ident())
+            return orig_chat(messages, **kw)
+
+        monkeypatch.setattr(mod.remote, "chat", spy)
+        monkeypatch.setenv("RISKI_ASK_PARALLEL", "0")
+        out = tl.listwise_rerank("q", self.CANDS, self.CHUNKS,
+                                 lambda k, c: "text")
+        assert len(calls) == 4
+        assert len(threads) == 1      # no fan-out: one thread
+        assert out["F_00"] == pytest.approx(1.0)
+
+    def test_single_call_config_unchanged(self, monkeypatch):
+        """shards=1 keeps the pre-change behavior: one call, call_id .1,
+        decaying over the whole window (n = window size)."""
+        import json as _json
+        import src.search.pgTimeline as mod
+        calls = []
+        monkeypatch.setattr(
+            mod.remote, "get_prompt",
+            lambda pid: "sys" if pid == "rerank-listwise" else "C {candidates}")
+        monkeypatch.setattr(mod.remote, "chat", lambda m, **kw: (
+            calls.append(kw["call_id"]) or
+            {"content": _json.dumps({"relevant": [2, 1]})}))
+        monkeypatch.setattr(mod, "_listwise_shards", lambda: 1)
+        out = tl.listwise_rerank("q", self.CANDS, self.CHUNKS,
+                                 lambda k, c: "text")
+        assert calls == ["pgTimeline.listwise_rerank.1"]
+        assert out["F_01"] == pytest.approx(1.0)
+        assert out["F_00"] == pytest.approx(1.0 - 0.5 / 25)
+
+
+class TestSummaryPrewarm:
+    """Summary-context prewarm helpers (change: ask-parallel-recall)."""
+
+    class _FakeSession:
+        def get_bind(self):
+            return object()
+
+    @staticmethod
+    def _window(n):
+        return [(f"F_{i:02d}", 1.0 - i / 100.0) for i in range(n)]
+
+    @staticmethod
+    def _match(keys):
+        return {k: {"content_chunk": 1, "name": k} for k in keys}
+
+    def test_fills_during_rerank_wait(self, monkeypatch):
+        import threading
+        started = threading.Event()
+        release = threading.Event()
+
+        def slow_entry(engine, key, ci):
+            started.set()
+            release.wait(2.0)
+            return {"text": f"t-{key}", "url": f"u-{key}"}
+
+        monkeypatch.setattr(tl, "_prewarm_entry", slow_entry)
+        futs = tl._submit_summary_prewarm(
+            self._FakeSession(), self._window(10),
+            self._match(set()), 10)
+        assert len(futs) == 10
+        # a fetch runs while the (mocked) rerank still blocks
+        assert started.wait(1.0)
+        release.set()
+        store = tl._collect_summary_prewarm(futs)
+        assert store is not None
+        assert set(store) == {f"F_{i:02d}" for i in range(10)}
+        assert store["F_00"] == {"text": "t-F_00", "url": "u-F_00"}
+
+    def test_margin_covers_gate_reshuffle(self, monkeypatch):
+        seen = []
+
+        def entry(engine, key, ci):
+            seen.append(key)
+            return {"text": "t", "url": "u"}
+
+        monkeypatch.setattr(tl, "_prewarm_entry", entry)
+        futs = tl._submit_summary_prewarm(
+            self._FakeSession(), self._window(20),
+            self._match(set()), 10)
+        tl._collect_summary_prewarm(futs)
+        assert len(seen) == 15    # top_k 10 + margin 5
+
+    def test_kill_switch_no_cache(self, monkeypatch):
+        monkeypatch.setenv("RISKI_ASK_PARALLEL", "0")
+        futs = tl._submit_summary_prewarm(
+            self._FakeSession(), self._window(10),
+            self._match({"F_00"}), 10)
+        assert futs == []
+        assert tl._collect_summary_prewarm(futs) is None
+
+    def test_entry_failure_degrades_per_key(self, monkeypatch):
+        def flaky(engine, key, ci):
+            if key == "F_01":
+                raise RuntimeError("db hiccup")
+            return {"text": "t", "url": "u"}
+
+        monkeypatch.setattr(tl, "_prewarm_entry", flaky)
+        futs = tl._submit_summary_prewarm(
+            self._FakeSession(), self._window(12),
+            self._match(set()), 10)
+        store = tl._collect_summary_prewarm(futs)
+        assert "F_01" not in store
+        assert len(store) == 11   # 12 window keys, 1 failing fetch
+        assert "F_02" in store    # the rest still cached
+
+
 pytestmark = pytest.mark.unit

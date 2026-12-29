@@ -170,3 +170,138 @@ class TestCompositionParity:
         assert result["stats"]["total_events"] == len(
             [e for g in result["timeline"] for e in g["events"]])
         assert "message" not in result
+
+
+class TestSummaryPrewarmHandoff:
+    """/ask → /summarize prewarm handoff (change: ask-parallel-recall):
+    the private result key moves into the session store, the client
+    payload never carries it, and the summarizer consumes it as context."""
+
+    def test_take_prewarm_pops_key(self):
+        from src.search import apiServer as api
+        result = {"_summary_prewarm": {"F_1": {"text": "t", "url": "u"}}}
+        prewarm = api._take_prewarm(result)
+        assert prewarm == {"F_1": {"text": "t", "url": "u"}}
+        assert "_summary_prewarm" not in result
+        assert api._take_prewarm({}) is None
+
+    def test_run_summarizer_consumes_and_pops(self, monkeypatch):
+        from src.search import apiServer as api
+        import src.search.pgResultSummarizer as pc
+
+        captured = {}
+
+        def fake_summarize(self, result, context=None):
+            captured["context"] = context
+
+        monkeypatch.setattr(pc.ResultSummarizer, "summarize", fake_summarize)
+        result = {"top_files": [], "_summary_prewarm": {"F": {"text": "t"}}}
+        api._run_summarizer(None, result)
+        assert captured["context"] == {"F": {"text": "t"}}
+        assert "_summary_prewarm" not in result
+
+    def test_summarize_endpoint_uses_session_prewarm(self, monkeypatch):
+        from fastapi.testclient import TestClient
+        from src.search import apiServer as api
+        import src.search.pgResultSummarizer as pc
+
+        captured = {}
+
+        def fake_summarize(self, result, force=False, use_full_content=False,
+                           exclude=None, context=None):
+            captured["context"] = context
+            result["summary"] = "Stub-Zusammenfassung."
+
+        monkeypatch.setattr(pc.ResultSummarizer, "summarize", fake_summarize)
+        monkeypatch.setattr(api, "get_db_session", lambda: type("S", (), {"close": lambda self: None})())
+        monkeypatch.setattr(tl, "block_expand_top_files", lambda *a, **k: None)
+
+        seeded = {"100": {"text": "t", "url": "u"}}
+        api._sessions["S1"] = {
+            "query": "q",
+            "filters": [],
+            "stage1": {"query": "q", "top_files": []},
+            "timeline": None, "graph": None,
+            "result": {"query": "q",
+                       "top_files": [{"oparlKey": "100", "name": "f",
+                                      "sid": 1, "fileName": "f.pdf"}]},
+            "summary_prewarm": seeded,
+            "stage_lock": None,
+        }
+        try:
+            client = TestClient(api.app)
+            r = client.post("/summarize", json={"session_id": "S1"})
+        finally:
+            api._sessions.pop("S1", None)
+        assert r.status_code == 200
+        body = r.json()
+        assert captured["context"] == seeded
+        assert body["summary"] == "Stub-Zusammenfassung."
+        assert "_summary_prewarm" not in body
+
+    def test_summarize_endpoint_without_prewarm_falls_back(self, monkeypatch):
+        from fastapi.testclient import TestClient
+        from src.search import apiServer as api
+        import src.search.pgResultSummarizer as pc
+
+        captured = {}
+
+        def fake_summarize(self, result, force=False, use_full_content=False,
+                           exclude=None, context=None):
+            captured["context"] = context
+            result["summary"] = "Stub-Zusammenfassung."
+
+        monkeypatch.setattr(pc.ResultSummarizer, "summarize", fake_summarize)
+        monkeypatch.setattr(api, "get_db_session", lambda: type("S", (), {"close": lambda self: None})())
+        monkeypatch.setattr(tl, "block_expand_top_files", lambda *a, **k: None)
+
+        api._sessions["S2"] = {
+            "query": "q", "filters": [],
+            "stage1": {"query": "q", "top_files": []},
+            "timeline": None, "graph": None,
+            "result": {"query": "q",
+                       "top_files": [{"oparlKey": "100", "name": "f",
+                                      "sid": 1, "fileName": "f.pdf"}]},
+            "stage_lock": None,
+        }
+        try:
+            client = TestClient(api.app)
+            r = client.post("/summarize", json={"session_id": "S2"})
+        finally:
+            api._sessions.pop("S2", None)
+        assert r.status_code == 200
+        assert captured["context"] is None
+
+
+class TestStagedPrewarmPayloadParity:
+    """search_and_summarize consumes the private prewarm key internally
+    without leaking it into the returned payload (change:
+    ask-parallel-recall, task 3.4)."""
+
+    def test_monolith_consumes_prewarm_no_leak(self, monkeypatch):
+        import json as _json
+        import src.search.pgResultSummarizer as pc
+
+        captured = {}
+
+        def fake_stage(session, query, **kw):
+            return {"query": query,
+                    "top_files": [{"oparlKey": "100", "name": "f",
+                                   "sid": 1, "fileName": "f.pdf",
+                                   "downloadurl": None, "oparlId": None,
+                                   "date": None, "distance": None,
+                                   "match": {}}],
+                    "matched_entities": [], "facets": {},
+                    "applied_filters": [],
+                    "_summary_prewarm": {"100": {"text": "t", "url": "u"}}}
+
+        def fake_summarize(self, result, context=None):
+            captured["context"] = context
+            result["summary"] = "S."
+
+        monkeypatch.setattr(tl, "search_and_build_timeline", fake_stage)
+        monkeypatch.setattr(pc.ResultSummarizer, "summarize", fake_summarize)
+        out = tl.search_and_summarize(object(), "q", summarize=True)
+        assert captured["context"] == {"100": {"text": "t", "url": "u"}}
+        assert "_summary_prewarm" not in out
+        assert _json.dumps(out) and True

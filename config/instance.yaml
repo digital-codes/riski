@@ -79,6 +79,19 @@ search:
   rerank_max_candidates: 60       # rerank window before the top_k cut (chat mode: lower this)
   listwise_rerank: true           # listwise chat rerank (only when no cross-encoder reranker)
   listwise_window: 50             # fused-first candidates shown to the model (one call)
+  # change: ask-parallel-recall — shard fan-out for the listwise stage:
+  # 4 = up to four contiguous fused-order shard calls run concurrently
+  # (owner cap, never exceeded); 1 = one call over the whole window (the
+  # pre-change behaviour). M O D E L - D E P E N D E N T: chat models
+  # with reasoning (mistral-5*) reason over every candidate, so per-call
+  # cost scales with prompt size and sharding pays (measured 2026-12-29:
+  # 2.4/5.2 s sharded vs 4.8/6.0 s single-call); keep 1 for non-reasoning
+  # models (mistral-small class: sharding measured +0.4 s to +2.5 s
+  # WORSE there). Windows <= 5 candidates always stay single-call. Kill
+  # switches: RISKI_SEARCH__LISTWISE_SHARDS (env override) and
+  # RISKI_ASK_PARALLEL=0 (disables the ask-path pool entirely — shards
+  # AND the summary-context prewarm run without the pool).
+  listwise_shards: 4
 
 pii:
   # Storage-level PII masking (change: mask-pii-text). The mirrors

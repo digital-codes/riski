@@ -642,7 +642,8 @@ class ResultSummarizer:
         return blocks
 
     def summarize(self, result: dict, force: bool = False,
-                  use_full_content: bool = False, exclude: set | None = None) -> dict:
+                  use_full_content: bool = False, exclude: set | None = None,
+                  context: dict | None = None) -> dict:
         """Populate ``result["summary"]`` in place; returns the result.
 
         Skips when: no top files, summary already present (unless
@@ -653,6 +654,14 @@ class ResultSummarizer:
         content over the teaser layer and names the layer in the prompt.
         ``exclude`` (oparlKeys) removes files from the working copy — the
         original ``top_files`` stay untouched in the session result.
+
+        ``context`` (change: ask-parallel-recall — summary context
+        prewarm): optional ``{oparlKey: {"text", "url"}}`` entries the
+        recall stage already fetched for ``full=False`` (teaser layer).
+        Consumed for the automatic pass and the document-list urls;
+        refinement passes (``use_full_content``) and missing keys fall
+        back to the live fetches — the assembled prompt and every output
+        field stay identical with and without prewarm.
         """
         self.full_content_chars = self.content_chars * _FULL_CONTENT_FACTOR
         # PII scrubbing state (change: summary-pii-guard): consistent
@@ -730,8 +739,17 @@ class ResultSummarizer:
             ci = match.get("content_chunk")
             if ci is None:
                 ci = match.get("phrase_chunk")
-            text_, _url = self._file_text(file["oparlKey"], full=use_full_content,
-                                          chunk_index=ci)
+            # change: ask-parallel-recall — prewarm consumption (teaser
+            # layer only): the entry was fetched with the same
+            # chunk_index during recall; missing keys go to the live
+            # fetch. full-content runs bypass the prewarm text.
+            prewarm = None if use_full_content else (context or {}).get(
+                file["oparlKey"])
+            if prewarm is not None and "text" in prewarm:
+                text_, _url = prewarm.get("text"), prewarm.get("url")
+            else:
+                text_, _url = self._file_text(file["oparlKey"], full=use_full_content,
+                                              chunk_index=ci)
             f_date = file.get("date")
             f_date_str = ""
             if f_date:
@@ -870,7 +888,9 @@ class ResultSummarizer:
             result["summary"] = header + summary + footer
             result["summary_refused"] = refused
             # structured per-file metadata for the interactive frontend
-            result["summary_files"] = self._summary_files(result.get("top_files") or [], refused, final_excluded, full_index, ground_entries)
+            result["summary_files"] = self._summary_files(
+                result.get("top_files") or [], refused, final_excluded,
+                full_index, ground_entries, context=context)
             log.debug("Summary (query-guided, %s): %s", layer, result["summary"])
             if result["summary_refused"]:
                 log.debug("Refused documents: %s", [r["name"] for r in result["summary_refused"]])
@@ -890,11 +910,16 @@ class ResultSummarizer:
 
     def _summary_files(self, top_files: list[dict], refused: list[dict],
                        excluded: set, full_index: dict,
-                       ground_entries: dict | None = None) -> list[dict]:
+                       ground_entries: dict | None = None,
+                       context: dict | None = None) -> list[dict]:
         """Structured per-file metadata for the frontend (name, download
         URL, refused/excluded flags). ``excluded`` is the authoritative
         set state — the frontend renders the verdict from it. Download
         URLs may be missing when the DB row is absent.
+
+        change: ask-parallel-recall — ``context`` (summary context
+        prewarm) supplies the downloadurl without a second fetch; keys
+        absent from the prewarm fetch live.
 
         change: kg-grounding-priority (D4) — files with selected
         response-stage facts carry ``grounding`` {pair_id, fields}
@@ -903,7 +928,11 @@ class ResultSummarizer:
         ground_entries = ground_entries or {}
         files = []
         for f in top_files:
-            _, download_url = self._file_text(f["oparlKey"])
+            prewarm = (context or {}).get(f["oparlKey"])
+            if prewarm is not None and "url" in prewarm:
+                download_url = prewarm.get("url")
+            else:
+                _, download_url = self._file_text(f["oparlKey"])
             entry = {
                 "oparlKey": f["oparlKey"],
                 "index": full_index.get(f["oparlKey"]),

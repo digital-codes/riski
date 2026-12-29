@@ -280,6 +280,10 @@ class TestCoerceTemperature:
     def test_chat_payload_coerces_string_temperature(self, monkeypatch):
         import src.remote as remote
 
+        # hermetic: pin a NON-reasoning chat config (the private.py config
+        # must not decide whether temperature lands in the payload)
+        monkeypatch.setattr(remote, "CHAT_BASE_URL", "https://api.example.com/v1")
+        monkeypatch.setattr(remote, "CHAT_MODEL", "chat-small")
         captured = {}
         monkeypatch.setattr(remote, "_post", lambda path, payload: captured.update(payload=payload) or remote._DUMMY_CHAT_RESPONSE)
         remote.chat([{"role": "user", "content": "x"}], temperature="0.4")
@@ -341,6 +345,9 @@ class TestChatCompat:
     def test_temperature_never_string_in_payload(self, monkeypatch):
         import src.remote as remote
 
+        # hermetic: non-reasoning chat config (private.py must not decide)
+        monkeypatch.setattr(remote, "CHAT_BASE_URL", "https://api.example.com/v1")
+        monkeypatch.setattr(remote, "CHAT_MODEL", "chat-small")
         captured = {}
         monkeypatch.setattr(remote, "_post", lambda path, payload: captured.update(p=payload) or remote._DUMMY_CHAT_RESPONSE)
         remote.chat([{"role": "user", "content": "x"}], temperature="0.3")
@@ -560,7 +567,11 @@ class TestMistralReasoningPrecautions:
         assert out["content"] == "hello"
 
     def test_3051_retry_is_bounded(self, monkeypatch):
+        # a NON-reasoning mistral id carries temperature (the refusal is
+        # what the bounded retry handles); private.py's live model must
+        # not change what this test exercises
         monkeypatch.setattr(remote, "CHAT_BASE_URL", self.MISTRAL_URL)
+        monkeypatch.setattr(remote, "CHAT_MODEL", "mistral-small-2603")
         monkeypatch.setattr(remote, "REASONING_EFFORT", "")
         calls = {"n": 0}
 

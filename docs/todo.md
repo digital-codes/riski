@@ -6,6 +6,36 @@
 > archiving (strike items or update their state). Newest evidence/commands
 > per item; keep entries thorough enough to resume cold.
 
+## 19. interactive `/ask` latency: change `ask-parallel-recall` — DONE
+##      2026-12-29 (archived; probe → model-dependent verdict)
+
+- **Evidence**: change implemented (12/12 tasks; unit suite 826 passed /
+  1 skipped, incl. 3 hermeticity fixes to `test_unit_remote.py` — the
+  operator's private.py mistral-5 config made temperature tests
+  environment-dependent). Probe history in
+  `docs/llm-latency-report.md` (baseline + re-measure + update sections):
+  (a) 13:59 A/B on mistral-small — sharding regressed (+0.4..+2.5 s),
+  prewarm-addressable gap ~0.4 s, production rerank→summary gap is
+  frontend-dispatch time; (b) 15:05–15:11 probes after the chat model
+  switch to `mistral-5-0-nano` (reasoning) — reasoning scales with
+  candidate count (shard pt 193…1388 → ct 121…525; single call ct
+  1381–1522), sharded wall 2.36 / 5.20 s vs 4.75 / 5.99 s single-call.
+- **Shipped state**: `search.listwise_shards: 4` (model-dependent
+  default; 1 for non-reasoning chat models — documented in the yaml
+  comment, `instanceConfig.DEFAULTS` parity, README, spec delta);
+  summary-context prewarm on (behavior-neutral, kill-switchable);
+  kill switches `RISKI_SEARCH__LISTWISE_SHARDS` /
+  `RISKI_ASK_PARALLEL=0`. Spec deltas synced to
+  `openspec/specs/semantic-search/` + `openspec/specs/staged-results/`;
+  docs/sync crosscheck green (README/search-weights/llm-latency-report,
+  module docstrings).
+- **Learning for /ask latency work**: the prewarm cannot move the
+  production rerank→summary latency (frontend dispatch dominates);
+  remaining /ask latency levers are endpoint-side (model/effort) or
+  frontend-side. Tail risk: a single shard can reasoning-spiral and set
+  the wall (1365 ct observed); candidate cap `REASONING_EFFORT=low`
+  (todo §17).
+
 ## 1. kgModelSelect nemotron leg on live riski pairs — DONE 2026-12-03
 
 - **Evidence**: `results/kg_model_selection.md` — nemotron leg on 6
