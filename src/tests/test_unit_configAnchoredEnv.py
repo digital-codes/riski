@@ -95,7 +95,8 @@ class TestFlagSettingResolution:
                            ("update", "gate_verify_fraction_crawl")]
 
     def test_repos_yaml_mirrors_defaults(self):
-        shipped = yaml.safe_load(open("config/instance.yaml", encoding="utf-8"))
+        shipped = yaml.safe_load(open("config/instance.yaml.template",
+                                      encoding="utf-8"))
         for section_name in ("remote", "telemetry", "update", "stories"):
             assert shipped.get(section_name) == ic.DEFAULTS[section_name], section_name
 

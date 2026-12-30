@@ -71,3 +71,26 @@
 
 - After 3.x: update `docs/todo.md`, then archive per OpenSpec
   discipline (docs crosscheck reported in the archive summary).
+
+## Amendment tasks (2026-12-30, post-archival — all done)
+
+- [x] 4.1 Enrichment phase dirs derive from the merged `paths` section
+  (`src/riskiUpdate.py` data-dir block; same fix in
+  `src/update/pgIngestGate.py::_md_dir` and `src/update/oparlUpdate.py`
+  hash-drift md unlink). Evidence: preflight suite includes
+  `test_phase_dirs_follow_instance_config_paths` (25 passed); live
+  `--check` prints all dirs from the LF-instance yaml with no
+  `RISKI_DATA_DIR` exported.
+- [x] 4.2 Template split: tracked `config/instance.yaml` →
+  `config/instance.yaml.template` (parity = DEFAULTS), live file
+  git-ignored. Evidence: `git status` clean for the live config; guard
+  `test_live_config_file_is_not_tracked`; two shipped-file tests and
+  `configAnchoredEnv::test_repos_yaml_mirrors_defaults` retargeted to
+  the template (suite: 105 related tests green).
+- [x] 4.3 Docs/docstrings synced: instanceConfig module docstring,
+  README (config table, data-root bullet, second-deployment paragraph),
+  `docs/config-migration-2026-12-29.md`. Deployment procedure: copy the
+  template, re-apply pins (recorded in `docs/todo.md` §22).
+- [x] 4.4 Main spec `openspec/specs/instance-config/spec.md` synced with
+  the amended scenarios (one data-dir contract + deployment-local live
+  file).

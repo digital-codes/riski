@@ -72,8 +72,19 @@ def sha256_file(path: str | os.PathLike) -> str:
 # DDL: additive columns + classification/completeness view
 # ----------------------------------------------------------------------
 
-def ensure_columns(engine=None) -> None:
-    """Create the additive File columns if absent (idempotent)."""
+def ensure_columns(engine=None, lock_timeout: str = "10s") -> None:
+    """Create the additive File columns if absent (idempotent).
+
+    Two hardening measures after the 2026-12-30 preflight hang (todo §21):
+    (a) column presence is checked upfront and the ALTER is skipped
+    entirely in the steady state — ``ADD COLUMN IF NOT EXISTS`` still
+    queue-waits on ACCESS EXCLUSIVE once per call, which blocked the
+    preflight behind any long-lived reader of ``"File"`` (an
+    idle-in-transaction search session held it for >1 day);
+    (b) the DDL transaction sets ``lock_timeout`` so real contention
+    fails fast with a named error instead of hanging the caller
+    (preflight reports `database unreachable`-style problems then).
+    """
     engine = engine or get_engine()
     with engine.begin() as conn:
         dialect = conn.dialect.name
@@ -81,10 +92,15 @@ def ensure_columns(engine=None) -> None:
             # sqlite ALTER TABLE has no IF NOT EXISTS — resolve presence upfront
             have = {r[1] for r in conn.execute(
                 text('PRAGMA table_info("File")'))}
+        else:
+            have = {r[0] for r in conn.execute(text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'File'"))}
+            conn.execute(text(f"SET LOCAL lock_timeout = '{lock_timeout}'"))
         for name, typ in DDL_COLUMNS:
+            if name in have:
+                continue
             if dialect == "sqlite":
-                if name in have:
-                    continue
                 conn.execute(text(f'ALTER TABLE "File" ADD COLUMN {name} {typ}'))
             else:
                 conn.execute(text(
@@ -192,6 +208,12 @@ def ensure_view(engine=None) -> None:
     uses ``CREATE OR REPLACE VIEW``; sqlite (tests) drops first."""
     engine = engine or get_engine()
     with engine.begin() as conn:
+        # fail fast on lock contention instead of hanging the caller
+        # (todo §21: DROP/CREATE below needs locks reachable through the
+        # dependency check — a queued ACCESS EXCLUSIVE request behind a
+        # stale reader would otherwise block it forever)
+        if conn.dialect.name != "sqlite":
+            conn.execute(text("SET LOCAL lock_timeout = '10s'"))
         # the view is dependency-free; dropping first also survives column
         # renames between revisions (CREATE OR REPLACE cannot rename)
         conn.execute(text(f'DROP VIEW IF EXISTS "{VIEW_NAME}"'))
@@ -288,9 +310,13 @@ def _pdf_dir() -> str:
 
 
 def _md_dir():
-    # same env contract as riskiUpdate (RISKI_DATA_DIR); no import cycle
-    data_dir = os.getenv("RISKI_DATA_DIR", "/mnt_ai/data/odd26/ris")
-    return Path(data_dir) / "ko_extracted"
+    # same precedence as riskiUpdate's MD_DIR: instance config paths
+    # section (config file > RISKI_DATA_DIR-derived > defaults, plus
+    # RISKI_PATHS__EXTRACTED_DIR); no import cycle (instanceConfig is
+    # standalone)
+    from src.instanceConfig import section
+
+    return Path(section("paths")["extracted_dir"])
 
 
 def _pdf_path_for(url: str, pdf_dir: str) -> str:

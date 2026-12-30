@@ -27,12 +27,34 @@ in the config defaults per "Config-anchored environment defaults".
 - **WHEN** no instance config file exists and no overrides are set
 - **THEN** the pipeline behaves exactly as the current Karlsruhe deployment
 
+#### Scenario: One data-directory contract for crawler and enrichment
+- **WHEN** an instance config file pins the `paths` section (e.g.
+  `/mnt_cloud` trees) and NO `RISKI_DATA_DIR` is exported
+- **THEN** the orchestrator's enrichment phase directories (
+  `ko_pdf`/`ko_extracted`/`ko_sums` consumers) resolve from the SAME
+  merged `paths` section as the crawler — not from a bare env-or-
+  hardcoded fallback — and the preflight's `--check` claps all phases
+  onto the configured tree (amendment 2026-12-30: the OCR/sums dirs used
+  to skip the config file layer and quarantined such deployments on the
+  `/mnt_ai` Karlsruhe default)
+
+#### Scenario: Live config file is deployment-local
+- **WHEN** the repository is cloned fresh
+- **THEN** only `config/instance.yaml.template` ships (parity-guarded to
+  `DEFAULTS`), the live `config/instance.yaml` is git-ignored, and a
+  deployment starts from pure `DEFAULTS` until it copies the template
+  and pins its values (amendment 2026-12-30; enforced by
+  `test_live_config_file_is_not_tracked`)
+
 ## ADDED Requirements
 
 ### Requirement: Config-anchored environment defaults
 Every environment-controlled knob with a default value SHALL have that
 default anchored in the code-side `DEFAULTS` mapping of
-`src/instanceConfig.py`, mirrored by the shipped `config/instance.yaml`.
+`src/instanceConfig.py`, mirrored by the shipped
+`config/instance.yaml.template` (amendment 2026-12-30: the live
+`config/instance.yaml` is deployment-local and git-ignored — the parity
+guard watches the template).
 Call sites SHALL resolve through the instanceConfig helpers — never
 through an `os.getenv` literal default in module code.
 

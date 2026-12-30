@@ -45,6 +45,16 @@ def build_url(user: str, pwd: str, host: str, name: str) -> str:
     return f"postgresql+psycopg2://{user}:{pwd}@{host}/{name}"
 
 
+# libpq connect_timeout (seconds) for every pooled engine: bounds the
+# TCP connect + auth handshake of a fresh physical connection. Without
+# it, an unreachable/blocked DB host makes the client hang in kernel
+# connect (no RST from a firewall → minutes of SYN retries), which
+# froze riskiUpdate's startup preflight after its last checkpoint
+# (`_preflight_db_problem` is the first DB touch after the dir probes).
+# This bounds ONLY the handshake — query/run time is unaffected.
+CONNECT_TIMEOUT = 30
+
+
 def _resolve_config() -> dict:
     """Resolve connection settings.
 
@@ -160,7 +170,8 @@ def get_engine(url: str | None = None, readonly: bool = False,
                     autocommit = readonly
                 if autocommit:
                     kwargs["isolation_level"] = "AUTOCOMMIT"
-                kwargs.update(pool_size=16, max_overflow=8)
+                kwargs.update(pool_size=16, max_overflow=8,
+                              connect_args={"connect_timeout": CONNECT_TIMEOUT})
             engine = create_engine(url, **kwargs)
             if url and url.startswith("postgresql"):
                 _sa_event.listen(engine, "connect",
@@ -177,7 +188,8 @@ def get_engine(url: str | None = None, readonly: bool = False,
                 kwargs["isolation_level"] = "AUTOCOMMIT"
             # pool sized for the hybrid-recall fan-out (up to 12 concurrent
             # per-signal queries per request, change: api-latency-optimization)
-            kwargs.update(pool_size=16, max_overflow=8)
+            kwargs.update(pool_size=16, max_overflow=8,
+                          connect_args={"connect_timeout": CONNECT_TIMEOUT})
         engine = create_engine(url, **kwargs)
         _engines[url] = engine
         if not readonly:

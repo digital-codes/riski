@@ -72,3 +72,34 @@ code.
 - Tests: alias resolution, precedence (env > file > DEFAULTS), shipped-yaml
   parity extension, allowlist guard; all 826 existing unit tests stay green.
 - Deployment docs: README Setup bullet + config comment blocks updated.
+
+## Amendment (2026-12-30, post-archival follow-up — amber: applied in-repo)
+
+Two contract gaps surfaced by deployment + unit evidence after archive:
+
+1. **Data-dir contract gap — enrichment dirs skipped the config file
+   layer**: `src/riskiUpdate.py` derived `PDF_DIR`/`MD_DIR`/`SUMS_DIR`
+   from the bare `RISKI_DATA_DIR`-env-or-`/mnt_ai` literal, while the
+   crawler side (`sync` json_dir, `oparlUpdate`) reads the merged
+   `paths` section. A host whose `config/instance.yaml` pins foreign
+   tree paths without exporting `RISKI_DATA_DIR` got the enrichment
+   phases on `/mnt_ai` (preflight `path contract clash` + PermissionError
+   in the ka-ris deployment output, 2026-12-30; same bug class in
+   `pgIngestGate._md_dir` and `oparlUpdate`'s hash-drift md unlink).
+   Fix: the orchestrator's phase dirs (and those two consumers) derive
+   from `section("paths")` — the same precedence chain the loader
+   implements. Regression test
+   `test_phase_dirs_follow_instance_config_paths`.
+2. **Repos must not ship the live config**: `config/instance.yaml` was
+   tracked, so instance pins showed as diff noise. Renamed (git-tracked)
+   to `config/instance.yaml.template` (parity-guarded to DEFAULTS),
+   `.gitignore` addition for the live copy, guard test
+   `test_live_config_file_is_not_tracked`, docs/docstring sync.
+   Spec scenarios added (above).
+
+Both were folded INTO this archived change (instead of a new change) per
+owner instruction 2026-12-30 — the contract they amend is exactly this
+change's instance-config delta. Related live-DB incident chain (gate-DDL
+lock hang, `connect_timeout`, `lock_timeout`) is recorded in
+`docs/todo.md` §21 and amends the `update-preflight-dirs` behavior notes
+there.

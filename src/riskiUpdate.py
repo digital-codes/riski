@@ -108,10 +108,20 @@ from src.instanceConfig import DEFAULT_DATA_DIR, section as _section
 # (pgIngestGate reads the same var directly; oparlUpdate's dirs derive
 # from the instance config, which back-derives its path defaults from
 # RISKI_DATA_DIR — see src/instanceConfig.py).
-DATA_DIR = Path(os.getenv("RISKI_DATA_DIR", DEFAULT_DATA_DIR))
-PDF_DIR = DATA_DIR / "ko_pdf"
-MD_DIR = DATA_DIR / "ko_extracted"
-SUMS_DIR = DATA_DIR / "ko_sums"
+#
+# Phase dirs derive from the instance config ``paths`` section — NOT from
+# the bare RISKI_DATA_DIR env: ``section("paths")`` already merges
+# Karlsruhe defaults < config/instance.yaml < RISKI_DATA_DIR (rewrites
+# the ko* keys) < RISKI_PATHS__* overrides, so a host whose
+# instance.yaml pins e.g. /mnt_cloud paths gets the enrichment phases on
+# the same tree as the crawler without exporting RISKI_DATA_DIR (todo §21
+# follow-up 2026-12-30: the ocr/sums dirs used to come from env-or-/
+# mnt_ai-default and quarantined foreign deployments on /mnt_ai).
+_paths = _section("paths")
+DATA_DIR = Path(os.getenv("RISKI_DATA_DIR", DEFAULT_DATA_DIR))  # report-only
+PDF_DIR = Path(_paths["pdf_dir"])
+MD_DIR = Path(_paths["extracted_dir"])
+SUMS_DIR = Path(_paths["sums_dir"])
 from src.instanceConfig import setting as _ic_setting
 SNAPSHOT_DIR = _ic_setting("update", "snapshot_dir", env="RISKI_SNAPSHOT_DIR")
 # cumulative one-line-per-run summary (change: update-summary-log)

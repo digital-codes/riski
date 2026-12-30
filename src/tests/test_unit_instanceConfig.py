@@ -53,21 +53,37 @@ class TestDefaults:
         assert section("pii")["use_pii_text"] is True
 
     def test_shipped_example_file_equals_defaults(self):
-        """config/instance.yaml documents the defaults — it must parse to
-        exactly them (parity guard against drift)."""
-        path = ic.DEFAULT_CONFIG_PATH.replace("/nonexistent/", "")  # sanity
-        with open("config/instance.yaml") as f:
+        """config/instance.yaml.template documents the defaults — it must
+        parse to exactly them (parity guard against drift). The LIVE
+        config/instance.yaml is deployment-local (git-ignored) and may
+        pin whatever the instance needs."""
+        import os
+
+        template = "config/instance.yaml.template"
+        assert os.path.exists(template)
+        with open(template) as f:
             data = yaml.safe_load(f)
         assert data == DEFAULTS
 
     def test_shipped_file_loads_identically(self, tmp_path, monkeypatch):
+        """The template as a deployment starting point: copying it to the
+        live config path yields exactly DEFAULTS."""
         import shutil
 
         target = tmp_path / "instance.yaml"
-        shutil.copy("config/instance.yaml", target)
+        shutil.copy("config/instance.yaml.template", target)
         monkeypatch.setenv("RISKI_INSTANCE_CONFIG", str(target))
         clear_cache()
         assert get_instance_config() == DEFAULTS
+
+    def test_live_config_file_is_not_tracked(self):
+        """Repos must not ship the live instance configuration — only the
+        template is tracked; config/instance.yaml is git-ignored."""
+        from pathlib import Path
+
+        assert Path("config/instance.yaml.template").is_file()
+        ignore = Path(".gitignore").read_text(encoding="utf-8")
+        assert "config/instance.yaml" in ignore
 
 
 class TestEnvOverride:
@@ -195,9 +211,9 @@ class TestDataDirContract:
         assert cfg["paths"]["json_dir"] == "/data/riski/ko"
 
     def test_data_dir_beats_config_file(self, monkeypatch, tmp_path):
-        """The deployment failure mode this change fixes: the SHIPPED
-        instance.yaml pins the Karlsruhe /mnt_ai paths — a foreign host
-        exporting only RISKI_DATA_DIR must not be quarantined back."""
+        """The deployment failure mode this change fixes: a cloned-config
+        file pinning foreign paths — a host exporting only RISKI_DATA_DIR
+        must not be quarantined back."""
         monkeypatch.setenv("RISKI_DATA_DIR", "/data/riski")
         p = tmp_path / "instance.yaml"
         p.write_text(yaml.safe_dump({"paths": {"json_dir": "/file/json"}}))

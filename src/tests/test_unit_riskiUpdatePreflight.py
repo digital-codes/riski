@@ -307,3 +307,46 @@ def test_main_check_wiring_fail(isolated, monkeypatch, capsys):
                         ["cannot initialise x — nope"])
     assert ru.main(["--check"]) == ru.EXIT_CRITICAL
     assert "cannot initialise x" in capsys.readouterr().out
+
+
+def test_phase_dirs_follow_instance_config_paths(tmp_path, monkeypatch):
+    """ Regression (todo §21 follow-up, 2026-12-30): the enrichment phase
+    dirs (PDF_DIR/MD_DIR/SUMS_DIR) must come from the instance config
+    ``paths`` section (config/instance.yaml), not from the bare
+    RISKI_DATA_DIR-env-or-/mnt_ai-default — a host with pinned /mnt_cloud
+    paths must not need RISKI_DATA_DIR exported to keep crawler and
+    enrichment on the same tree."""
+    import importlib
+    import os as _os
+    import yaml
+    import src.instanceConfig as ic
+
+    cfg = tmp_path / "instance.yaml"
+    pinned = {
+        "pdf_dir": str(tmp_path / "pinned" / "ko_pdf"),
+        "extracted_dir": str(tmp_path / "pinned" / "ko_extracted"),
+        "sums_dir": str(tmp_path / "pinned" / "ko_sums"),
+    }
+    cfg.write_text(yaml.safe_dump({"paths": pinned}), encoding="utf-8")
+    monkeypatch.setenv("RISKI_INSTANCE_CONFIG", str(cfg))
+    # hermetic: only RISKI_INSTANCE_CONFIG may steer paths here
+    for key in list(_os.environ):
+        if key.startswith("RISKI_") and key != "RISKI_INSTANCE_CONFIG":
+            monkeypatch.delenv(key, raising=False)
+    ic.clear_cache()
+    try:
+        mod = importlib.reload(ru)
+        assert mod.PDF_DIR == __import__("pathlib").Path(pinned["pdf_dir"])
+        assert mod.MD_DIR == __import__("pathlib").Path(
+            pinned["extracted_dir"])
+        assert mod.SUMS_DIR == __import__("pathlib").Path(pinned["sums_dir"])
+        # the crawler side (json_dir, untouched by RISKI_DATA_DIR) still
+        # resolves from the same section
+        assert mod._section("paths")["pdf_dir"] == pinned["pdf_dir"]
+    finally:
+        monkeypatch.undo()
+        for key in list(_os.environ):
+            if key.startswith("RISKI_") and key != "RISKI_INSTANCE_CONFIG":
+                _os.environ.pop(key, None)
+        ic.clear_cache()
+        importlib.reload(ru)

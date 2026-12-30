@@ -681,10 +681,11 @@ def crawl_oparl(root_url: str, start_from: str, recorder=None,
                             # reprocesses through the idempotent stages
                             record_ingest(gate_row["oparl_key"], digest)
                             gate_stats["hash_changed"] += 1
-                            md_dir = (Path(os.getenv(
-                                "RISKI_DATA_DIR",
-                                "/mnt_ai/data/odd26/ris")) / "ko_extracted")
-                            (md_dir / (Path(current_url).stem + ".md")).unlink(
+                            # same precedence as the MD_DIR consumers
+                            from src.instanceConfig import section
+                            md_path = Path(
+                                section("paths")["extracted_dir"])
+                            (md_path / (Path(current_url).stem + ".md")).unlink(
                                 missing_ok=True)
                 continue
 

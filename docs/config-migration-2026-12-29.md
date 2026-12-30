@@ -1,11 +1,11 @@
-# Config migration — env-knob defaults anchored in config/instance.yaml
+# Config migration — env-knob defaults anchored in config/instance.yaml.template
 
 Date: 2026-12-29
 Change: `openspec/changes/config-anchored-env-defaults/`
 
 Rule (39 keys: 7 search, 8 remote, 2 telemetry, 17 update, 5 stories): environment-controlled knobs no longer carry verbatim literal
 defaults at call sites. Each default lives in
-`src/instanceConfig.py::DEFAULTS` (mirrored by `config/instance.yaml`)
+`src/instanceConfig.py::DEFAULTS` (mirrored by `config/instance.yaml.template`)
 and resolves via `flag()` / `setting()` with the precedence
 env variable > config file > DEFAULTS anchor. Legacy env names are
 declared in `ALIASES` (same section, key); `config_key_for_env()`

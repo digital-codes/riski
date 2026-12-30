@@ -397,3 +397,7 @@ README.pdf
 
 # operator story outputs (kgTopicStory)
 /stories/
+
+# instance configuration is deployment-local (tracked artifact is
+# config/instance.yaml.template — copy it to config/instance.yaml)
+config/instance.yaml

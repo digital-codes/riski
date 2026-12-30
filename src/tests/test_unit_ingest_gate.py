@@ -319,6 +319,32 @@ def test_ensure_gate_ddl_reports_broken_target():
     assert "pgIngestGate ensure" in err
 
 
+def test_ensure_columns_steady_state_adds_no_column():
+    """Regression (todo §21, 2026-12-30): on an already-provisioned File
+    table no ALTER runs at all — ``ADD COLUMN IF NOT EXISTS`` would still
+    queue-wait on ACCESS EXCLUSIVE once per call and hang the preflight
+    behind a long-lived reader of "File" (observed: idle-in-transaction
+    search session >1 day). Asserted on the CREATE TABLE→ensure flow: a
+    second ensure_columns call issues no ALTER statement."""
+    eng = _deployment_state_engine()  # checksum columns already present
+    executed = []
+
+    from sqlalchemy import event as sa_event
+
+    @sa_event.listens_for(eng, "before_execute")
+    def _record(conn, clauseelement, multiparams, params, execution_options):
+        sql = str(clauseelement)
+        if sql.lstrip().upper().startswith("ALTER"):
+            executed.append(sql)
+
+    g.ensure_columns(eng)
+    assert executed == []
+    # and the schema is unchanged/usable afterwards
+    cols = {r[1] for r in eng.connect().execute(
+        text('PRAGMA table_info("File")'))}
+    assert {"checksum", "checksum_algorithm", "ingested_at"} <= cols
+
+
 def test_being_rismdl_synced_names():
     import sys
 

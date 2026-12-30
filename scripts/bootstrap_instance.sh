@@ -5,7 +5,9 @@
 # Reads the instance configuration (RISKI_INSTANCE_CONFIG, default
 # config/instance.yaml) plus the database settings from the environment
 # (DB_NAME/DB_USER/DB_PWD/DB_HOST or POSTGRES_URL — env always wins over
-# src/private.py). Every step is idempotent; re-running continues where
+# src/private.py). On a NEW deployment copy the tracked template first:
+#   cp config/instance.yaml.template config/instance.yaml
+# Every step is idempotent; re-running continues where
 # the last run stopped.
 #
 # NOTE: a second instance MUST use its own database name and its own

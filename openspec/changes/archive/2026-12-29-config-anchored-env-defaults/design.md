@@ -125,6 +125,21 @@ allowlist guard LAST (it must pass only when all call sites migrated).
 4. Rollback = revert commit (no config/env migration on hosts needed;
    old envs keep working throughout).
 
+## Amendment design notes (2026-12-30)
+
+- Why no text literals for the phase dirs in riskiUpdate: the loader
+  (`_build_config`) already encodes the full precedence chain; deriving
+  the orchestrator dirs from `section("paths")` reuses one chain instead
+  of maintaining a second one. `DATA_DIR` stays as a report-only env
+  mirror (the contract message mentions it).
+- Why the template split keeps `DEFAULT_CONFIG_PATH = config/instance.yaml`:
+  resolution semantics unchanged — only what git tracks changes. A
+  missing live file resolves pure DEFAULTS (loader handles it today).
+- Alternatives rejected: (a) new follow-up change — rejected per owner
+  instruction ("amend the archived change"); (b) making
+  `DEFAULT_CONFIG_PATH` fall back to the template — wrong, a template
+  must never be loaded as runtime config.
+
 ## Open Questions
 
 (None — scope fixed by the owner rule; knob inventory validated by grep.)

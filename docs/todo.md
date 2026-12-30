@@ -105,6 +105,123 @@
   tagging confidences vs metis baseline), cost per 1k calls, latency;
   documented decision in `docs/` + config switch in `private.py`.
 
+## 21. riskiUpdate `--check` hang after last preflight line — fix
+##      landed in-repo 2026-12-30 (operator: pull on deployment host +
+##      confirm DB host config there)
+
+- **Symptom**: on the ka-ris deployment host, `python3 src/riskiUpdate.py
+  --check` printed all `[preflight] ok:` dir lines (last: `kg verify
+  results dir`) then hung silently. Dev box unaffected.
+- **Root cause**: NOT the DB connect. After the dir probes the
+  preflight provisions the ingest-gate DDL (`_preflight_gate_problems`
+  → `pgIngestGate.ensure_gate_ddl`); `ensure_columns` ran
+  `ALTER TABLE "File" ADD COLUMN IF NOT EXISTS …` on EVERY call, and IF
+  NOT EXISTS still queues an ACCESS EXCLUSIVE lock each time — it
+  blocked behind a leaked **idle-in-transaction** reader of `"File"`
+  (search-path `File_chunks` query, xact open >1 day). Worse, once an
+  ACCESS EXCLUSIVE request is queued, every later share-lock grab on
+  `"File"` blocks too (the queued AEL poisons the whole relation), so
+  `ensure_view` hung the same way; hung preflight processes left MORE
+  queued AEL backends behind. Dev box showed the identical hang on
+  2026-12-30 (reproduced, traced via faulthandler).
+- **Fixes in-repo**:
+  - `src/update/pgIngestGate.py` `ensure_columns`: column presence is
+    checked first (information_schema / pragma) — in the steady state
+    no ALTER runs at all; and the DDL transaction
+    `SET LOCAL lock_timeout = '10s'` so real contention fails fast with
+    a named error instead of hanging. Same lock_timeout guard added to
+    `ensure_view`.
+  - `src/db/__init__.py`: also added `CONNECT_TIMEOUT = 30`
+    (`connect_args`) to both `get_engine` branches — bounds the
+    handshake of an unreachable DB host (deployment-specific).
+  - Regression test `test_ensure_columns_steady_state_adds_no_column`
+    (gate suite 13 passed; the rismdl-synced-names test failure is
+    pre-existing env gap, fails on stashed HEAD too).
+- **Ops unblock applied on the dev DB 2026-12-30**: terminated the
+  stale idle-in-transaction backend (pid 920122) and the 5 zombie
+  queued-AEL preflight backends via
+  `db.get_engine(access_level=999, autocommit=True)` +
+  `pg_terminate_backend` on `pg_locks` rows for `"File"`. `--check`
+  completes in seconds afterwards (exit code then reflects the bare
+  shell's missing env exports, as designed).
+- **Operator actions on the deployment host**: (1) pull this revision;
+  rerun `--check` — it must either pass or fail WITH a message, never
+  hang. (2) If it fails with the lock timeout, find/kill the stale
+  _idle in transaction_ session holding `"File"`:
+  ```sql
+  SELECT l.pid, a.state, now()-a.xact_start, a.query
+  FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid
+  WHERE l.relation='"File"'::regclass ORDER BY l.granted;
+  SELECT pg_terminate_backend(<pid>);  -- stale xact, not an active job
+  ```
+  (3) prevent recurrence server-side:
+  `ALTER SYSTEM SET idle_in_transaction_session_timeout = '60min';`
+  (4) verify the DB host config (`DB_HOST`/`POSTGRES_URL` env or
+  `src/private.py` — NOT `config/instance.yaml`, which only carries
+  paths) is reachable, else the new 30 s connect timeout at least
+  reports the problem instead of hanging.
+- **Follow-up 2026-12-30 (ocr/sums dir derivation)**: `riskiUpdate` took
+  PDF_DIR/MD_DIR/SUMS_DIR from the bare `RISKI_DATA_DIR`-env-or-
+  `/mnt_ai`-default and skipped the instance.yaml layer — a host whose
+  `config/instance.yaml` pins `/mnt_cloud` paths got the enrichment
+  phases on `/mnt_ai` unless RISKI_DATA_DIR was exported (the preflight
+  "path contract clash" the host showed). Fixed: the dirs now derive
+  from `section("paths")` (precedence: `RISKI_PATHS__*` >
+  `RISKI_DATA_DIR` > config file > defaults) — same source as the
+  crawler's json_dir; the clash check stays as a regression guard. Same
+  bug class fixed in `pgIngestGate._md_dir` and
+  `oparlUpdate`'s hash-drift md unlink. Regression test
+  `test_phase_dirs_follow_instance_config_paths` (preflight suite 25
+  passed). NOTE: `test_unit_instanceConfig.TestDefaults`
+  (shipped-file-equals-DEFAULTS, 2 cases) failed on the old working
+  copy — RESOLVED by the template split below; the local pins live in
+  the now git-ignored `config/instance.yaml`.
+
+## 22. repos must not ship instance.yaml — template split — NEW
+##      2026-12-30 (operator: pull on deployment hosts, then recreate
+##      the live config)
+
+- **What**: `config/instance.yaml` was tracked, so a deployment's local
+  pins showed as uncommitted diff noise and pushes of instance-specific
+  values leaked into the repo. Owner rule: the repo ships ONLY
+  `config/instance.yaml.template` (git-tracked, parity-guarded = equal to
+  `instanceConfig.DEFAULTS`); the live `config/instance.yaml` is
+  deployment-local and git-ignored.
+- **Shipped state (same session)**: `git mv` tracked template renamed +
+  header note added (copy-to-live instructions); `.gitignore` entry
+  `config/instance.yaml`; dev box's live config restored as untracked
+  (pins: `/mnt_cloud` ko* paths + snapshot dir, `remote.llm_log: false`).
+  Tests retargeted to the template: `test_shipped_example_file_equals_
+  defaults` / `test_shipped_file_loads_identically` /
+  `test_repos_yaml_mirrors_defaults` (configAnchoredEnv) + new guard
+  `test_live_config_file_is_not_tracked` (template exists + ignore rule).
+  Loader docstring + README (config table row, data-root bullet, second-
+  deployment paragraph) + `docs/config-migration-2026-12-29.md` synced;
+  runtime references (`DEFAULT_CONFIG_PATH = config/instance.yaml`,
+  code comments) intentionally still name the LIVE path.
+- **Amendment applied to the archived change** (owner instruction,
+  2026-12-30): `openspec/changes/archive/2026-12-29-config-anchored-env-
+  defaults/` — proposal gained an "Amendment (2026-12-30)" section, tasks
+  an "Amendment tasks (4.1–4.4, done)" block, design amendment notes;
+  the instance-config delta + MAIN spec
+  (`openspec/specs/instance-config/spec.md`) carry the two new scenarios
+  (one data-dir contract; deployment-local live file) and the
+  template-split wording. `openspec validate --specs`: 45 passed,
+  0 failed.
+- **Suite**: related unit files pass 105 (deselect the pre-existing
+  environment-dependent rismdl names test).
+- **Operator actions on every deployment host (incl. ka-ris deploy box,
+  cron host)** after pulling: git took the tracked file away — recreate
+  the live config before the next cron run:
+  `cp config/instance.yaml.template config/instance.yaml` then re-apply
+  the instance pins (the ka-ris values: `paths.json_dir`/
+  `pdf_dir`/`extracted_dir`/`sums_dir` + `update.snapshot_dir` under
+  `/mnt_cloud/oklab-shared/odd26/ka-ris/…`, `remote.llm_log: false`).
+  Verify: `python3 src/riskiUpdate.py --check` prints the `/mnt_cloud`
+  dirs and exit 0. CI between pull and config recreation will run on
+  pure DEFAULTS (/mnt_ai) — preflight will name the missing dirs rather
+  than misbehave.
+
 ## 2. Ops: OLC (ollama.com) fallback credits exhausted — DONE 2026-12-03
 
 - **What was open**: `KgRemote("olc")` fallback (kgTopicStory fallback

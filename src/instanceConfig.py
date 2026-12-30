@@ -4,7 +4,11 @@ One config file (`config/instance.yaml` by default; path overridable via
 ``RISKI_INSTANCE_CONFIG``) plus an environment overlay
 (``RISKI_<SECTION>__<KEY>``, double underscore splits nesting) makes the
 pipeline runnable against a second OParl backend (new database, new
-download folders, another city) without touching source code.
+download folders, another city) without touching source code. The
+repository ships only the TEMPLATE (``config/instance.yaml.template`` —
+copy it to the live path on a new deployment); the live
+``config/instance.yaml`` is deployment-local and git-ignored. Without a
+config file the loader resolves pure ``DEFAULTS``.
 
 Resolution order per value: environment variable → instance config file →
 code-level defaults (``DEFAULTS`` — the current Karlsruhe deployment). When
@@ -14,7 +18,7 @@ today's behavior, so existing deployments and tests need no config file.
 Config-anchored environment defaults (change: config-anchored-env-defaults):
 environment-controlled knobs with defaults NEVER carry verbatim literals
 at their call sites. Each knob's default lives in ``DEFAULTS`` (mirrored
-by ``config/instance.yaml``) and resolves via :func:`flag` /
+by ``config/instance.yaml.template``) and resolves via :func:`flag` /
 :func:`setting`: legacy env name first (``ALIASES`` — e.g. ``REMOTE_LLM_LOG``,
 ``RISKI_TIMING``, ``RISKI_GROUNDING_TIMEOUT``), then the config file
 (including the ``RISKI_<SECTION>__<KEY>`` overlay), then the ``DEFAULTS``
@@ -29,9 +33,10 @@ and ``src/update/pgIngestGate.py`` already honor — rewrites the four
 ``paths`` directory defaults to ``<RISKI_DATA_DIR>/ko{,_pdf,_extracted,_sums}``.
 Precedence mirrors the documented rule (env > file > defaults): a
 fine-grained ``RISKI_PATHS__*`` env override beats it, it beats the
-instance config file's pinned paths (the shipped ``config/instance.yaml``
-documents the Karlsruhe defaults and must not quarantine a foreign
-deployment back onto ``/mnt_ai``). One env var only — no
+instance config file's pinned paths (the shipped
+``config/instance.yaml.template`` documents the Karlsruhe defaults and
+must not quarantine a foreign deployment back onto ``/mnt_ai``). One
+env var only — no
 ``RISKI_PATHS__*`` quartet — re-routes crawler + enrichment to the same
 foreign tree.
 
