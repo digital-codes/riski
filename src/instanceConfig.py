@@ -92,6 +92,14 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
         "request_delay": 0.25,
         # ordered regex rewrites applied to fetched URLs (empty by default)
         "url_rewrites": [],
+        # web2 baseline horizon (2026-12-30 finding): the endpoint rejects
+        # timestamp-filtered entity collections whose baseline is younger
+        # than ~7 days with HTTP 401 (older baselines are served; the
+        # daily cron baseline therefore silently broke every sync). The
+        # crawler probes the baseline; on a 401 it widens the fetch
+        # window to this many days (superset; the import is idempotent).
+        # 0 disables the probe/clamp behavior.
+        "filter_horizon_min_days": 8,
     },
     "paths": {
         "json_dir": f"{DEFAULT_DATA_DIR}/ko",

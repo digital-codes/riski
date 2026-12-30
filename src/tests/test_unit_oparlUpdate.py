@@ -917,3 +917,134 @@ class TestIngestGate:
         )
         # no checksum → decision 'download' → fetch → 404 → terminal marker
         assert counted["missing"] == ["https://x/files/7"]
+
+
+class TestResolveFetchWindow:
+    """web2 baseline horizon (todo 23, 2026-12-30): timestamp-filtered
+    entity collections reject baselines younger than ~7 days with 401;
+    the window is validated UPFRONT (probe at the START of the sync) and
+    either widened to a clamped superset baseline or terminated with a
+    named error — never silently 401-skipped mid-walk."""
+
+    @staticmethod
+    def _resp(status_code):
+        from types import SimpleNamespace
+        return SimpleNamespace(status_code=status_code)
+
+    def test_widens_recent_baseline_after_401_probe(self, monkeypatch):
+        probes = []
+
+        def fake_get(url, timeout=None):
+            probes.append(url)
+            return self._resp(401 if "modified_since=2026-12-28T17" in url
+                              else 200)
+
+        monkeypatch.setattr(ou, "_http_get", fake_get)
+        eff_start, eff_dt = ou._resolve_fetch_window(
+            "https://x/oparl", ["0001"], "2026-12-28T17:10:46",
+            horizon_days=8)
+        # probe #1 = the tracked baseline, probe #2 = the widened clamp
+        assert any("modified_since=2026-12-28T17" in u for u in probes)
+        assert any("modified_since=2026-12-2" in u and
+                   "modified_since=2026-12-28" not in u for u in probes)
+        assert eff_start[:7] == "2026-12" and \
+            eff_start != "2026-12-28T17:10:46"
+
+    def test_old_baseline_skips_probing_entirely(self, monkeypatch):
+        probes = []
+
+        def fake_get(url, timeout=None):
+            probes.append(url)
+            return self._resp(200)
+
+        monkeypatch.setattr(ou, "_http_get", fake_get)
+        eff_start, _ = ou._resolve_fetch_window(
+            "https://x/oparl", ["0001"], "2026-12-01T00:00:00",
+            horizon_days=8)
+        assert probes == []  # age > horizon: no probe at all
+        assert eff_start == "2026-12-01T00:00:00"
+
+    def test_server_accepts_baseline_no_widening(self, monkeypatch):
+        probes = []
+
+        def fake_get(url, timeout=None):
+            probes.append(url)
+            return self._resp(200)
+
+        monkeypatch.setattr(ou, "_http_get", fake_get)
+        eff_start, _ = ou._resolve_fetch_window(
+            "https://x/oparl", ["0001"], "2026-12-28T17:10:46",
+            horizon_days=8)
+        # exactly ONE cheap probe, no second probe, no widening
+        assert len(probes) == 1 and probes[0].endswith("limit=1")
+        assert eff_start == "2026-12-28T17:10:46"
+
+    def test_even_widened_baseline_rejected_terminates_early(self, monkeypatch):
+        """Early termination: with BOTH baselines 401-unusable the sync
+        must abort BEFORE the crawl with a named error (baseline stays
+        put instead of a silently skipped window)."""
+
+        def fake_get(url, timeout=None):
+            return self._resp(401)
+
+        monkeypatch.setattr(ou, "_http_get", fake_get)
+        with pytest.raises(RuntimeError) as exc:
+            ou._resolve_fetch_window(
+                "https://x/oparl", ["0001"], "2026-12-28T17:10:46",
+                horizon_days=8)
+        msg = str(exc.value)
+        assert "HTTP 401" in msg and "Aborting BEFORE the crawl" in msg
+
+    def test_horizon_zero_keeps_legacy_behavior(self, monkeypatch):
+        probes = []
+
+        def fake_get(url, timeout=None):
+            probes.append(url)
+            return self._resp(401)
+
+        monkeypatch.setattr(ou, "_http_get", fake_get)
+        eff_start, _ = ou._resolve_fetch_window(
+            "https://x/oparl", ["0001"], "2026-12-28T17:10:46", horizon_days=0)
+        assert probes == [] and eff_start == "2026-12-28T17:10:46"
+
+    def test_knob_read_from_instance_config(self, monkeypatch):
+        monkeypatch.setenv("RISKI_INSTANCE_CONFIG", "/nonexistent")
+        monkeypatch.setenv("RISKI_OPARL__FILTER_HORIZON_MIN_DAYS", "0")
+        from src import instanceConfig as ic
+        ic.clear_cache()
+        try:
+            probes = []
+
+            def fake_get(url, timeout=None):
+                probes.append(url)
+                return self._resp(401)
+
+            monkeypatch.setattr(ou, "_http_get", fake_get)
+            eff_start, _ = ou._resolve_fetch_window(
+                "https://x/oparl", ["0001"], "2026-12-28T17:10:46")
+            assert probes == [] and eff_start == "2026-12-28T17:10:46"
+        finally:
+            ic.clear_cache()
+
+    def test_default_horizon_in_defaults_and_template(self):
+        """Config-anchored default (owner rule): the knob lives in
+        DEFAULTS + the shipped template, not in call-site literals."""
+        from src.instanceConfig import DEFAULTS
+        import yaml
+        assert DEFAULTS["oparl"]["filter_horizon_min_days"] == 8
+        shipped = yaml.safe_load(open("config/instance.yaml.template",
+                                      encoding="utf-8"))
+        assert shipped["oparl"]["filter_horizon_min_days"] == 8
+
+    def test_crawl_wiring_uses_effective_window(self):
+        """Wiring guard (source-level): crawl_oparl builds the body and
+        collection URLs plus the page-filter validation from the
+        EFFECTIVE window, while the tracking baseline (ledger, latest_ts)
+        stays at the REAL baseline."""
+        import inspect
+        src = inspect.getsource(ou.crawl_oparl)
+        assert "quote(effective_start, safe='')" in src
+        assert "_page_filter_ok(data, effective_dt, attempted)" in src
+        assert "recorder.start(start_from)" in src          # real baseline
+        assert "latest_ts = _normalise_ts(baseline_dt)" in src
+        assert "_resolve_fetch_window(" in src

@@ -105,6 +105,55 @@
   tagging confidences vs metis baseline), cost per 1k calls, latency;
   documented decision in `docs/` + config switch in `private.py`.
 
+## 23. web2 rejects recent timestamp baselines with 401 — fix landed
+##      2026-12-30 (operator: reset the baseline ONCE on the deployment
+##      host; upstream ticket recommended)
+
+- **Finding** (live probes 2026-12-30, reproducible from any host):
+  `web2.karlsruhe.de/ris/oparl` entity collections (`papers`, `files`,
+  `consultations`, …) return **HTTP 401** for `modified_since`/`
+  created_since` URLs whose baseline is younger than **~7 days**
+  (−8 d 200 / −7 d 401 boundary, measured live). Older baselines are
+  served; body-level `created_since` and plain collections stay 200.
+  Previously (12-28 run) the same URLs returned 200 → upstream change,
+  no announcement. Portal itself was ALIVE while tested (200s, healthy
+  clock; day-time outage reported separately by the operator).
+- **Impact**: `fetch_json` swallows HTTP errors → "No data … skipping" →
+  sync completes and ADVANCES the baseline → every change of the window
+  is permanently lost; with the daily cron the hole rolls forward until
+  the baseline ages past the horizon. The 2026-12-30 18:xx run already
+  poisoned its baseline this way (collections 401-skipped, 2
+  "new_downloads", baseline → ~21:0x Dec 30).
+- **Fix (in-repo, commit after this entry)**: `oparlUpdate.py`
+  `_resolve_fetch_window()` — called at the START of `crawl_oparl`
+  (before the walk; sync failures keep the baseline): one cheap probe
+  (`papers?modified_since=<baseline>&limit=1`); on 401 the fetch window
+  widens to a clamped superset baseline (`now - horizon`, knob
+  `oparl.filter_horizon_min_days` default 8, config-anchored in DEFAULTS
+  + template) with a SECOND probe proving acceptance — if even the
+  widened baseline 401s, the sync TERMINATES BEFORE any crawl with a
+  named error (no silent windows). Tracking baseline / `latest_ts` /
+  ledger stay at the REAL baseline; URLs + page-filter validation use
+  the effective one. Future-dated baselines are fixed by the same
+  mechanism (negative age → widen prepends the horizon; server rejects
+  future with 401, known since oparl-endpoint-web2). Tests:
+  `TestResolveFetchWindow` (8 cases) + source-level wiring guard;
+  related suites 126 passed. Live-verdict: probe run against
+  web2 printed the widening warning and the 2026-12-22 clamp.
+- **Operator actions**: (1) pull this repo state on the deployment host.
+  (2) ONE-TIME baseline repair — the poisoned 12-30 baseline is still
+  tracked; run
+  `.venv/bin/python src/riskiUpdate.py sync --last-date 2026-12-28T17:00:00`
+  (or the last known GOOD crawl date) to re-fetch the lost window
+  through the idempotent import (enrichment re-passes automatically per
+  stage ledger). (3) Recommend to the RIS backend owner: 401 for
+  sub-7-day baselines is undocumented and silently breaking incremental
+  consumers (traceId-bearing ASP.NET error body). (4) Manual runs from
+  an interactive ssh: use nohup/tmux — today's run died mid-PASS-1 when
+  the ssh connection was reset ("Connection reset by peer"), which is
+  the "fails after some time … unclear disconnect" second half of the
+  symptom (cron environment unaffected).
+
 ## 21. riskiUpdate `--check` hang after last preflight line — fix
 ##      landed in-repo 2026-12-30 (operator: pull on deployment host +
 ##      confirm DB host config there)

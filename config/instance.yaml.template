@@ -38,6 +38,11 @@ oparl:
   url_rewrites: []        # ordered regex rewrites for fetched URLs (change: oparl-endpoint-web2 —
                           # web2 serves proper /ris/oparl paths, no default rewrite; re-add rules
                           # here or via RISKI_OPARL__URL_REWRITES when an endpoint needs them)
+  # web2 rejects timestamp-filtered entity collections whose baseline is
+  # younger than ~7 days with HTTP 401 (observed 2026-12-30). The crawler
+  # probes with the tracked baseline; on a 401 it widens the fetch window
+  # to this many days (superset; the import is idempotent). 0 disables.
+  filter_horizon_min_days: 8
 
 paths:
   json_dir: "/mnt_ai/data/odd26/ris/ko"

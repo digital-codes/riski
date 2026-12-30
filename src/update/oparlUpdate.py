@@ -545,6 +545,78 @@ def _is_followable(url: str) -> bool:
     return False
 
 
+def _resolve_fetch_window(root_url: str, body_ids: list[str],
+                          start_from: str,
+                          horizon_days: int | None = None,
+                          ) -> tuple[str, "datetime.datetime"]:
+    """Validate the crawl window baseline UPFRONT (todo §23).
+
+    web2 (observed 2026-12-30): timestamp-filtered entity collections
+    reject baselines younger than ~7 days with HTTP 401 — older baselines
+    are served. A silently 401-skipped collection means LOST UPDATES, so
+    the window question is answered at the START of the sync, never
+    mid-walk:
+
+    - one cheap probe (`papers?modified_since=<baseline>&limit=1`) tests
+      whether the server accepts the tracked baseline;
+    - 200 → window unchanged;
+    - 401 → the baseline is inside the server horizon. With the horizon
+      knob > 0 the fetch window is WIDENED to a clamped superset baseline
+      (`now - horizon_days`; the import is idempotent and the tracking
+      baseline / latest_ts stay at the REAL baseline) — and a SECOND
+      probe proves the widened baseline is accepted, else the sync
+      TERMINATES here with a named error instead of crawling into a
+      401-skip pattern;
+    - the horizon knob = 0 keeps legacy behavior (proceed unverified).
+
+    Returns ``(effective_start, effective_dt)`` — the timestamps the
+    collection/body URLs and the page-filter validation must use.
+    """
+    baseline = iso_to_dt(start_from)
+    effective_dt = baseline
+    effective_start = start_from
+    if horizon_days is None:
+        from src.instanceConfig import setting as _ic_setting
+        horizon_days = int(_ic_setting("oparl", "filter_horizon_min_days") or 0)
+    if horizon_days <= 0 or not body_ids:
+        return effective_start, effective_dt
+
+    _now = datetime.now(timezone.utc)
+    _age_days = (_now - baseline.replace(
+        tzinfo=timezone.utc)).total_seconds() / 86400.0
+    if _age_days >= horizon_days:
+        return effective_start, effective_dt
+
+    def _probe(base_ts: str) -> int:
+        url = (f"{root_url}/bodies/{body_ids[0]}/papers?"
+               f"modified_since={quote(base_ts, safe='')}&limit=1")
+        resp = _http_get(fix_karlsruhe_url(url))
+        return resp.status_code
+
+    if _probe(start_from) != 401:
+        return effective_start, effective_dt
+    _clamped = _now - timedelta(days=horizon_days)
+    effective_dt = _clamped
+    effective_start = _clamped.strftime("%Y-%m-%dT%H:%M:%S")
+    status2 = _probe(effective_start)
+    if status2 == 401:
+        raise RuntimeError(
+            "sync window rejected by the OParl endpoint even with the "
+            f"widened baseline: filtered collections return HTTP 401 for "
+            f"both {start_from!r} and the widened {effective_start!r} "
+            f"(horizon {horizon_days} days). Aborting BEFORE the crawl so "
+            "the tracked baseline stays put (rerun afterwards or widen "
+            "oparl.filter_horizon_min_days; never ingest a silently "
+            "401-skipped window)")
+    logging.warning(
+        "web2 baseline horizon: timestamp-filtered collections reject "
+        "baselines younger than ~%d days with 401. Widening the fetch "
+        "window to %s (superset; already-ingested items re-pass the "
+        "idempotent import). The tracking baseline stays %s.",
+        horizon_days, effective_start, start_from)
+    return effective_start, effective_dt
+
+
 def crawl_oparl(root_url: str, start_from: str, recorder=None,
                 finalise: bool = True):
     """Breadth‑first crawl of the OParl system starting from ``start_from``.
@@ -573,6 +645,15 @@ def crawl_oparl(root_url: str, start_from: str, recorder=None,
     capabilities: dict[tuple[str, str], str] = {}  # (body, collection) -> decided mode
 
     body_ids = resolve_body_ids(root_url)
+
+    # Window validation at the START of the sync (todo §23): the server
+    # rejects recently-dated timestamp filter baselines with 401; the
+    # fetch window widens to a clamped superset baseline (idempotent
+    # import) — or the crawl TERMINATES here with a named error.
+    # `_resolve_fetch_window` may raise; syncIncremental keeps the
+    # baseline on any crawl failure, so nothing is lost.
+    effective_start, effective_dt = _resolve_fetch_window(
+        root_url, body_ids, start_from)
     logging.info(
         "Crawling %d OParl body(ies): %s", len(body_ids), ", ".join(body_ids)
     )
@@ -581,7 +662,7 @@ def crawl_oparl(root_url: str, start_from: str, recorder=None,
                        body_id: str | None = None) -> str:
         url = f"{root_url}/bodies/{body_id or body_ids[0]}/{collection}"
         if param:
-            url += f"?{param}=" + quote(start_from, safe='')
+            url += f"?{param}=" + quote(effective_start, safe='')
         return _with_limit(url)
 
     def collection_of(url: str) -> str | None:
@@ -598,7 +679,7 @@ def crawl_oparl(root_url: str, start_from: str, recorder=None,
 
     queue = deque()
     for bid in body_ids:
-        queue.append(f"{root_url}/bodies/{bid}?created_since=" + quote(start_from, safe=''))
+        queue.append(f"{root_url}/bodies/{bid}?created_since=" + quote(effective_start, safe=''))
     for bid in body_ids:
         for collection in COLLECTIONS:
             queue.append(collection_url(collection, FILTER_PARAMS[0], body_id=bid))
@@ -745,7 +826,7 @@ def crawl_oparl(root_url: str, start_from: str, recorder=None,
         cap_key = (page_body, collection) if page_body else collection
         if collection is not None and attempted is not None \
                 and capabilities.get(cap_key) != MODE_FULL and data:
-            if not _page_filter_ok(data, baseline_dt, attempted):
+            if not _page_filter_ok(data, effective_dt, attempted):
                 idx = FILTER_PARAMS.index(attempted)
                 next_param = FILTER_PARAMS[idx + 1] if idx + 1 < len(FILTER_PARAMS) else None
                 if next_param:
