@@ -305,6 +305,40 @@
   host paths. Guard `TestPathLiteralGuard` fails the suite on quoted
   `/mnt_ai|/home/agent|/home/okl` literals in src/scripts outside
   `src/instanceConfig.py` (the DEFAULTS anchor).
+- **Extension 2026-12-31 (owner follow-through)**: even the DEFAULTS
+  anchor no longer carries path literals — `instanceConfig` derives
+  `DEFAULT_DATA_DIR`, `paths.*` and `update.snapshot_dir` from the
+  SHIPPED TEMPLATE (`config/instance.yaml.template`, tracked) via
+  `_template_defaults()` at import; the template is now the single
+  source of the deployment-shape default VALUES (code keeps no host
+  path literal). Missing template degrades LOUD (logged warning +
+  empty values, deployments must config). Guard exception list for
+  instanceConfig removed (`ALLOWED = {}`).
+
+## 26. defaults single source = instance.yaml — change
+##      `defaults-single-source-instance-yaml` implemented 2026-12-31
+
+- **Owner directive**: only ONE single source for defaults — the
+  instance.yaml file (shipped as the tracked template). The code-side
+  `DEFAULTS` dict was a full literal duplicate (verified: key sets
+  already identical to the template — the dict was pure drift risk).
+- **Shipped state**: `instanceConfig.DEFAULTS` is built by parsing
+  `config/instance.yaml.template` at import (`deepcopy(_TEMPLATE_OPTS)` —
+  the code-side literal dict is DELETED); structural wiring stays in
+  code: `ALIASES`, `DATA_DIR_DERIVED_PATHS`, `_EXTRA_REQUIRED_DEFAULTS`
+  → `_required_default_keys()` (44 dotted paths, derived from ALIASES +
+  the direct-calls set) + `_require_completeness()` at import —
+  missing/None/shape-wrong key ⇒ named RuntimeError (silent partial
+  defaults never reach a deployment). `DEFAULT_DATA_DIR` derives from
+  the template's paths.json_dir. Resolution order per knob unchanged:
+  env > live instance.yaml > shipped defaults; template header text
+  updated ("THIS FILE IS THE SINGLE DEFAULTS SOURCE"); README config
+  row synced.
+- **Tests**: `TestDefaultsSingleSource` (defaults == template parse;
+  missing key fails named; mapping-leaf type inversion fails; empty
+  file fails named) — 31 instanceConfig tests passed; full unit sweep
+  844+ passed (only the pre-existing env-gap failures).
+
 
 ## 22. repos must not ship instance.yaml — template split — NEW
 ##      2026-12-30 (operator: pull on deployment hosts, then recreate

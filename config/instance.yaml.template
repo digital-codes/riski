@@ -1,18 +1,24 @@
 # Instance configuration (change: instance-agnostic-config).
 #
-# This file is a TEMPLATE: the repository does not track the live config.
-# On a new deployment copy it to `config/instance.yaml` (git-ignored) and
-# pin the instance paths there — or skip the file entirely and resolve
-# everything through env (RISKI_*__* / RISKI_DATA_DIR / RISKI_INSTANCE_CONFIG).
+# THIS FILE IS THE SINGLE DEFAULTS SOURCE (change
+# defaults-single-source-instance-yaml): the defaults for every knob
+# live here — the code carries only structural wiring (required-key
+# manifest, env aliases, RISKI_DATA_DIR derivation). It is also the
+# deployment's starting point: copy it to `config/instance.yaml`
+# (git-ignored) and pin the instance values there — or skip the file
+# entirely and resolve everything through env (RISKI_*__* /
+# RISKI_DATA_DIR / RISKI_INSTANCE_CONFIG).
 #
-# Deployment-instance settings for running the pipeline against a specific
+# Every value here can be overridden by environment variables:
+# RISKI_<SECTION>__<KEY> (double
 # OParl backend: system URL, data directories, geo sources, city-specific
 # matching rules, and frontend branding. Every value here can be
 # overridden by environment variables: RISKI_<SECTION>__<KEY> (double
 # underscore nests, e.g. RISKI_OPARL__SYSTEM_URL, RISKI_GEO__CITY).
-# Resolution order per value: environment → this file → code defaults
-# (src/instanceConfig.py DEFAULTS — identical to this file's values).
-# Path override for this file itself: RISKI_INSTANCE_CONFIG.
+# Resolution order per knob: environment → the LIVE instance.yaml → these
+# values (the shipped defaults — single source since
+# defaults-single-source-instance-yaml). Live-file override:
+# RISKI_INSTANCE_CONFIG.
 #
 # Coarse exception (change: update-preflight-dirs, 2026-12-28): the
 # RISKI_DATA_DIR env var rewrites the four directory defaults below at

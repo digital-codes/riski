@@ -277,3 +277,33 @@ class TestEnvBeatsPrivate:
         monkeypatch.setattr(db, "_load_private", lambda: pr)
         cfg = db._resolve_config()
         assert cfg["DB_NAME"] == getattr(pr, "DB_NAME", "riski_agentic")
+
+
+class TestDefaultsSingleSource:
+    """change defaults-single-source-instance-yaml: the shipped template
+    is the ONLY defaults carrier; code keeps structural wiring only."""
+
+    def test_defaults_built_from_shipped_template(self):
+        import yaml
+        shipped = yaml.safe_load(
+            open("config/instance.yaml.template", encoding="utf-8"))
+        assert ic.DEFAULTS == shipped  # code-side copy gone
+
+    def test_required_manifest_fails_when_key_missing(self):
+        broken = ic.copy.deepcopy(ic.DEFAULTS)
+        del broken["update"]["grounding_timeout"]
+        with pytest.raises(RuntimeError) as exc:
+            ic._require_completeness(broken)
+        assert "update.grounding_timeout" in str(exc.value)
+
+    def test_required_manifest_fails_on_mapping_leaf(self):
+        broken = ic.copy.deepcopy(ic.DEFAULTS)
+        broken["update"]["summary_log"] = {"stale": "map"}   # type inversion
+        with pytest.raises(RuntimeError) as exc:
+            ic._require_completeness(broken)
+        assert "update.summary_log" in str(exc.value)
+
+    def test_missing_shipped_file_fails_named(self, monkeypatch, tmp_path):
+        with pytest.raises(RuntimeError) as exc:
+            ic._require_completeness({})
+        assert "no defaults available" in str(exc.value)

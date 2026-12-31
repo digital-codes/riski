@@ -55,18 +55,48 @@ except ImportError:
 import copy
 import functools
 import os
+from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Tuple
 
 import yaml
 
 DEFAULT_CONFIG_PATH = "config/instance.yaml"
+#: the SHIPPED template is the carrier of the deployment-shape defaults
+# (path literals live THERE, not in code — owner rule 2026-12-31;
+# tracked file, so it is always present in a checkout)
+TEMPLATE_CONFIG_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "config", "instance.yaml.template")
 ENV_PREFIX = "RISKI_"
 ENV_NESTING_SEP = "__"
 
-# Code-level defaults == today's Karlsruhe deployment (single source of
-# truth; an absent instance config reproduces current behavior exactly).
-DEFAULT_DATA_DIR = "/mnt_ai/data/odd26/ris"
+
+def _template_defaults() -> Dict[str, Any]:
+    """Parse the shipped template once (cached per process) to source
+    the path-ish DEFAULTS values from it (owner rule: no host path
+    literals in module code)."""
+    try:
+        with open(TEMPLATE_CONFIG_PATH, encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+        return data if isinstance(data, dict) else {}
+    except Exception as exc:  # noqa: BLE001 - defaults must never crash imports
+        import logging
+        logging.getLogger(__name__).warning(
+            "instanceConfig: shipped template unreadable (%s) — "
+            "DEFAULTS path values empty; deployments MUST provide their "
+            "own config file (RISKI_INSTANCE_CONFIG)", exc)
+        return {}
+
+
+_TEMPLATE_OPTS = _template_defaults()
+
+# Code-level defaults — the deployment-shape/path VALUES live in the
+# shipped template (see _template_defaults); an absent instance config
+# reproduces the template (Karlsruhe default) exactly.
+_tpl_paths = _TEMPLATE_OPTS.get("paths") or {}
+_tpl_update = _TEMPLATE_OPTS.get("update") or {}
+DEFAULT_DATA_DIR = str(Path(_tpl_paths.get("json_dir", "")).parent)
 
 # path keys that derive from RISKI_DATA_DIR (see module docstring): key ->
 # subdirectory below the data root. The derived values replace the
@@ -78,249 +108,76 @@ DATA_DIR_DERIVED_PATHS = {
     "sums_dir": "ko_sums",
 }
 
-DEFAULTS: Dict[str, Dict[str, Any]] = {
-    "oparl": {
-        # OParl 1.1 system URL and crawl scope (change: oparl-endpoint-web2
-        # — Karlsruhe moved web1.karlsruhe.de → web2.karlsruhe.de; web2
-        # serves proper /ris/oparl paths, so the former "/ris prefix
-        # restore" rewrite rule is gone; the rewrite MECHANISM stays for
-        # other instances / endpoint regressions, add rules via instance
-        # config)
-        "system_url": "https://web2.karlsruhe.de/ris/oparl",
-        "bodies": [],  # empty = crawl every body the system reports
-        "page_limit": 1000,
-        "request_delay": 0.25,
-        # ordered regex rewrites applied to fetched URLs (empty by default)
-        "url_rewrites": [],
-        # web2 baseline horizon (2026-12-30 finding): the endpoint rejects
-        # timestamp-filtered entity collections whose baseline is younger
-        # than ~7 days with HTTP 401 (older baselines are served; the
-        # daily cron baseline therefore silently broke every sync). The
-        # crawler probes the baseline; on a 401 it widens the fetch
-        # window to this many days (superset; the import is idempotent).
-        # 0 disables the probe/clamp behavior.
-        "filter_horizon_min_days": 8,
-    },
-    # OParl import (change: windowed-oparl-import, 2026-12-31): windowed
-    # by default — the update pipeline imports ONLY its crawl window
-    # plus DB-resolved closures (data JSONB), never the full json_dir.
-    'import': {
-        'scope': 'window',        # window | legacy (RISKI_PGEN_IMPORT_SCOPE; legacy = historical full-directory scan, still the initial bulk import path)
-        'miss_budget': 200,       # RISKI_PGEN_MISS_BUDGET: escalation threshold (distinct URLs with no DB row → louder report, import unaffected)
-    },
-    "paths": {
-        "json_dir": f"{DEFAULT_DATA_DIR}/ko",
-        "pdf_dir": f"{DEFAULT_DATA_DIR}/ko_pdf",
-        "extracted_dir": f"{DEFAULT_DATA_DIR}/ko_extracted",
-        "sums_dir": f"{DEFAULT_DATA_DIR}/ko_sums",
-        # communal newsletter corpus (kgTopicStory; not RISKI_DATA_DIR-
-        # derived — a different share tree)
-        "newsletter_dir": "/mnt_ai/data/ka_data/ka_aktuelles/output/",
-        "log_filename": "ko_update_crawl.log",
-        # per-deployment feature-config files (referenced, not duplicated)
-        "intents_file": "config/intents.yaml",
-        "lexical_stop_terms_file": "config/lexical_stop_terms.txt",
-        "meeting_web_url_file": "config/meeting_web_url.txt",
-    },
-    "geo": {
-        # street/district source data (see pgAddStreets/pgAddDistricts)
-        "streets_file": "docs/streetNames.json",
-        "districts_file": "references/geo/stadtteile.geojson",
-        "district_columns": {"name": "NAME", "number": "NUMMER"},
-        # city name for the map view and the address-block boilerplate
-        # heuristic (house number + postal code + city)
-        "city": "Karlsruhe",
-        "map_center": [49.0069, 8.4037],
-        "map_zoom": 12,
-    },
-    "rules": {
-        # deterministic geo-gate address-block regex city (geoGate)
-        "address_regex_city": "Karlsruhe",
-        # venue-boilerplate patterns stripped before file geo matching
-        # (pgAddFileGeoRefs); Karlsruhe's town-hall venue line
-        "venue_noise": [
-            r"(Bürgerssa?al\s*[,\s]+\s*)?Rath(aus|auses)(\s+(?:am|auf dem))?\s+Marktplatz\b",
-        ],
-        # Karlsruhe product-code convention in Haushalt document types
-        "haushalt_codes": True,
-        # organization classification: ordered (regex → label) rules
-        "org_classification": [
-            {"pattern": r"^ortschaftsrat\b", "label": "Ortschaftsrat"},
-            {"pattern": r"ausschuss", "label": "Ausschuss"},
-            {"pattern": r"beirat", "label": "Beirat und Stiftung"},
-            {"pattern": r"^gemeinderat\b", "label": "Gemeinderat"},
-            {"pattern": r"^ortsverwaltung\b", "label": "Ortsverwaltung"},
-            {"pattern": r"^dezernat\b", "label": "Dezernat"},
-            {"pattern": r"\beamt\b|amt für|amt$", "label": "Amt"},
-            {"pattern": r"^eigenbetrieb\b", "label": "Eigenbetrieb"},
-            {"pattern": r"fraktion", "label": "Fraktion"},
-            {"pattern": r"gmbh|ggmbh|gmbh \(| ag\b|verbund|stadtwerke|volkswohnung|betriebe",
-             "label": "Beteiligungsgesellschaft"},
-            {"pattern": r"^stabsstelle\b", "label": "Stabsstelle"},
-            {"pattern": r"^personalrat\b", "label": "Personalrat"},
-        ],
-        "org_classification_fallback": "Sonstiges",
-    },
-    "search": {
-        # Hybrid recall fusion weights (change: fix-hybrid-search-ranking).
-        # Weighted-RRF: score(id) = Σ_s w_s / (k + rank_s). Signal order is
-        # always (lexical, name-vectors, content-vectors) — see
-        # docs/search-weights.md (must be updated in the same commit as any
-        # behavioural change here).
-        # fusion mode: "scores" = per-signal normalized score blending
-        # (change: fix-hybrid-search-ranking) — absolute calibration keeps
-        # within-signal strength (a cosine 0.35 chunk outranks a 0.47 one);
-        # "rrf" = original rank-only reciprocal-rank fusion (kill switch)
-        "fusion_mode": "scores",
-        # change: add-bm25-hybrid-search — bm25 = german-config tsvector
-        # rank signal over File_chunks.text_pii (medium slot like nv)
-        "fusion_weights": {"lex": 1.5, "nv": 0.8, "vc": 1.2, "bm25": 0.8},
-        # calibration anchors for score blending (see docs/search-weights.md):
-        # lexical similarity below lex_floor scores 0, above 1.0 scores 1;
-        # cosine distance vec_near -> 1.0, vec_far -> 0.0 (linear between)
-        "fusion_score_calibration": {
-            # empirically calibrated on live queries (name-vector distances
-            # cluster at 0.26–0.45; lexical matches meaningful above ~0.35)
-            "lex_floor": 0.35, "vec_near": 0.20, "vec_far": 0.85,
-            # change: add-bm25-hybrid-search — ts_rank_cd spans on 7k-char
-            # chunks; initial anchors, recalibrate with the golden set
-            "bm25_floor": 0.02, "bm25_ceiling": 0.25,
-        },
-        # false falls back to plain RRF (all weights 1.0) — kill switch
-        "weighted_fusion": True,
-        # change: add-bm25-hybrid-search — bm25-style term-rank signal over
-        # File_chunks.text_pii (generated tsvector + GIN). Default OFF:
-        # adoption is a measured operator decision (golden-set gate); env
-        # override RISKI_SEARCH__BM25_RECALL follows the standard overlay;
-        # RISKI_BM25_RECALL=0 hard-blocks regardless of config.
-        "bm25_recall": False,
-        # rerank acceptance cutoff (files need rerank score >= cutoff)
-        "rerank_cutoff": 0.8,
-        # a lexically-matching File is kept when its rerank score is below
-        # `rerank_cutoff`, ranked by fusion * min(rerank, cutoff)
-        "lexical_rerank_override": True,
-        # per-signal recall depth (change: fix-hybrid-search-ranking
-        # extension) — candidates collected per signal before fusion; the
-        # dominant cost is the content HNSW oversample (limit*6, cap 1000)
-        "per_signal": 100,
-        # rerank runs over the first N candidates by fused score BEFORE the
-        # top_k cut; candidates beyond the window keep the clamped fallback
-        # score fusion * rerank_cutoff. Batch reranker = one HTTP call for
-        # the whole window; chat reranker = N LLM calls (lower for chat)
-        "rerank_max_candidates": 60,
-        # listwise chat rerank (fragment B): fired only when the reranker
-        # is dropped (RERANK_MODE None); ONE SUMMARY_MDL call over the
-        # fused-first candidates. Window 50 because minutes protocols fuse
-        # at rank 30-45 behind name-vector ghost matches; each entry shows
-        # a 600-char snippet of the best chunk (~8k prompt tokens/call).
-        "listwise_rerank": True,
-        "listwise_window": 50,
-        # change: ask-parallel-recall — shard fan-out for the listwise
-        # stage, clamped to 1..4 (owner cap on concurrent remote calls).
-        # MODEL-DEPENDENT: default 4 — with reasoning chat models
-        # (mistral-5*) per-call reasoning scales with candidate count, so
-        # the shard fan-out wins (measured 2026-12-29, report update
-        # section); set 1 (the pristine single call) for non-reasoning
-        # models (mistral-small class measured WORSE sharded). Kill
-        # switch: RISKI_ASK_PARALLEL=0 disables the ask-path pool (shards
-        # AND the summary-context prewarm run without it).
-        "listwise_shards": 4,
-        # change: config-anchored-env-defaults — the env knobs below keep
-        # their historic names (ALIASES in this module) but their defaults
-        # are anchored HERE (never verbatim at a call site).
-        "parallel_signals": True,       # RISKI_PARALLEL_SIGNALS: hybrid recall fan-out
-        "phrase_recall": True,          # RISKI_PHRASE_RECALL (kill switch)
-        "chunk_recall": True,           # RISKI_CHUNK_RECALL (kill switch)
-        "ask_parallel": True,           # RISKI_ASK_PARALLEL=0: ask pool off (shards sequential + prewarm off)
-        "kg_app_integration": True,     # KG_APP_INTEGRATION (apiServer rollout flag)
-        "state_token_max_age": 604800,  # STATE_TOKEN_MAX_AGE (thread state, 7d)
-        "facet_ttl": 600.0,             # RISKI_FACET_TTL (seconds; 0 disables the facet cache)
-    },
-    "pii": {
-        # Storage-level PII masking (change: mask-pii-text): the mirrors
-        # (File.teaser_pii / File_chunks.text_pii, person names replaced by
-        # same-length "X" runs) are maintained on EVERY update run by the
-        # trailing pii_masks phase. This flag controls only CONSUMPTION:
-        # when true (default) the result summarizer reads the masked
-        # mirrors; false = raw text everywhere (kill switch — mirrors stay
-        # maintained, re-enabling is instantly safe).
-        "use_pii_text": True,
-    },
-    # change: config-anchored-env-defaults — remote client knobs (env
-    # aliases REMOTE_* stay; private.py identity values keep precedence
-    # where the remote client consults it first)
-    "remote": {
-        "llm_log": True,          # REMOTE_LLM_LOG: prompt-bearing call debug log
-        "prompt_enforce": "",     # REMOTE_PROMPT_ENFORCE: "" (soft) | "strict"
-        "max_retries": 3,         # REMOTE_MAX_RETRIES: chat retry budget
-        "base_delay": 1.0,        # REMOTE_BASE_DELAY: chat retry backoff base (s)
-        "embed_dim": 1024,        # EMB_DIM / EMBED_DIM fallback (private.py wins first)
-        "reasoning_effort": "",   # REMOTE_REASONING_EFFORT enum hint ("" = omit)
-        # None anchor = derived repo paths (log/llm_debug.log,
-        # config/instruction_prompts.json) — no literal at the call site
-        "llm_log_path": None,
-        "prompts_config": None,
-    },
-    # change: config-anchored-env-defaults — trace/timing knob
-    "telemetry": {
-        "timing": False,          # RISKI_TIMING: @timed stage timing logger
-        "api_trace": False,       # RISKI_API_TRACE: apiServer request tracing
-    },
-    # update-orchestrator knobs (env aliases RISKI_* stay; the crawl-side
-    # data root stays the bootstrap RISKI_DATA_DIR contract)
-    "update": {
-        "snapshot_dir": "/mnt_ai/data/riski/snapshots",  # RISKI_SNAPSHOT_DIR
-        "lock_file": "/tmp/riski-update.lock",           # RISKI_UPDATE_LOCK
-        # relative paths resolve against the repo root
-        "summary_log": "results/update_summary.jsonl",   # RISKI_SUMMARY_LOG
-        "grounding_timeout": 10800,                      # RISKI_GROUNDING_TIMEOUT (s, 3h)
-        "phase_timeout": 7200,                           # RISKI_PHASE_TIMEOUT (s, 2h/phase)
-        # change: db-ingest-gate — rolling re-hash verification fraction
-        "gate_verify_fraction": 0.01,     # pgIngestGate.verify_drift default
-        "gate_verify_fraction_crawl": 0.0,  # oparlUpdate inline pass (0 = off — historical behavior)
-        "import_workers": 4,       # RISKI_IMPORT_WORKERS (pgGen import pool)
-        "chunk_hard": 8000,        # RISKI_CHUNK_HARD (pgChunks hard limit, teaser ceiling anchor)
-        # pii erasure stage (change: pii-person-erasure-mirrors)
-        "pii_erasure_enabled": True,      # RISKI_PII_ERASURE=0 disables the erasure stage
-        "pii_erasure_apply": True,        # RISKI_PII_ERASURE_APPLY=0 → derive only
-        "pii_erasure_no_llm": False,      # RISKI_PII_ERASURE_NO_LLM=1 → spaCy+guards only
-        "pii_erasure_max_files": 250,     # RISKI_PII_ERASURE_MAX_FILES
-        "pii_erasure_timeout": 5400,      # RISKI_PII_ERASURE_TIMEOUT (s)
-        "pii_erasure_state": "tmp/pii_redact/backfill_watermark.json",   # RISKI_PII_ERASURE_STATE
-        "pii_erasure_artifacts": "results/pii_erasure_updates",          # RISKI_PII_ERASURE_ARTIFACTS
-    },
-    # kg topic-story generator (scripts/kgTopicStory.py)
-    "stories": {
-        "llm_sleep": 1.5,                 # RISKI_STORY_LLM_SLEEP (s between LLM calls)
-        "llm_retry_sleep": 20.0,          # RISKI_STORY_LLM_RETRY_SLEEP (s on failure)
-        "olc_fallback": True,             # RISKI_STORY_OLC_FALLBACK=0 disables ollama.com fallback
-        "di_fallback": True,              # RISKI_STORY_DI_FALLBACK=0 disables deepinfra fallback
-        "di_model": "mistralai/Mistral-Small-3.2-24B-Instruct-2506",  # RISKI_STORY_DI_MODEL
-    },
-    "web": {
-        "cors_origins": [
-            "http://localhost:5173", "http://localhost:4173",
-            "http://localhost:5199",
-        ],
-        # Karlsruhe calendar convention: base URL + "termin-<nr>" + TOP anchor
-        "meeting_url_template": "{base}termin-{number}",
-    },
-    "frontend": {
-        "title": "RISKI Karlsruhe",
-        "heading": "Das Karlsruher Ratsinformationssystem — erklärt.",
-        "footer": ("riski — das Karlsruher Ratsinformationssystem erklären "
-                   "… offene OParl-Daten der Stadt Karlsruhe"),
-        "default_query": ("wo liegt die Governance für Digitalisierung "
-                          "bei der Stadt Karlsruhe"),
-        "oparl_link": "https://web2.karlsruhe.de/ris/oparl",
-        "imprint_url": "/#/impressum",
-        "privacy_url": "/#/datenschutz",
-        "data_sources": [
-            {"name": "Sitzungskalender der Stadt Karlsruhe",
-             "url": "https://sitzungskalender.karlsruhe.de/db/ratsinformation/start"},
-        ],
-    },
-}
+DEFAULTS: Dict[str, Dict[str, Any]] = deepcopy(_TEMPLATE_OPTS)
+
+# ----------------------------------------------------------------------
+# REQUIRED defaults manifest (STRUCTURAL wiring, not values — the values
+# live in config/instance.yaml.template, the single defaults source).
+# Every dotted path callers resolve (see ALIASES + the direct
+# setting() call sites) must exist in the shipped defaults file, else
+# the import fails loudly: a silently partial defaults set must never
+# reach a deployment.
+# ----------------------------------------------------------------------
+_EXTRA_REQUIRED_DEFAULTS = (
+    "import.miss_budget",
+    "import.scope",
+    "oparl.filter_horizon_min_days",
+    "paths.newsletter_dir",
+)
+
+
+def _required_default_keys() -> Tuple[str, ...]:
+    keys = set(_EXTRA_REQUIRED_DEFAULTS)
+    for _env, target in ALIASES.items():
+        anchors = target if isinstance(target, list) else [target]
+        for sec, key in anchors:
+            keys.add(f"{sec}.{key}")
+    return tuple(sorted(keys))
+
+
+def _dotted(m: Dict[str, Any], prefix: str = "") -> set:
+    out = set()
+    for k, v in m.items():
+        p = f"{prefix}.{k}" if prefix else k
+        out |= _dotted(v, p) if isinstance(v, dict) else {p}
+    return out
+
+
+def _require_completeness(shipped: Dict[str, Any]) -> None:
+    if not shipped:
+        raise RuntimeError(
+            "instanceConfig: config/instance.yaml.template unreadable — "
+            "no defaults available (it is the single defaults source); "
+            "restore the file or point RISKI_INSTANCE_CONFIG at a live "
+            "config")
+    _leaf_exclusion = {
+        "frontend.data_sources",   # list value (not a scalar leaf)
+        "oparl.bodies", "oparl.url_rewrites",
+    }
+    have = _dotted(shipped)
+    have |= _leaf_exclusion
+    missing = [k for k in _required_default_keys() if k not in have]
+    if missing:
+        raise RuntimeError(
+            "instanceConfig: shipped defaults incomplete — missing key "
+            f"paths in config/instance.yaml.template: {missing} (the "
+            "template is the single defaults source; restore the keys "
+            "or adjust the anchors)")
+    # belt: keys present but wrong invoked type (dict where scalar
+    # expected) would break resolution downstream — scalar leaves must
+    # not be dicts
+    for k in _required_default_keys():
+        node: Any = shipped
+        for part in k.split("."):
+            if not isinstance(node, dict) or part not in node:
+                node = None
+                break
+            node = node[part]
+        if isinstance(node, dict):
+            raise RuntimeError(
+                f"instanceConfig: shipped defaults incomplete — key "
+                f"'{k}' resolves to a mapping, expected a scalar in "
+                "config/instance.yaml.template")
 
 
 def config_path() -> str:
@@ -332,8 +189,10 @@ def config_path() -> str:
 # Config-anchored environment defaults (change:
 # config-anchored-env-defaults). Every env-controlled knob with a default
 # value resolves through flag()/setting() below; the literal default
-# lives HERE (DEFAULTS), never at the call site. Legacy env names keep
-# working via ALIASES (env > config file > DEFAULTS anchor).
+# lives in the SHIPPED TEMPLATE (single source — change
+# defaults-single-source-instance-yaml), never at the call site. Legacy
+# env names keep working via ALIASES (env > config file > shipped
+# defaults anchor).
 # ----------------------------------------------------------------------
 
 # verbatim os.getenv defaults are only acceptable for identifiers that
@@ -401,6 +260,9 @@ ALIASES: Dict[str, Any] = {
 }
 
 _TRUTHY_OFF = {"0", "false", "no", "off"}
+
+
+_require_completeness(_TEMPLATE_OPTS)
 
 
 def config_key_for_env(env_name: str):
