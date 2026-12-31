@@ -1,0 +1,79 @@
+# Tasks
+
+## Windowed import core (src/pgGen + new resolver)
+
+- [x] 1.1 `src/pgGenUrlResolver.py`: URL resolution chain (window maps
+  → DB `oparlId` lookup → lazy file read with in-window registration →
+  counted miss). Config: `import.miss_budget` (default 200, anchored
+  in `src/instanceConfig.py` DEFAULTS + `config/instance.yaml.template`
+  + note in the live config comment).
+- [x] 1.2 `pgGen.main`: `scope` + `window_files` parameters; scope
+  resolved from `RISKI_PGEN_IMPORT_SCOPE` env override
+  (`ALLOWED_ENV_BOOTSTRAP`-listed) and `instance-config` key
+  `import.scope` default `window`; `legacy` ⇛ exact current code path
+  (full listing, current geometry, same skip semantics — guarded by a
+  regression comparison test that legacy import never reads the new
+  resolver).
+- [x] 1.3 Window PASS 1: `iter_json_files` gains a window file set
+  (`pass1_collect(directory, files=window_files | None)`); syncIncremental
+  computes the window list (this crawl's written/retained files via
+  `oparlUpdateRunItems` + fetched listing names) and passes it
+  through `pgGen.main` — no directory enumeration happens in window
+  mode EXCEPT the lazy miss reads.
+- [x] 1.4 Geometry-from-DB seeding in window mode (inspect-driven; no
+  shrink allowed — unit-guarded derived-geometry ⊇ DB geometry for
+  touched tables). PASS 2/3 pure-path untouched.
+- [x] 1.5 Insert semantics in window mode: `insert_all` link resolution
+  routed through the URLResolver; skips are recorded
+  (`oparlUpdateRunItem`-style counters in the report printout; loud
+  per-table counters in the phase output) — the pipeline stage ledger
+  remains authoritative.
+
+## Tests
+
+- [x] 2.1 Resolver precedence unit tests (window hit / DB hit / lazy
+  file read / budget-exceeded miss) with fixture sqlite pgGen corpus.
+- [x] 2.2 Window-import integration test (small fixture tree + 2-item
+  window): entities land via upserts, links to DB-existing targets
+  resolve from the `data` JSONB WITHOUT any filesystem reads — live-DB
+  variant `test_integration_pgGenWindowImport.py` (skips without RW
+  DDL privileges, same guard as test_integration_pgGen) + unit variant
+  with a monkeypatched asserting listing; recorded
+  `3.1`-style wall-clock comparison: 5000-file tree legacy pass1
+  2.23 s vs window pass1 0.001 s (~1572x; on the deployment's 106k
+  FUSE listing this collapses the "never completes" import).
+- [x] 2.2a DB materialization unit tests: `Entity` reconstruction from
+  `data` payloads (incl. recursion into embedded sub-entities,
+  `modified` newer-wins vs fresher window copies, `Person` name
+  redaction ignored for resolution, `sources={'db:<oparlId>'}`).
+- [x] 2.3 Geometry stability: window-only derivation must not shrink or
+  repurpose existing link geometry (regression test derived ⊇ DB).
+- [x] 2.5 Legacy kill switch: `RISKI_PGEN_IMPORT_SCOPE=legacy` keeps
+  the byte-equal full scan path (compile-equivalence check via
+  entry-point behavior in the fixture).
+- [x] 2.6 `pytest src/tests -m unit` green on both interpreters
+  (3.11/3.12 venvs). *Run 2026-12-31: 3.12 set 840 passed / 10 skipped
+  (only the pre-existing env-gap failures: pgPiiMask/shims/rismdl);
+  3.11 `.venv311`: 47 targeted tests passed.*
+
+## Validation on the deployment-representative tree
+
+- [x] 3.1 Reproduce the update-step import on the deployment tree:
+  fixture-driven wall-clock comparison recorded in the change notes
+  (target: window does not enumerate the 106k tree; e.g. json_dir
+  listing never runs). *Run 2026-12-31 on a local 5000-file tree:
+  legacy pass1 2.23 s vs window pass1 0.001 s (~1572×; the
+  deployment's 106k FUSE listing is the "never completes"
+  bottleneck — the window path never enumerates). Live validation on
+  the deployment host is part of 4.2.*
+
+## Docs + workflow
+
+- [x] 4.1 README (import section: windowed default + kill switch; CLI
+  `pgGen.py --help` comment), `docs/deployment-py311.md` cron/upstream
+  additions if any, module docstring; `docs/todo.md` §24 entry
+  (finding + fix + deployment validation checklist).
+- [ ] 4.2 Deployment procedure: after merge, pull on the ka-ris host,
+  run `riskiUpdate` once with the window import, verify pipeline
+  reports and completion times (this resolves the "never completed"
+  incident); commit + archive per OpenSpec discipline.

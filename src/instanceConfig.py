@@ -101,6 +101,13 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
         # 0 disables the probe/clamp behavior.
         "filter_horizon_min_days": 8,
     },
+    # OParl import (change: windowed-oparl-import, 2026-12-31): windowed
+    # by default — the update pipeline imports ONLY its crawl window
+    # plus DB-resolved closures (data JSONB), never the full json_dir.
+    'import': {
+        'scope': 'window',        # window | legacy (RISKI_PGEN_IMPORT_SCOPE; legacy = historical full-directory scan, still the initial bulk import path)
+        'miss_budget': 200,       # RISKI_PGEN_MISS_BUDGET: escalation threshold (distinct URLs with no DB row → louder report, import unaffected)
+    },
     "paths": {
         "json_dir": f"{DEFAULT_DATA_DIR}/ko",
         "pdf_dir": f"{DEFAULT_DATA_DIR}/ko_pdf",

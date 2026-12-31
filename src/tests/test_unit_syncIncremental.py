@@ -48,8 +48,9 @@ def mocked_phases(monkeypatch):
         # crawl_oparl (real) sets the end state before the caller finalises
         recorder.set_end_state("2026-10-23T12:00:00+00:00")
 
-    def fake_import(directory):
-        log["import"].append({"directory": directory})
+    def fake_import(directory, window_files=None):
+        log["import"].append({"directory": directory,
+                              "window_files": list(window_files or [])})
 
     monkeypatch.setattr(si, "crawl_oparl", fake_crawl)
     monkeypatch.setattr("src.pgGen.main", fake_import)
@@ -103,7 +104,7 @@ class TestCrawlFailure:
         def failing_crawl(system_url, baseline, recorder=None, finalise=True):
             raise RuntimeError("network down")
 
-        def fake_import(directory):
+        def fake_import(directory, window_files=None):
             log["import"].append(directory)
 
         monkeypatch.setattr(si, "crawl_oparl", failing_crawl)

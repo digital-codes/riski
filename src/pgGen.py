@@ -311,8 +311,11 @@ def _modified_ts(raw: Dict[str, Any]) -> Optional[datetime]:
     return dt
 
 
-def pass1_collect(directory: str) -> Tuple[Dict[EntityKey, Entity], Dict[str, EntityKey], Set[str]]:
-    """Collect entities from all JSON files in *directory*.
+def pass1_collect(directory: str,
+                  files: Iterable[str] | None = None,
+                  ) -> Tuple[Dict[EntityKey, Entity], Dict[str, EntityKey], Set[str]]:
+    """Collect entities from the given file set (window mode) or from
+    all JSON files in *directory* (legacy mode — the full enumeration).
 
     Files are read and parsed by a worker pool (IMPORT_WORKERS); the shared
     entity maps are merged in the main thread. Duplicate entities (same
@@ -323,7 +326,8 @@ def pass1_collect(directory: str) -> Tuple[Dict[EntityKey, Entity], Dict[str, En
     entities: Dict[EntityKey, Entity] = {}
     url_to_key: Dict[str, EntityKey] = {}
     tables: Set[str] = set()
-    files = list(iter_json_files(directory))
+    files = files if files is not None else iter_json_files(directory)
+    files = list(files)
     print(f"Found {len(files)} JSON files to process in '{directory}' "
           f"({IMPORT_WORKERS} workers)")
 
@@ -1024,23 +1028,82 @@ def add_missing_scalar_columns(engine, metadata, scalar_colnames, scalar_types, 
 
 # ----------------------------
 # MAIN
-# ----------------------------
-def main(directory: str) -> None:
+
+# pgGen root — two scopes (change: windowed-oparl-import, 2026-12-31):
+#   window (default; update pipeline): PASS 1 parses ONLY the crawl
+#     window files passed by sync; every reference not in the window is
+#     resolved from the ingested `data` JSONB state (pgGenUrlResolver
+#     materializes entities verbatim, recursively) — the shared crawl
+#     cache is NEVER enumerated. A window-scope run without window
+#     files (plain CLI) falls back to the full listing without DB
+#     seeding (bulk import path).
+#   legacy (kill switch RISKI_PGEN_IMPORT_SCOPE=legacy or explicit
+#     `scope='legacy'`): the historical full-directory scan with
+#     today's byte-equal behavior (initial bulk import / DROP_ALL
+#     rebuild).# ----------------------------
+def main(directory: str, window_files: Iterable[str] | None = None,
+         scope: str | None = None):
     # Shared engine from the centralised DB layer (config: private.py/env).
     # Maintenance credential: FORCE RLS on "Person_meta" binds the owner
     # too, so the ingest path presents app.access_level=999 like every
     # other maintenance consumer (person-privacy trust matrix,
     # docs/dataprotection.md).
-    from src.db import get_engine
+    from src.db import get_engine, CONNECT_TIMEOUT  # noqa: F401
     from src.db.rls import MAINTENANCE_ACCESS_LEVEL
+    from src.instanceConfig import flag, setting as _ic_setting
 
     engine = get_engine(access_level=MAINTENANCE_ACCESS_LEVEL)
     metadata = MetaData()
     if DROP_ALL:
         print('Dropping existing tables ...')
         drop_all_tables(engine)
-    print('PASS 1: Collecting entities ...')
-    entities, url_to_key, all_tables = pass1_collect(directory)
+        print('PASS 1: Collecting entities ...')
+    # Import scope (change: windowed-oparl-import). The update pipeline
+    # passes `window_files` — scope 'window' is then implied. The CLI
+    # default follows the instance-config knob
+    # (default window): legacy = the historical full-directory scan.
+    if window_files is not None:
+        scope = scope or 'window'
+    if scope is None:
+        scope = _ic_setting('import', 'scope') or 'window'
+        explicit = _ic_setting('import', 'scope', env='RISKI_PGEN_IMPORT_SCOPE')
+        if explicit:
+            scope = explicit
+    scope = str(scope).lower()
+    if scope not in ('window', 'legacy'):
+        scope = 'window'
+    resolver_stats = None
+    if scope == 'window':
+        if window_files is not None:
+            print(f'Scope: window ({len(list(window_files))} window '
+                  'files; fallback seed from DB `data` payloads)')
+            print('PASS 1: Collecting entities (window) ...')
+            entities, url_to_key, all_tables = pass1_collect(
+                directory, files=window_files)
+            # DB-anchored resolution: every reference not in the window
+            # parse is pulled from the ingested `data` JSONB state — the
+            # crawl cache is only touched for explicit misses (spec
+            # scenarios).
+            from src.pgGenUrlResolver import WindowResolver
+            resolver = WindowResolver(
+                engine, miss_budget=int(_ic_setting(
+                    'import', 'miss_budget', env='RISKI_PGEN_MISS_BUDGET',
+                    cast=float) or 200))
+            resolver_stats = resolver.seed_unresolved(entities, url_to_key)
+            print(f"  Resolver: db_hits={resolver_stats['db_hits']} "
+                  f"db_misses={resolver_stats['db_misses']} "
+                  f"(probed {resolver_stats['probed']})")
+        else:
+            # window scope without a window file list = the CLI bulk
+            # import path: full listing (no window to import), NO DB
+            # seeding (the corpus already resolves its references from
+            # the files — seeding would only add DB chatter)
+            print('Scope: window WITHOUT window files — bulk import '
+                  'path, full listing (no DB seeding)')
+            entities, url_to_key, all_tables = pass1_collect(directory)
+    else:
+        print('PASS 1: Collecting entities ...')
+        entities, url_to_key, all_tables = pass1_collect(directory)
     print(f'  -> Found {len(entities)} entities in {len(all_tables)} tables')
     print('PASS 2: Detecting relationships ...')
     single_fk_fields, many_fields = detect_relationships(entities, url_to_key)
@@ -1051,6 +1114,18 @@ def main(directory: str) -> None:
     #print("Many values: ", {t: list(f.keys()) for t, f in many_fields.items()})
     scalar_types, scalar_colnames, scalar_quote = detect_scalar_columns(entities, single_fk_fields, many_fields)
     #print('  -> Scalar columns detected',scalar_colnames)
+    if scope == 'window':
+        # geometry anti-shrink (change: windowed-oparl-import): the
+        # window's join of scalars/FKs is derived from a NARROW corpus —
+        # the realized ingestion DDL dominates. A field that the legacy
+        # full corpus classified as a link (its `*Sid` column exists)
+        # but the window failed to resolve (DB miss) must NOT fabricate
+        # a same-named scalar column: drop it here with a counter so
+        # the phase report shows why the FK refresh was skipped.
+        scalar_types, scalar_colnames, scalar_quote = \
+            _drop_conflicting_window_scalars(
+                engine, single_fk_fields, many_fields,
+                scalar_types, scalar_colnames, scalar_quote)
 
     before_snapshot = migration_preservation_snapshot(engine)
     person_privacy = person_privacy_mode(engine)
@@ -1076,6 +1151,56 @@ def main(directory: str) -> None:
     for t in insp.get_table_names():
         print(' -', t)
     print('Done.')
+
+
+def _drop_conflicting_window_scalars(
+    engine,
+    single_fk_fields: Dict[str, Dict[str, str]],
+    many_fields: Dict[str, Dict[str, str]],
+    scalar_types: Dict[str, Dict[str, Any]],
+    scalar_colnames: Dict[str, Dict[str, str]],
+    scalar_quote: Dict[str, Dict[str, bool]],
+) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, str]],
+           Dict[str, Dict[str, bool]]]:
+    """Window-mode geometry guard (change: windowed-oparl-import).
+
+    For every (table, field) the window classified as a SCALAR column
+    while the live ingestion DDL already carries the relational twin
+    (`<field>Sid` column or an association table) the scalar candidate
+    is DROPPED — the field belongs to the realized link geometry and a
+    same-named text column would fork the schema (behavior the full
+    corpus could never produce). Returns the cleaned triple +
+    counters; never raises (best-effort DDI read)."""
+    from sqlalchemy import text
+
+    dropped: list[str] = []
+    try:
+        with engine.connect() as conn:
+            db_cols: Dict[str, set] = {}
+            for t in set(scalar_types) | set(single_fk_fields):
+                rows = conn.execute(text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = :t"), {"t": t}).fetchall()
+                db_cols[t] = {r[0] for r in rows}
+        for t, cols in list(scalar_colnames.items()):
+            live = db_cols.get(t, set())
+            for orig_key, colname in list(cols.items()):
+                # conflict detector: field f with an already-wired
+                # relational twin f'{f}Sid' (the realized single-FK
+                # object column) — drop the scalar twin so window
+                # misses cannot fabricate a text column beside the FK
+                if f"{orig_key}Sid" in live:
+                    dropped.append(f"{t}.{orig_key}")
+                    scalar_types.get(t, {}).pop(orig_key, None)
+                    cols.pop(orig_key, None)
+                    scalar_quote.get(t, {}).pop(orig_key, None)
+    except Exception as exc:  # noqa: BLE001 - guard is best-effort
+        print(f"  Warning: window geometry guard degraded: {exc}")
+        return scalar_types, scalar_colnames, scalar_quote
+    if dropped:
+        print(f"  Window geometry guard dropped conflicting window "
+              f"scalars (DB link columns win): {sorted(dropped)}")
+    return scalar_types, scalar_colnames, scalar_quote
 
 
 def ensure_person_privacy_schema(engine) -> None:

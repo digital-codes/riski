@@ -226,6 +226,48 @@
   copy — RESOLVED by the template split below; the local pins live in
   the now git-ignored `config/instance.yaml`.
 
+## 24. `pgGen` ran the full crawl cache per update (deployment never
+##      completed) — change `windowed-oparl-import` implemented
+##      2026-12-31 (operator: pull on the ka-ris host + validate once)
+
+- **Symptom**: deployment run stopped after "Found 106070 JSON files to
+  process" (PASS 1 enumerates the ENTIRE json_dir every run — the
+  crawl is windowed, the import was not); on the shared FUSE tree the
+  run never completed (the 106k listing is hours of metadata traffic;
+  the dev box merely tolerates it from fast local disk).
+  `Collection filter capabilities: {}` and the download-gate counters
+  are the healthy pre-crawl printout — unrelated.
+- **Root cause**: `pgGen.main` re-derives everything from the whole
+  corpus per run: pass1 (entity+URL maps), pass2 (geometry from value
+  shapes). The DB already retains each entity's FULL raw payload in
+  the `data` JSONB column, so an update needs only the crawl window
+  plus DB-resolved closures.
+- **Fix (change windowed-oparl-import, in-repo)**: window scope by
+  default — `syncIncremental` passes the crawl's own written-file
+  list (`save_json` capture) to `pgGen.main(window_files=[...])`;
+  `pgGenUrlResolver.WindowResolver` materializes references outside
+  the window from the DB payloads (recursive embedded registration,
+  newer-modified-wins), `url_to_key` therefore classifies geometry as
+  legacy; anti-shrink guard `_drop_conflicting_window_scalars` keeps
+  the realized link DDL authoritative; misses counted loud
+  (`import.miss_budget`). Kill switch `RISKI_PGEN_IMPORT_SCOPE=legacy`
+  (also the CLI/bulk path: window scope without a window list runs
+  the full listing without seeding). Fixture wall-clock: 5k-file
+  legacy pass1 2.23 s vs window 0.001 s (~1572×). Tests:
+  `test_unit_pgGenWindowImport.py` (8) + `integration
+  test_integration_pgGenWindowImport.py` (guards live-DB run: window
+  import never enumerates the cache) + updated
+  syncIncremental/scope wiring tests; unit suites green in both
+  interpreters (840 passed 3.12).
+- **Operator procedure on the ka-ris host**: (1) pull → (2) run
+  `python3 src/riskiUpdate.py` (window import now the default; PASS 1
+  must print "Found N JSON files" with N = this run's window, NOT
+  106k) → (3) confirm the run COMPLETES end-to-end and record the
+  durations in `results/update_summary.jsonl`. If reference misses
+  appear over `import.miss_budget`, the log names them (no silent
+  link loss); a one-off legacy full import backfills anything.
+
+
 ## 22. repos must not ship instance.yaml — template split — NEW
 ##      2026-12-30 (operator: pull on deployment hosts, then recreate
 ##      the live config)
@@ -419,6 +461,10 @@
   README Setup + cron section and the dev-box commands in
   `docs/kg*.md` now use `.venv/bin/python`. Prior workaround
   (`/home/agent/bin/python3.14`) no longer needed.
+- **2026-12-31 deployment blocker chained here**: the sync import full
+  scan of the shared crawl cache never completes on the ka-ris FUSE
+  tree (106k files; the windowed import change `windowed-oparl-import`
+  fixes the architecture — see that change for the todo-state).
 - **2026-12-31 extension (change py311-requirements-freeze)**: the
   ka-ris deployment host runs Python 3.11, where the 3.12 freeze FAILS
   (live: `numpy==2.5.5` unresolvable, candidates end at 2.4.6). Added

@@ -20,6 +20,7 @@ except ImportError:
 
 import argparse
 import logging
+import os
 
 from src.update.oparlUpdate import crawl_oparl  # module attr: monkeypatchable in tests
 
@@ -74,23 +75,45 @@ def sync(system_url: str | None = None,
 
     # Phase 1: incremental crawl. The run row is started but NOT finalised —
     # the baseline may only advance after a successful import.
+    # Window capture (change: windowed-oparl-import): every file the
+    # crawl wrote this run — the import phase must read exactly these
+    # (plus DB-resolved closures), never the full json_dir listing.
+    saved_files: set = set()
+    output_folder = output_folder or _default_output_folder()
+    prev_save = oparlUpdate.save_json
+
+    def _capturing_save(data, url):
+        prev_save(data, url)
+        saved_files.add(oparlUpdate.generate_descriptive_filename(data, url))
+
+    oparlUpdate.save_json = _capturing_save
     try:
-        crawl_oparl(system_url, baseline, recorder=recorder, finalise=False)
-    except KeyboardInterrupt:
-        logger.warning("Crawl interrupted (Ctrl-C); recording partial run.")
-        recorder.finish(success=False)
-        return 1
-    except Exception as ex:  # noqa: BLE001
-        logger.exception("Crawl phase failed: %s", ex)
-        recorder.set_end_state(baseline)  # do not advance the baseline
-        recorder.finish(success=False)
-        return 1
+        try:
+            crawl_oparl(system_url, baseline, recorder=recorder, finalise=False)
+        except KeyboardInterrupt:
+            logger.warning("Crawl interrupted (Ctrl-C); recording partial run.")
+            recorder.finish(success=False)
+            return 1
+        except Exception as ex:  # noqa: BLE001
+            logger.exception("Crawl phase failed: %s", ex)
+            recorder.set_end_state(baseline)  # do not advance the baseline
+            recorder.finish(success=False)
+            return 1
+    finally:
+        oparlUpdate.save_json = prev_save
+    window_files = sorted(
+        os.path.join(output_folder, name)
+        for name in saved_files
+        if os.path.exists(os.path.join(output_folder, name)))
+    logger.info("Sync window: %d file(s) written by this crawl "
+                "(windowed import scope)", len(window_files))
 
     # Phase 2: import the crawl output into the database (pgGen upserts
     # idempotently on oparlId — safe to re-run).
     try:
+        window_files_p = window_files
         from src.pgGen import main as pggen_main
-        pggen_main(output_folder)
+        pggen_main(output_folder, window_files=window_files_p)
     except SystemExit as ex:  # argparse-style failure inside pgGen
         logger.error("Import phase failed (exit %s); baseline NOT advanced.", ex.code)
         recorder.set_end_state(baseline)

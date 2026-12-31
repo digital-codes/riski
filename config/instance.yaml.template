@@ -44,6 +44,15 @@ oparl:
   # to this many days (superset; the import is idempotent). 0 disables.
   filter_horizon_min_days: 8
 
+import:
+  scope: window              # window | legacy (RISKI_PGEN_IMPORT_SCOPE) —
+                             # windowed-oparl-import: the update pipeline
+                             # imports only its crawl window plus DB-resolved
+                             # closures (data JSONB); legacy = the historical
+                             # full-directory scan (initial bulk import).
+  miss_budget: 200           # RISKI_PGEN_MISS_BUDGET — escalation threshold
+                             # (distinct reference URLs with no DB row)
+
 paths:
   json_dir: "/mnt_ai/data/odd26/ris/ko"
   pdf_dir: "/mnt_ai/data/odd26/ris/ko_pdf"
