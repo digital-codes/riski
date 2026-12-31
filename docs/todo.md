@@ -398,6 +398,9 @@
   (`kgMigrate --apply --skip-tags`) if sids ever resolve.
 
 ## 4. Ops: dev-box interpreter gap for the update pipeline — DONE 2026-12-03
+##    (extended 2026-12-31, change py311-requirements-freeze: per-minor
+##    freeze matrix — 3.11 deployment hosts get
+##    `requirements-py311.txt`)
 
 - **Evidence**: project venv `.venv` (git-ignored) created with
   `/usr/bin/python3.12` (3.12.16 — same series as the production
@@ -416,6 +419,25 @@
   README Setup + cron section and the dev-box commands in
   `docs/kg*.md` now use `.venv/bin/python`. Prior workaround
   (`/home/agent/bin/python3.14`) no longer needed.
+- **2026-12-31 extension (change py311-requirements-freeze)**: the
+  ka-ris deployment host runs Python 3.11, where the 3.12 freeze FAILS
+  (live: `numpy==2.5.5` unresolvable, candidates end at 2.4.6). Added
+  `requirements-py311.txt` (freeze on `/usr/bin/python3.11`; spaCy
+  model pin identical, numpy→2.4.6, httpx-0.29.0 pulls +httpx2
+  +httpcore2 +truststore transitives). Verified live on 3.11: import
+  sweep 18/18 OK, unit suite 839 passed / 9 skipped, `pip install
+  --dry-run -r requirements-py311.txt` resolves with zero errors.
+  Guard: `src/tests/test_unit_requirements.py` (file presence, pin-only
+  parsing, name-set subset with documented transitive additions, header
+  interpreter note, identical spaCy model pin — 6 tests, green under
+  both interpreters). README Setup carries the per-host install
+  matrix; `.venv311` git-ignored.
+- **Deployment steps for the ka-ris host (3.11)**: pull this revision →
+  `python3.11 -m venv .venv && .venv/bin/pip install -r
+  requirements-py311.txt` (must complete without the numpy 2.5.5
+  failure) → sanity `--import` sweep once + `--check` from §22/§23
+  (copy template config first). Change
+  `py311-requirements-freeze` committed `7926a45`.
 
 ## 5. `test_integration_updateReport` hermeticity (pre-existing)
 

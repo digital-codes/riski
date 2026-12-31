@@ -1,6 +1,10 @@
-# riski pinned dependency set (pip freeze, Python 3.12.16, linux x86_64).
+# riski pinned dependency set for PYTHON 3.12 (pip freeze, Python 3.12.16, linux x86_64).
+# The py3.11 deployment freeze lives in requirements-py311.txt — do NOT mix freezes:
+# pins for compiled packages (numpy, blis, thinc, ...) are interpreter-minor specific
+# (on 3.11, numpy==2.5.5 is unresolvable; 3.11 tops out at 2.4.6).
 # Regenerate: .venv/bin/pip freeze --exclude pip --exclude setuptools --exclude wheel > requirements.txt
 # Install on prod (python3.12): python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# Verify: .venv/bin/python -m pytest src/tests -m unit (import sweep + suite, todo 4).
 # spacy model (de_core_news_md) is pinned below as a direct-URL wheel.
 annotated-doc==0.0.7
 annotated-types==0.8.0
