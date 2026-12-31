@@ -1165,7 +1165,52 @@ def render_report(ctx: RunContext, registry: PhaseRegistry,
             lines.append(f"- {err}")
         lines.append("")
 
-    report_path.write_text("\n".join(lines), encoding="utf-8")
+    text = "\n".join(lines)
+    _write_report_resilient(report_path, text)
+
+
+def _write_report_resilient(report_path: Path, text: str,
+                            attempts: int = 3) -> str | None:
+    """Deployability report writer (change: update-report-stale-handle,
+    deployment finding 2026-12-31 15:43): the FUSE share invalidated the
+    report's file handle mid-run (OSError 116 Stale file handle) and the
+    final re-render crashed the process AFTER every phase had succeeded.
+    Write via a temp file + atomic replace with brief retries; on final
+    failure return a local fallback path (repo results/) instead of
+    raising so the run's exit code reflects the PHASES, not a share
+    hiccup."""
+    import time
+
+    for attempt in range(1, attempts + 1):
+        tmp = report_path.with_suffix(f".tmp{os.getpid()}")
+        try:
+            tmp.write_text(text, encoding="utf-8")
+            os.replace(tmp, report_path)
+            return None
+        except OSError as exc:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            if attempt < attempts:
+                time.sleep(1.0 * attempt)
+                continue
+            fallback = Path("results") / report_path.name
+            fallback.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                fb_tmp = fallback.with_suffix(f".tmp{os.getpid()}")
+                fb_tmp.write_text(text, encoding="utf-8")
+                os.replace(fb_tmp, fallback)
+                print(f"[report] {report_path}: {exc} — resolved with a "
+                      f"local copy at {fallback}", flush=True)
+                return str(fallback)
+            except OSError as exc2:
+                print(f"[report] {report_path}: {exc} — local fallback "
+                      f"also failed ({exc2}); report text printed to log",
+                      flush=True)
+                print(text, flush=True)
+                return str(fallback)
 
 
 # ----------------------------------------------------------------------

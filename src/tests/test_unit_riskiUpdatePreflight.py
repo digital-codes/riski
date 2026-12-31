@@ -3,6 +3,10 @@ update-preflight-dirs, 2026-12-28): directory initialisation + writability
 probes, env-export validation per selected phase, path-contract clash
 detection, CLI --check wiring. No live DB, no real crawler, no real LLM."""
 
+import builtins
+import os
+import pathlib
+
 import pytest
 from sqlalchemy import create_engine
 
@@ -350,3 +354,53 @@ def test_phase_dirs_follow_instance_config_paths(tmp_path, monkeypatch):
                 _os.environ.pop(key, None)
         ic.clear_cache()
         importlib.reload(ru)
+
+
+class TestReportResilientWriter:
+    """Deployment finding 2026-12-31 15:43 (todo 24): the FUSE share
+    invalidated the report file handle mid-run; the final re-render
+    crashed the process AFTER every phase succeeded. The writer must
+    retry (temp+replace) and degrade to a local copy, never raise."""
+
+    def test_primary_writes_via_temp_then_replaces(self, tmp_path, capsys):
+        report = tmp_path / "update_report.md"
+        assert ru._write_report_resilient(report, "body") is None
+        assert report.read_text(encoding="utf-8") == "body"
+        assert not any(p.name.startswith("update_report.tmp")
+                       for p in tmp_path.iterdir())
+
+    def test_stale_handle_falls_back_to_results(self, monkeypatch, tmp_path,
+                                                capsys):
+        (tmp_path / "dead").mkdir()
+        dead = tmp_path / "dead" / "unmountable.md"
+        real_write = pathlib.Path.write_text
+
+        def failing_write(self, *a, **k):
+            if "dead" in str(self):
+                raise OSError(116, "Stale file handle")
+            return real_write(self, *a, **k)
+
+        monkeypatch.setattr(pathlib.Path, "write_text", failing_write)
+        monkeypatch.chdir(tmp_path)
+        fallback = ru._write_report_resilient(dead, "body")
+        assert fallback and "results" in fallback
+        out = capsys.readouterr().out
+        assert "Stale file handle" in out
+        assert "local copy" in out
+        assert (tmp_path / "results" / "unmountable.md").read_text(
+            encoding="utf-8") == "body"
+
+    def test_never_raises_even_when_both_fail(self, monkeypatch, tmp_path,
+                                              capsys):
+        # every filesystem write side (temp write on primary AND on the
+        # local fallback) raises — the writer must still not raise
+        # (the run's exit code reflects the phases, not a share hiccup)
+
+        def boom(*a, **k):
+            raise OSError(116, "Stale file handle")
+
+        monkeypatch.setattr("pathlib.Path.write_text", boom, raising=True)
+        monkeypatch.chdir(tmp_path)
+        assert ru._write_report_resilient(
+            tmp_path / "r.md", "body") is not None
+        assert "Stale file handle" in capsys.readouterr().out
