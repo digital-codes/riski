@@ -35,7 +35,7 @@ Four pipeline stages on two shared layers (`src/db` — central DB access with r
 3. **Dependencies**: one pinned `pip freeze` per supported Python minor (each includes the spaCy model `de_core_news_md` as a direct-URL wheel). Install the file matching the host's interpreter:
    - Python 3.12 (dev box / primary production): `requirements.txt` → `python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt`
    - Python 3.11 hosts: `requirements-py311.txt` → `python3.11 -m venv .venv && .venv/bin/pip install -r requirements-py311.txt`
-   Do NOT cross-install: pins of compiled packages (numpy, blis, thinc, …) are interpreter-minor specific (first failure: `numpy==2.5.5` unresolvable on 3.11, candidates end at 2.4.6). Regenerate a freeze FROM that interpreter after dependency changes (`.venv/bin/pip freeze --exclude pip --exclude setuptools --exclude wheel > requirements-py<minor>.txt`) and verify with the unit suite (`pytest src/tests -m unit`); a consistency guard test keeps the files aligned (same package-name set; versions may differ per interpreter).
+   Do NOT cross-install: pins of compiled packages (numpy, blis, thinc, …) are interpreter-minor specific (first failure: `numpy==2.5.5` unresolvable on 3.11, candidates end at 2.4.6). Regenerate a freeze FROM that interpreter after dependency changes (`.venv/bin/pip freeze --exclude pip --exclude setuptools --exclude wheel > requirements-py<minor>.txt`) and verify with the unit suite (`pytest src/tests -m unit`); a consistency guard test keeps the files aligned (same package-name set; versions may differ per interpreter). Full py3.11 first-deployment flow (venv → config template → keys → `--check` → cron): `docs/deployment-py311.md`.
 
 ## Data model (PostgreSQL)
 
@@ -114,7 +114,7 @@ Nightly cron pattern (deployment host `/srv/riski`, system `python3`):
     /usr/bin/python3 /srv/riski/src/riskiUpdate.py >> /var/log/riski-update.log 2>&1
 ```
 
-On a dev box (system `python3` may lack spacy/pgvector) run the pipeline and all module commands with the project venv instead: `.venv/bin/python src/riskiUpdate.py` (and analogously `.venv/bin/python -m …` / `.venv/bin/python scripts/…`). The `.venv` is created per the Setup section and contains the full pinned dependency set.
+On a dev box (system `python3` may lack spacy/pgvector) run the pipeline and all module commands with the project venv instead: `.venv/bin/python src/riskiUpdate.py` (and analogously `.venv/bin/python -m …` / `.venv/bin/python scripts/…`). The `.venv` is created per the Setup section and contains the full pinned dependency set (same on py3.11 hosts — `docs/deployment-py311.md`).
 
 ## Person privacy: encryption & decryption workflow
 

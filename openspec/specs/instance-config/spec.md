@@ -91,6 +91,45 @@ unchanged: same env name, same effective default, same parsing.
   file sets the mapped key
 - **THEN** the config file value applies
 
+### Requirement: Per-interpreter pinned dependency sets
+
+The repository SHALL ship one pinned dependency freeze per supported
+CPython minor the pipeline is deployed on: `requirements.txt` (Python
+3.12, dev box / primary production) and `requirements-py311.txt`
+(Python 3.11 hosts; ka-ris deployment pattern, full flow in
+`docs/deployment-py311.md`). Each freeze SHALL resolve on its target
+interpreter (`pip install -r <file>` with zero "no matching
+distribution" errors) and carry the full import surface; compiled
+package pins (numpy, blis, thinc, …) are interpreter-minor specific
+(motivation: numpy==2.5.5 frozen on 3.12 is unresolvable on 3.11,
+candidates end at 2.4.6).
+
+#### Scenario: Deployment host with Python 3.11 builds its venv from the repo
+- **WHEN** `python3.11 -m venv .venv` and `pip install -r
+  requirements-py311.txt` run on a Python 3.11 host against the repo
+  checkout
+- **THEN** pip resolves every pin, the full pipeline import surface is
+  importable, and the unit suite passes
+
+#### Scenario: Freeze consistency guard
+- **WHEN** the dependency-consistency guard test runs
+  (`test_unit_requirements.py`)
+- **THEN** every shipped freeze exists and parses pin-only, every
+  package name frozen for 3.12 is also pinned for 3.11 (additional
+  pip-resolved transitives allowed), and each file's header names its
+  target Python minor only (no cross-target notes)
+
+### Requirement: Interpreter note in every requirements file
+
+Every shipped requirements freeze SHALL carry a header comment naming
+its target Python minor and the regeneration/verification command, so
+regeneration sessions cannot reuse the wrong interpreter.
+
+#### Scenario: Header names the target interpreter
+- **WHEN** a freeze file is read
+- **THEN** its header states the target Python minor and how the freeze
+  is regenerated and verified
+
 ### Requirement: Verbatim env-default guard
 An enforcement test SHALL grep module code (src/ and scripts/, excluding
 tests) for verbatim `os.getenv` literal defaults and only accept names
