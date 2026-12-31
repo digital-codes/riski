@@ -159,7 +159,8 @@ class TestPathLiteralGuard:
     plain constants (DEFAULT_NEWSLETTER_DIR) and sys.path bootstraps
     slipped through (todo 25)."""
 
-    ALLOWED = {"src/instanceConfig.py"}  # the DEFAULTS anchor lives here
+    ALLOWED: set[str] = set()   # the anchor ITSELF derives from the
+    # shipped template now — no code file may carry a host path literal
 
     PATH_RE = re.compile(
         r"['\"](/mnt_ai|/home/agent|/home/okl)[^'\"]*['\"]")

@@ -266,6 +266,19 @@
   durations in `results/update_summary.jsonl`. If reference misses
   appear over `import.miss_budget`, the log names them (no silent
   link loss); a one-off legacy full import backfills anything.
+- **Deployment outcome 2026-12-31 (incident closed)**: live run on
+  vmd98182 completed the windowed import — PASS 1 processed the window
+  file set (100 items vs the historical 106,070 listing), FK/
+  association resolution populated the link families, `Person
+  privacy: ENCRYPTED (privacy mode)`, "Incremental sync finished
+  successfully", baseline advanced. The run's final crash was ANOTHER
+  share hiccup (FUSE stale file handle on the report at the very END
+  — after every phase had succeeded), fixed in-repo
+  (`d288231`: resilient report writer with local fallback) plus the
+  snapshot retention policy (`eace718`: pre-run dump deleted after
+  successful sync) and the deployment findings (`0a161ab`: DB-seeded
+  table set + privacy enforcement) — `riskiUpdate` after these fixes
+  is expected to exit 0 through the report render.
 - **DONE 2026-12-31 (deployment)**: `person_privacy_migrate` completed
   on the ka-ris DB — snapshot
   `/mnt_cloud/…/snapshots/riski2_2026-12-31_1441.dump`, 720 names

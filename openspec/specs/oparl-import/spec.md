@@ -55,6 +55,49 @@ The incremental updater SHALL crawl the OParl API from the last recorded run sta
 - **WHEN** an entity was created before the baseline but modified after it, and the endpoint supports `modifiedSince`
 - **THEN** the entity is fetched and logged with status `modified`
 
+### Requirement: Windowed import (change windowed-oparl-import, 2026-12-31)
+The import SHALL consume the sync WINDOW — the file list the crawl wrote
+in this run (captured per file) — and SHALL NOT enumerate the full
+crawl cache (`json_dir`) upfront. Resolution order for reference URLs:
+(1) window-internal maps, (2) the ingested database — every main-table
+row keeps the FULL raw OParl payload in its `data` JSONB column, so a
+referenced entity materializes back into the import model (recursive
+embedded sub-entities, `modified` newer-wins, sources `db:<oparlId>`),
+(3) misses counted loudly (per-table `import.miss_budget` escalation)
+and never silently dropped. Window-derived geometry SHALL be guarded
+against shrink: a field whose `*Sid` column exists in the realized DDL
+cannot fabricate a same-named scalar column. The pre-run snapshot dump
+SHALL be deleted when the incremental sync finishes successfully
+(owner retention policy — recovery window closed; only this run's
+exact dump file). The legacy full-directory scan SHALL remain reachable
+via `RISKI_PGEN_IMPORT_SCOPE=legacy` (initial bulk
+import/rebuild).
+
+#### Scenario: Update import reads only its window
+- **WHEN** the sync window contains N new/modified entities
+- **THEN** PASS 1 parses exactly the N window files (plus DB-resolved
+  closures), never a full `json_dir` enumeration
+
+#### Scenario: DB-resolved links without cache reads
+- **WHEN** a windowed Paper references a Consultation crawled months
+  earlier (payload exists in the DB `data` column)
+- **THEN** the association resolves from the data payload without any
+  crawl-cache read and the FK/association rows land through the DB
+  `oparlId → sid` map
+
+#### Scenario: Geometry stays realized-DDL-stable
+- **WHEN** the window fails to resolve a field the realized DDL already
+  wired as a link (`<field>Sid` exists)
+- **THEN** the conflicting window scalar candidate is dropped with a
+  loud counter (no schema fork), and misses are budget-bounded
+  (`import.miss_budget` name in the report)
+
+#### Scenario: Pre-run snapshot retention follows sync success
+- **WHEN** the incremental sync finishes successfully (or fails)
+- **THEN** this run's pre-run dump is deleted (resp. retained on
+  failure/share-error), recorded in the sync counters; other dumps are
+  untouched
+
 #### Scenario: Endpoint ignoring the filter falls back
 - **WHEN** a collection returns the same unfiltered result set despite a timestamp filter (or rejects the request)
 - **THEN** the collection is fetched in full for this run, a warning is logged, and the run record marks the collection as full-fetched

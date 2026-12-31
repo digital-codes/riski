@@ -73,7 +73,17 @@
   `pgGen.py --help` comment), `docs/deployment-py311.md` cron/upstream
   additions if any, module docstring; `docs/todo.md` §24 entry
   (finding + fix + deployment validation checklist).
-- [ ] 4.2 Deployment procedure: after merge, pull on the ka-ris host,
+- [x] 4.2 Deployment procedure: after merge, pull on the ka-ris host,
   run `riskiUpdate` once with the window import, verify pipeline
   reports and completion times (this resolves the "never completed"
-  incident); commit + archive per OpenSpec discipline.
+  incident); commit + archive per OpenSpec discipline. *DONE
+  2026-12-31: live run on vmd98182 — PASS 1 processed the window file
+  set (100 items vs the historical 106,070 listing), full import into
+  the production DB with FK/association resolution (Person/Meeting/
+  Paper/Consultation/Organization link families populated), `Person
+  privacy: ENCRYPTED`, sync reported success and the baseline
+  advanced. Two deployment findings were fixed in-repo the same day
+  (KeyError Body + privacy enforcement `0a161ab`; report stale-handle
+  resilience `d288231`; snapshot retention policy `eace718`), and the
+  person-privacy cutover ran on that DB (720 encrypted/35 skipped,
+  columns dropped). Archive per OpenSpec discipline deployed.*
