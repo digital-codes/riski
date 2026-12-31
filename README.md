@@ -115,6 +115,7 @@ Nightly cron pattern (deployment host `/srv/riski`, system `python3`):
 ```
 
 On a dev box (system `python3` may lack spacy/pgvector) run the pipeline and all module commands with the project venv instead: `.venv/bin/python src/riskiUpdate.py` (and analogously `.venv/bin/python -m …` / `.venv/bin/python scripts/…`). The `.venv` is created per the Setup section and contains the full pinned dependency set (same on py3.11 hosts — `docs/deployment-py311.md`).
+Update-pipeline phases are window-scoped by default (change windowed-oparl-import + same-day follow-ups): the import reads only the crawl window plus DB-resolved closures (`data` JSONB), OCR and summaries consume only this run's capture lists, and the pre-run snapshot is deleted after a successful sync. Full-cache scans (backfills) run via the explicit `legacy` scopes (`RISKI_PGEN_IMPORT_SCOPE` / `RISKI_OCR_SCOPE` / `RISKI_SUMMARIZE_SCOPE`). A run whose tree predates the fix ends cheap: pull the revisions and rerun — see `docs/todo.md` §28 for the mid-run rescue recipe.
 
 ## Person privacy: encryption & decryption workflow
 

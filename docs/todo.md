@@ -384,7 +384,8 @@
 - **Audit** (2026-12-31). Same failure type as the PASS-1/OCR symptom:
   any phase walking the shared cache (json_dir/pdf_dir/extracted_dir)
   hangs the deployment run. Verdict per phase after the fix:
-  * `snapshot` — DB-side pg_dump + small report dir: no share scan
+  * `snapshot` — DB-side pg_dump + small report dir: no share scan;
+    pre-run dump DELETED after a successful sync (§27)
   * `sync` — window-scoped crawl (401-horizon probe + json/pdf capture)
   * `ocr` — `find_missing_window` over the crawl's capture list;
     full-scan only for `import.ocr_scope=legacy` (backfills)
@@ -404,6 +405,33 @@
   `import.ocr_scope` / `import.summarize_scope`, both added to the
   required manifest. Suites touched: pgSummarize (window) +
   riskiUpdatePreflight + instanceConfig — 82 passed.
+- **Mid-run rescue recipe** (a run whose tree predates the fix, e.g.
+  the deployment run that finished OCR but hung in the old
+  `summaries`): terminate the phase, `git pull`, then replay ONLY the
+  run's md window from the stage ledger (a fresh run would see OCR
+  done and produce an empty summaries window, leaving this run's
+  oversized docs unsummarized for days):
+  ```bash
+  .venv311/bin/python - <<'PY'
+  from pathlib import Path
+  from sqlalchemy import text
+  from src.db import get_engine
+  from src.instanceConfig import section
+  from src.update.pgSummarize import _run_summarizer
+  MD = Path(section("paths")["extracted_dir"])
+  SUMS = Path(section("paths")["sums_dir"])
+  with get_engine().connect() as c:
+      keys = [r[0] for r in c.execute(text(
+          "SELECT key FROM \"fileStageStatus\" WHERE stage='ocr' "
+          "AND status='done' AND substring(updated::text,1,10)='2026-12-31'"
+      )).fetchall()]
+  files = [MD / f"{k}.md" for k in keys if (MD / f"{k}.md").is_file()]
+  print("rescue window:", len(files), "md file(s)")
+  files and _run_summarizer(MD, SUMS, files=files)
+  PY
+  ```
+  then rerun `python src/riskiUpdate.py` — empty sync/ocr/summaries
+  windows are the expected steady state of the resumed run.
 
 
 ## 22. repos must not ship instance.yaml — template split — NEW

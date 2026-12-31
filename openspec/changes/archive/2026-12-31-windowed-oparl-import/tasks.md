@@ -87,3 +87,38 @@
   resilience `d288231`; snapshot retention policy `eace718`), and the
   person-privacy cutover ran on that DB (720 encrypted/35 skipped,
   columns dropped). Archive per OpenSpec discipline deployed.*
+
+## Amendment 2026-12-31 (same-day deployment follow-ups — all done)
+
+- [x] 5.1 PDF window capture (`write_pdf_bytes` single write point in
+  `oparlUpdate`, `SAVED_PDF_FILES` reset/filled per sync,
+  `sync(..., window_out=…)`); `_phase_sync` hands `ctx.pdf_window` to
+  the pipeline.
+- [x] 5.2 OCR window scope: `pgOcr.find_missing_window` /
+  `find_missing_files` (explicit list, gate-aware like legacy);
+  `riskiUpdate._ocr_stats_with_keys` window mode; empty window =
+  empty phase (the full pdf_dir listing hung the 2 h phase budget on
+  the deployment share). Knob `import.ocr_scope` (env
+  `RISKI_OCR_SCOPE`; legacy = one-off backfill).
+- [x] 5.3 Phase audit for the same failure type ("every update phase
+  enumerates the cache"): `summaries` was the remaining trap
+  (whole-tree read + corpus q98 stat). Window mode in
+  `pgSummarize._run_summarizer(files=…)`; per-file CUTOFF
+  classification; empty window → empty phase; knob
+  `import.summarize_scope` (env `RISKI_SUMMARIZE_SCOPE`).
+  content/teasers/geo/tags/pii_masks/protocols/grounding audited
+  DB-driven / sums-dir-scoped (no share enumeration).
+- [x] 5.4 Report writer resilience (`_write_report_resilient`: temp
+  file + atomic replace with retries, local `results/` fallback,
+  never raises) — the first live run crashed at the FINAL re-render
+  (OSError 116 stale file handle) AFTER every phase had succeeded.
+- [x] 5.5 Pre-run snapshot retention (owner policy):
+  `_remove_snapshot_if_sync_ok` deletes the exact dump this run
+  created once the sync phase is ok; retained on failure/share error;
+  decision recorded in the sync counters → report + summary log.
+- [x] 5.6 Main spec sync: `oparl-import` gained the "Windowed import"
+  and "No phase enumerates the crawl cache" requirements (validator
+  45/0 after de-duplicating requirement headers).
+- [x] 5.7 Mid-run rescue recipe (a tree predating the fix: terminate,
+  pull, replay this run's md window from the stage ledger, then rerun)
+  recorded in docs/todo.md §28.
