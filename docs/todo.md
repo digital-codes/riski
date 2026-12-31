@@ -266,6 +266,22 @@
   durations in `results/update_summary.jsonl`. If reference misses
   appear over `import.miss_budget`, the log names them (no silent
   link loss); a one-off legacy full import backfills anything.
+- **First live run (update_report_2026-12-31_1112) — fixed in-repo**
+  (commit `0a161ab`): (a) `KeyError: 'Body'` — DB-seeded closure
+  entities referenced tables outside the window's own file set; the
+  tables set now includes the seeded entities. (b) `Person privacy:
+  LEGACY plaintext` — THIS database instance never got the
+  person-privacy cutover (the 2026-12-04 run covered the original
+  production DB only): `Person.name` still exists beside the
+  provisioned `Person_meta` facade. Window imports enforce privacy
+  mode there; **operator action on the ka-ris DB**: run the cutover
+  migration once (keys are wired on that host:
+  `PERSON_NAME_PUBLIC_KEY=/home/okl/.ris-keys/person_names_public.pem`,
+  `PERSON_NAME_PRIVATE_KEY=…/person_names_private.pem`):
+  `.venv/bin/python -m scripts.person_privacy_migrate` (snapshot-first
+  behavior, `--dry-run` available; idempotent; the legacy
+  `name/givenname/familyname` columns are dropped after the names are
+  encrypted into `Person_meta`).
 
 
 ## 22. repos must not ship instance.yaml — template split — NEW

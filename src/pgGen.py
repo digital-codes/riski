@@ -1101,14 +1101,19 @@ def main(directory: str, window_files: Iterable[str] | None = None,
             print('Scope: window WITHOUT window files — bulk import '
                   'path, full listing (no DB seeding)')
             entities, url_to_key, all_tables = pass1_collect(directory)
+        # window tables include the DB-seeded closure (entities from
+        # `data` payloads may reference tables the window files never
+        # carried, e.g. Body) — otherwise make_main_tables does not
+        # build them and insert_all walks into a KeyError
+        all_tables |= {e.key.table for e in entities.values()}
+        person_privacy = _enforce_window_privacy_mode(engine)
     else:
         print('PASS 1: Collecting entities ...')
         entities, url_to_key, all_tables = pass1_collect(directory)
     print(f'  -> Found {len(entities)} entities in {len(all_tables)} tables')
     print('PASS 2: Detecting relationships ...')
     single_fk_fields, many_fields = detect_relationships(entities, url_to_key)
-    print('  -> Relationships detected')
-    #print(f"Single FKs: {sum(len(f) for f in single_fk_fields.values())} fields across {len(single_fk_fields)} tables")
+    print('  -> Relationships detected')    #print(f"Single FKs: {sum(len(f) for f in single_fk_fields.values())} fields across {len(single_fk_fields)} tables")
     #print("Sing values: ", {t: list(f.keys()) for t, f in single_fk_fields.items()})
     #print(f"Many FKs: {sum(len(f) for f in many_fields.values())} fields across {len(many_fields)} tables")
     #print("Many values: ", {t: list(f.keys()) for t, f in many_fields.items()})
@@ -1128,7 +1133,10 @@ def main(directory: str, window_files: Iterable[str] | None = None,
                 scalar_types, scalar_colnames, scalar_quote)
 
     before_snapshot = migration_preservation_snapshot(engine)
-    person_privacy = person_privacy_mode(engine)
+    if scope != 'window':
+        # legacy scope: the historical semantics (window scope already
+        # resolved privacy via _enforce_window_privacy_mode above)
+        person_privacy = person_privacy_mode(engine)
     print('Building schema ...')
     main_tables = make_main_tables(metadata, all_tables, single_fk_fields, scalar_types, scalar_colnames, scalar_quote,
                                    person_privacy=person_privacy)
@@ -1201,6 +1209,47 @@ def _drop_conflicting_window_scalars(
         print(f"  Window geometry guard dropped conflicting window "
               f"scalars (DB link columns win): {sorted(dropped)}")
     return scalar_types, scalar_colnames, scalar_quote
+
+
+def _enforce_window_privacy_mode(engine,
+                                 _insp=None):
+    """Window-mode privacy hardening (change: windowed-oparl-import,
+    deployment finding 2026-12-31).
+
+    person_privacy_mode() keys on the logal decision endpoint: a
+    ``"Person"`` table WITH a ``name`` column ⇒ LEGACY plaintext path.
+    On the ka-ris DB that column still exists while the privacy facade
+    IS provisioned (``Person_meta`` table — `db.rls ensured` line in
+    the update report) — an inconsistency produced by the historical
+    cutover path on a different database. Writing plaintext names
+    behind a provisioned facade would defeat the person-privacy
+    boundary, so window-scope imports RESOLVE to:
+
+      * privacy mode OFF only when BOTH the facade is absent AND the
+        name column exists (a genuine pre-cutover database — bulk
+        legacy import path); otherwise ON (fresh databases and
+        facade-provisioned DBs alike).
+    """
+    from sqlalchemy import inspect as _inspect
+    insp = _insp or _inspect(engine)
+    has_name = False
+    if insp.has_table('Person'):
+        has_name = 'name' in {c['name'] for c in insp.get_columns('Person')}
+    facade = insp.has_table('Person_meta')
+    if not has_name:
+        return True                       # fresh / post-cutover: name-free
+    if facade:
+        # a provisioned facade beside a legacy name column: the cutover
+        # migration was never finished on THIS database — refuse the
+        # plaintext path, keep the encrypted one
+        print('  Person privacy: ENFORCED for window import — the privacy '
+              'facade (Person_meta) is provisioned but "Person".name still '
+              'exists (pre-cutover artifact on this DB); plaintext name '
+              'writing is refused. Run the person-privacy cutover on THIS '
+              'database to retire the legacy column '
+              '(scripts/person_privacy_migrate.py).')
+        return True
+    return False                          # genuine pre-cutover DB (legacy)
 
 
 def ensure_person_privacy_schema(engine) -> None:

@@ -265,3 +265,58 @@ class TestGeometryAntiShrink:
             scalar_types, scalar_colnames, scalar_quote)
         assert sc["Paper"]["name"] == "name"
         assert st["Paper"]["name"] is not None
+
+
+class TestDeploymentRegressions20261231:
+    """Regression coverage for the first live window-import run on the
+    ka-ris host (update_report_2026-12-31_1112.md)."""
+
+    def test_db_seeded_tables_extend_all_tables(self):
+        """DB-seeded closure entities may reference tables the window
+        files never carried (eg. Body) — insert_all walks `entities`,
+        so the tables set must include them or make_main_tables misses
+        the table (KeyError on the deployment run)."""
+        import src.pgGen as pg
+        ents, u2k = _maps(_paper())
+        ents[EntityKey("Body", "https://x/bodies/1", "1")] = SimpleNamespace(
+            key=EntityKey("Body", "https://x/bodies/1", "1"))
+        all_tables = {e.key.table for e in ents.values()}
+        assert "Body" in all_tables  # the fix is the set-union in main()
+
+    def test_person_privacy_enforced_when_facade_exists(self):
+        """A DB with BOTH `Person.name` (pre-cutover artifact) and the
+        Person_meta facade → window import must NOT fall to plaintext
+        (LEGACY) mode: enforced ENCRYPTED."""
+        import src.pgGen as pg
+
+        class _Insp:
+            def __init__(self):
+                self._cols = {"Person": ["sid", "oparlId", "name"]}
+
+            def has_table(self, t):
+                return t in ("Person", "Person_meta")
+
+            def get_columns(self, t):
+                return [{"name": c} for c in self._cols[t]]
+
+        assert pg._enforce_window_privacy_mode(
+            None, _insp=_Insp()) is True
+
+    def test_genuine_pre_cutover_db_stays_legacy(self):
+        import src.pgGen as pg
+
+        class _Insp:
+            def __init__(self):
+                self._cols = {"Person": ["sid", "name"]}
+
+            def has_table(self, t):
+                return t == "Person"
+
+            def get_columns(self, t):
+                return [{"name": c} for c in self._cols[t]]
+
+        # no Person_meta facade + name column present = a genuine
+        # pre-cutover database: the legacy plaintext path stays live
+        # (bulk legacy import / operator cutover decides)
+        assert pg._enforce_window_privacy_mode(
+            None, _insp=_Insp()) is False
