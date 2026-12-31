@@ -266,6 +266,15 @@
   durations in `results/update_summary.jsonl`. If reference misses
   appear over `import.miss_budget`, the log names them (no silent
   link loss); a one-off legacy full import backfills anything.
+- **DONE 2026-12-31 (deployment)**: `person_privacy_migrate` completed
+  on the ka-ris DB — snapshot
+  `/mnt_cloud/…/snapshots/riski2_2026-12-31_1441.dump`, 720 names
+  encrypted into `Person_meta`, 35 skipped (no display name), 755
+  `Person.data` JSONB records redacted, legacy columns
+  `name/givenname/familyname` DROPPED. The last pre-cutover artifact on
+  this DB is retired; `person_privacy_mode()` resolves True naturally
+  now. ✓ Post-check for the next update run: `Person privacy: ENCRYPTED
+  (privacy mode)` (not ENFORCED).
 - **First live run (update_report_2026-12-31_1112) — fixed in-repo**
   (commit `0a161ab`): (a) `KeyError: 'Body'` — DB-seeded closure
   entities referenced tables outside the window's own file set; the
@@ -274,14 +283,11 @@
   person-privacy cutover (the 2026-12-04 run covered the original
   production DB only): `Person.name` still exists beside the
   provisioned `Person_meta` facade. Window imports enforce privacy
-  mode there; **operator action on the ka-ris DB**: run the cutover
-  migration once (keys are wired on that host:
-  `PERSON_NAME_PUBLIC_KEY=/home/okl/.ris-keys/person_names_public.pem`,
-  `PERSON_NAME_PRIVATE_KEY=…/person_names_private.pem`):
-  `.venv/bin/python -m scripts.person_privacy_migrate` (snapshot-first
-  behavior, `--dry-run` available; idempotent; the legacy
-  `name/givenname/familyname` columns are dropped after the names are
-  encrypted into `Person_meta`).
+  mode there; **DONE 2026-12-31**: the cutover
+  migration ran on the ka-ris DB (snapshot
+  `/mnt_cloud/…/snapshots/riski2_2026-12-31_1441.dump`; 720 encrypted /
+  35 skipped-no-name / 755 JSONB redacted; legacy columns DROPPED) —
+  see §24 first-bullet "Operator procedure".
 
 
 ## 25. hard-coded host paths in module code — swept 2026-12-31
