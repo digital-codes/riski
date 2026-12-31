@@ -44,7 +44,8 @@ def _default_output_folder() -> str:
 def sync(system_url: str | None = None,
          output_folder: str | None = None,
          last_date: str | None = None,
-         recorder=None) -> int:
+         recorder=None,
+         window_out: list | None = None) -> int:
     """Crawl incrementally, then import the crawled JSON into PostgreSQL.
 
     ``system_url``/``output_folder`` default to the instance config (env
@@ -87,6 +88,11 @@ def sync(system_url: str | None = None,
         saved_files.add(oparlUpdate.generate_descriptive_filename(data, url))
 
     oparlUpdate.save_json = _capturing_save
+    # pdf window capture (change: windowed-oparl-import follow-up): the
+    # OCR window = the PDFs written by THIS crawl (grabbed from the
+    # module-level SAVED_PDF_FILES set; reset here for exact scope)
+    oparlUpdate.SAVED_PDF_FILES.clear()
+    saved_pdf_files = oparlUpdate.SAVED_PDF_FILES
     try:
         try:
             crawl_oparl(system_url, baseline, recorder=recorder, finalise=False)
@@ -105,8 +111,14 @@ def sync(system_url: str | None = None,
         os.path.join(output_folder, name)
         for name in saved_files
         if os.path.exists(os.path.join(output_folder, name)))
+    if window_out is not None:
+        # the PDF window: paths written by the crawl (absolute, existing)
+        window_out.clear()
+        window_out.extend(sorted(
+            p for p in saved_pdf_files if os.path.exists(p)))
     logger.info("Sync window: %d file(s) written by this crawl "
-                "(windowed import scope)", len(window_files))
+                "(windowed import scope; %d pdf)",
+                len(window_files), len(window_out or []))
 
     # Phase 2: import the crawl output into the database (pgGen upserts
     # idempotently on oparlId — safe to re-run).

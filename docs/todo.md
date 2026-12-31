@@ -205,10 +205,25 @@
   ```
   (3) prevent recurrence server-side:
   `ALTER SYSTEM SET idle_in_transaction_session_timeout = '60min';`
-  (4) verify the DB host config (`DB_HOST`/`POSTGRES_URL` env or
+- **Follow-up 2026-12-31 (horizon MOVED — knob widened)**: measured
+  live 12-30: −8d OK / −7d 401; today (12-31 15:4x): −8.00d/−7.98d 401,
+  −9d 200 (items 6/12/60 at 9/14/21d). The daily deployment run
+  aborted BEFORE any crawl (by design; baseline preserved). Supplied
+  fix: shipped default + deployment live config
+  `oparl.filter_horizon_min_days: 8 → 10` (live override
+  `RISKI_OPARL__FILTER_HORIZON_MIN_DAYS` also works without a pull).
+  Verified live: tracked baseline 15:26 → widened 2026-12-21T16:04 with
+  a 200 second probe → the run proceeds. Note: the horizon moves
+  without upstream announcements — if the run aborts again with "even
+  with the widened baseline", re-probe (orders: papers
+  `modified_since=now-Nd`) and bump the knob; if NOTHING below
+  ~30d resolves the endpoint is in a server-side incident (contact
+  upstream; the abort protects the baseline).
+- (4) verify the DB host config (`DB_HOST`/`POSTGRES_URL` env or
   `src/private.py` — NOT `config/instance.yaml`, which only carries
   paths) is reachable, else the new 30 s connect timeout at least
   reports the problem instead of hanging.
+
 - **Follow-up 2026-12-30 (ocr/sums dir derivation)**: `riskiUpdate` took
   PDF_DIR/MD_DIR/SUMS_DIR from the bare `RISKI_DATA_DIR`-env-or-
   `/mnt_ai`-default and skipped the instance.yaml layer — a host whose

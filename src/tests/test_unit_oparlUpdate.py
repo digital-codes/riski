@@ -1031,10 +1031,10 @@ class TestResolveFetchWindow:
         DEFAULTS + the shipped template, not in call-site literals."""
         from src.instanceConfig import DEFAULTS
         import yaml
-        assert DEFAULTS["oparl"]["filter_horizon_min_days"] == 8
+        assert DEFAULTS["oparl"]["filter_horizon_min_days"] == 10
         shipped = yaml.safe_load(open("config/instance.yaml.template",
                                       encoding="utf-8"))
-        assert shipped["oparl"]["filter_horizon_min_days"] == 8
+        assert shipped["oparl"]["filter_horizon_min_days"] == 10
 
     def test_crawl_wiring_uses_effective_window(self):
         """Wiring guard (source-level): crawl_oparl builds the body and

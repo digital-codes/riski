@@ -74,6 +74,60 @@ def ocr_pdf_to_markdown(pdf_path: Path, max_pages: int | None = DEFAULT_MAX_PAGE
     return content + note if content else ""
 
 
+def find_missing_window(window_pdfs: list[Path | str],
+                        md_dir: Path) -> list[Path]:
+    """Window-mode OCR candidacy (change: windowed-oparl-import
+    follow-up, 2026-12-31): OCR only the PDFs written by THIS crawl —
+    the shared cache is never enumerated (the 106k-file listing on the
+    deployment share previously hung the phase for the full
+    PHASE_TIMEOUT). Substitutes directly the same md-missingness /
+    gate-aware filters, but over an explicit file list."""
+    md_dir = Path(md_dir)
+    return find_missing_files(
+        [Path(str(p)) for p in window_pdfs], md_dir)
+
+
+def find_missing_files(files: list[Path], md_dir: Path) -> list[Path]:
+    """Gate-aware filter over an EXPLICIT file list (no directory scan):
+    drops PDFs whose `<stem>.md` exists, then applies the gate skip set.
+    Legacy semantics for filesystem-derived candidates, window
+    semantics for the sync-capture list."""
+    md_dir = Path(md_dir)
+    candidates = [p for p in files if not (md_dir / (p.stem + ".md")).is_file()]
+    if not candidates:
+        return []
+    try:
+        from src.update.pgIngestGate import gate_enabled
+        if not gate_enabled():
+            return candidates
+    except Exception:  # noqa: BLE001 — import issues keep folder behavior
+        return candidates
+    try:
+        from src.update.pgIngestGate import load_gate_index
+        index = load_gate_index()
+    except Exception:  # noqa: BLE001 — single-digit-seconds readonly query
+        return candidates
+    skip_urls = {
+        row["download_url"] for row in index.values()
+        if row.get("mdate_class") == "past"
+        and row.get("ingest_done")
+        and row.get("download_url")
+    }
+    from src.update.oparlUpdate import sanitize_filename  # noqa: F401
+
+    path_by_url = {
+        Path(row["download_url"]).name: row["download_url"]
+        for row in index.values() if row.get("download_url")
+    }
+    keep: list[Path] = []
+    for p in candidates:
+        url = path_by_url.get(p.name)
+        if url and url in skip_urls:
+            continue
+        keep.append(p)
+    return sorted(keep)
+
+
 def find_missing(pdf_dir: Path, md_dir: Path) -> list[Path]:
     """PDFs in *pdf_dir* that have no ``<stem>.md`` in *md_dir*.
 

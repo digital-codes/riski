@@ -329,6 +329,18 @@ def fetch_json(url: str):
         logging.error("Invalid JSON from %s: %s", fixed_url, e)
         return {}
 
+def write_pdf_bytes(pdf_path: str, pdf_data: bytes) -> None:
+    """Single PDF write point (change: windowed-oparl-import follow-up,
+    2026-12-31): records the written path in ``SAVED_PDF_FILES`` so the
+    sync can pass the OCR window on (the OCR phase must not enumerate
+    the full pdf_dir on slow shares)."""
+    with open(pdf_path, 'wb') as f:
+        f.write(pdf_data)
+    SAVED_PDF_FILES.add(pdf_path)
+
+
+SAVED_PDF_FILES: set = set()
+
 def fetch_pdf(url: str):
     """
     Fetch PDF from a URL. Catch network/HTTP errors. Return bytes or None.
@@ -792,8 +804,7 @@ def crawl_oparl(root_url: str, start_from: str, recorder=None,
                 if not os.path.exists(OUTPUT_PDF_FOLDER):
                     os.makedirs(OUTPUT_PDF_FOLDER)
                 try:
-                    with open(pdf_path, 'wb') as f:
-                        f.write(pdf_data)
+                    write_pdf_bytes(pdf_path, pdf_data)
                 except IOError as e:
                     logging.error("Could not write PDF for %s: %s", current_url, e)
                     continue

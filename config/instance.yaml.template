@@ -45,10 +45,14 @@ oparl:
                           # web2 serves proper /ris/oparl paths, no default rewrite; re-add rules
                           # here or via RISKI_OPARL__URL_REWRITES when an endpoint needs them)
   # web2 rejects timestamp-filtered entity collections whose baseline is
-  # younger than ~7 days with HTTP 401 (observed 2026-12-30). The crawler
-  # probes with the tracked baseline; on a 401 it widens the fetch window
-  # to this many days (superset; the import is idempotent). 0 disables.
-  filter_horizon_min_days: 8
+  # younger than the server's change-log horizon with HTTP 401 (moved
+  # 7.5d→~9d within two days, measured 2026-12-30/31: −8d 401, −9d 200).
+  # The crawler probes with the tracked baseline; on a 401 it widens the
+  # fetch window to this many days (superset; the import is idempotent).
+  # 0 disables the probe. Keep generous margin over the measured
+  # boundary — the widened window fetches a superset the idempotent
+  # import absorbs.
+  filter_horizon_min_days: 10
 
 import:
   scope: window              # window | legacy (RISKI_PGEN_IMPORT_SCOPE) —
