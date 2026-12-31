@@ -108,12 +108,24 @@ def run(
     sums_dir: Path | None = None,
     full_dir: Path | None = None,
     embed_missing_only: bool = False,
+    stems: set[str] | None = None,
 ) -> None:
-    stmt_files = select(file_tbl.c.sid, file_tbl.c.oparlKey, file_tbl.c.filename)
+    stmt_files = select(file_tbl.c.sid, file_tbl.c.oparlKey,
+                        file_tbl.c.filename)
+    if stems is not None:
+        # window mode (change: windowed-oparl-import follow-up,
+        # 2026-12-31): only the Files written/updated by THIS sync — the
+        # phases used to re-read the FULL corpus (52k "Reading from
+        # file" lines, md reads + chunk-store upserts on every run).
+        # EMPTY window set ⇒ the scan matches nothing (spec: an empty
+        # window must mean an empty pass, never the legacy full scan);
+        # SQLAlchemy renders Column.in_([]) as a never-match predicate.
+        stmt_files = stmt_files.where(
+            file_tbl.c.filename.in_(sorted(stems)))
 
     matched = updated = 0
     chunked = 0
-    skipped_no_md = skipped_no_filename = 0
+    skipped_no_md = skipped_no_filename = skipped_no_work = 0
     # --embed-missing: embed only files that have no contentEmbeddings row
     # yet (targeted incremental pass instead of re-embedding everything).
     existing_embeddings: set[str] | None = None
@@ -152,6 +164,14 @@ def run(
             continue
 
         matched += 1
+
+        # Early-skip (2026-12-31 deployment fix): with --embed-missing an
+        # already-embedded File is fully done — skip BEFORE the md read
+        # (the flood phase previously read + re-stored 52k files/run).
+        if embeddings and embed_missing_only \
+                and oparlKey in existing_embeddings:
+            skipped_no_work += 1
+            continue
 
         # change: content-chunking — oversized documents (OCR markdown above
         # the cutoff) are chunked and embedded per chunk; NO LLM summary is
@@ -243,12 +263,34 @@ def run(
     print(f"  chunked (>cutoff)  : {chunked}")
     print(f"  skipped no fileName: {skipped_no_filename}")
     print(f"  skipped no md      : {skipped_no_md}")
+    if skipped_no_work:
+        print(f"  skipped (already embedded): {skipped_no_work}")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Fill File.content from markdown files.")
     ap.add_argument("-s", "--sums_dir", required=True, help='Directory containing markdown files like "00123456.md"')
     ap.add_argument("-f", "--full_dir", required=True, help='Directory containing original files like "00123456.md"')
+    ap.add_argument("-e", "--embeddings", action="store_true", help='Add embedding vectors')
+    ap.add_argument(
+        "--embed-missing", action="store_true",
+        help="Embed only files without a contentEmbeddings row (targeted incremental pass)",
+    )
+    ap.add_argument("--dry-run", action="store_true", help="Do not write to DB; just report actions.")
+    ap.add_argument(
+        "--stems-file", default=None,
+        help="path to a file with one filename stem per line — window mode: "
+             "process ONLY these Files (change: windowed-oparl-import "
+             "follow-up; omitted = full corpus, CLI legacy behavior)")
+    args = ap.parse_args()
+    stems: set[str] | None = None
+    if args.stems_file:
+        from pathlib import Path as _P
+
+        stems = {ln.strip() for ln in
+                 _P(args.stems_file).read_text(encoding="utf-8").splitlines()
+                 if ln.strip()}
+        print(f"window mode: {len(stems)} filename stem(s)")
     ap.add_argument("-e", "--embeddings", action="store_true", help='Add embedding vectors')
     ap.add_argument(
         "--embed-missing", action="store_true",
@@ -282,7 +324,8 @@ def main() -> None:
 
     if args.dry_run:
         with engine.connect() as conn:
-            run(conn, file_tbl, md_map, embeddings=False, dry_run=True)
+            run(conn, file_tbl, md_map, embeddings=False, dry_run=True,
+                stems=stems)
     else:
         with engine.begin() as conn:
             run(
@@ -294,6 +337,7 @@ def main() -> None:
                 sums_dir=sums_dir,
                 full_dir=full_dir,
                 embed_missing_only=args.embed_missing,
+                stems=stems,
             )
 
 

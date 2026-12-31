@@ -252,8 +252,27 @@ def _phase_sync(ctx: RunContext, last_date: Optional[str]) -> Dict[str, Any]:
     if code != 0:
         raise RuntimeError(f"syncIncremental exited {code}")
     ctx.pdf_window = [Path(p) for p in window_out]
+    ctx.file_stems = {p.stem for p in ctx.pdf_window}
+    # resolve to File.sids for the windowed phases (protocol classify)
+    ctx.file_sids: list[int] = []
+    if ctx.file_stems:
+        with get_engine().connect() as conn:
+            try:
+                sids = conn.execute(text(
+                    'SELECT sid, filename FROM "File" '
+                    'WHERE filename = ANY(:names)'),
+                    {"names": sorted(
+                        f"{s}.pdf" for s in ctx.file_stems)}).fetchall()
+                ctx.file_sids = sorted(int(r[0]) for r in sids)
+            except Exception as exc:
+                # resolution is best-effort: on failure the phases run in
+                # their pre-window behavior for THIS call (named loudly)
+                ctx.file_sids = []
+                print(f"[sync] warning: window sid resolution failed: "
+                      f"{type(exc).__name__}: {exc}", flush=True)
     print(f"[sync] pdf window: {len(ctx.pdf_window)} file(s) written "
-          "by this crawl", flush=True)
+          f"by this crawl; {len(ctx.file_sids)} File.sid(s) resolved",
+          flush=True)
     # run-row counters from the just-finished run
     engine = get_engine()
     with engine.connect() as conn:
@@ -366,8 +385,24 @@ def _phase_content(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     from src.update import pgAddSummaries
 
     def run():
+        # window mode is EXPLICIT (empty window ⇒ empty pass) as soon as
+        # this run carried a sync window; only the true-CLI legacy path
+        # (no window attribute) falls back to the full corpus workspace
+        if not hasattr(ctx, "pdf_window"):
+            with _argv("--embed-missing",
+                       "-s", str(SUMS_DIR), "-f", str(MD_DIR)):
+                pgAddSummaries.main()
+            return {}
+        import tempfile
+        from pathlib import Path as _P
+        wins = sorted(getattr(ctx, "file_stems", None) or [])
+        with tempfile.NamedTemporaryFile("w", suffix=".txt",
+                                         delete=False) as fh:
+            fh.write("\n".join(wins))
+            stems_path = fh.name
         with _argv("--embed-missing",
-                   "-s", str(SUMS_DIR), "-f", str(MD_DIR)):
+                   "-s", str(SUMS_DIR), "-f", str(MD_DIR),
+                   f"--stems-file={stems_path}"):
             try:
                 pgAddSummaries.main()
             except SystemExit as exc:  # argparse/validation exits
@@ -458,7 +493,21 @@ def _phase_protocols(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     resolution: the --extract-limit knob was dropped; per-sid ingestions
     are extracted eagerly by the write-time hook, without LLM)."""
     from src.update.pgProtocolClassify import main as classify_main
-    classify_main(["--apply", "--extract"])
+    # window mode is EXPLICIT: as soon as this run carried a sync window
+    # (ctx.pdf_window set by _phase_sync), the protocol classify gets a
+    # sid file — even when the window resolved to ZERO sids (a stale
+    # empty file ⇒ classify nothing). Without that, an empty window
+    # silently triggered the legacy FULL-corpus reclassification
+    # (52k files scanned + 29k writes per run — the deployment flood).
+    if not hasattr(ctx, "pdf_window"):
+        classify_main(["--apply", "--extract"])
+        return {}
+    sids = sorted(getattr(ctx, "file_sids", None) or [])
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+        fh.write("\n".join(str(s) for s in sids))
+        sid_file = fh.name
+    classify_main(["--apply", "--extract", f"--sid-file={sid_file}"])
     return {}
 
 

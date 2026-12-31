@@ -171,7 +171,8 @@ class Classifier:
         return None, "unknown"
 
     def run(self, apply: bool, do_extract: bool, sid: int | None,
-            limit: int | None, extract_limit: int):
+            limit: int | None, extract_limit: int,
+            sid_file: set[int] | None = None):
         conn = self.conn
         cur = conn.cursor()
         self._load_sid_sets()
@@ -180,7 +181,15 @@ class Classifier:
         conn.commit()
 
         where, args = "", []
-        if sid is not None:
+        if sid_file is not None:
+            # window mode: only the sids of THIS import window (they can
+            # shrink to zero with a no-writer window — loud but legal)
+            where = ' WHERE f."sid" = ANY(%s)'
+            args = [sorted(sid_file)]
+            if not sid_file:
+                print("protocol classify: sid-file empty — nothing to "
+                      "classify (window had no files)")
+        elif sid is not None:
             where = ' WHERE f."sid" = %s'
             args = [sid]
         elif limit:
@@ -459,15 +468,30 @@ def main(argv=None):
                     help="also fill protocolResult/protocolResultScope")
     ap.add_argument("--sid", type=int, default=None)
     ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--sid-file", default=None,
+                    help="path to a file with one File.sid per line — "
+                         "window mode: classify ONLY these Files "
+                         "(change: windowed-oparl-import follow-up; the "
+                         "full reclassification of all File rows every "
+                         "run was the slow-pass on slow shares — CLI "
+                         "omitted = full corpus like before)")
     ap.add_argument("--extract-limit", type=int, default=None,
                     help="cap LLM extraction calls this run "
                          "(omitted = unlimited: extract every "
                          "NULL-scope protocol file until done)")
     args = ap.parse_args(argv)
+    sid_file: set[int] | None = None
+    if args.sid_file:
+        import pathlib as _p
+
+        sid_file = {int(ln.strip()) for ln in
+                    _p.Path(args.sid_file).read_text(encoding="utf-8").splitlines()
+                    if ln.strip()}
     conn = ppm._open_conn()
     Classifier(conn).run(apply=args.apply, do_extract=args.extract,
                          sid=args.sid, limit=args.limit,
-                         extract_limit=args.extract_limit)
+                         extract_limit=args.extract_limit,
+                         sid_file=sid_file)
     conn.close()
 
 
