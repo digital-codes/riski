@@ -6,6 +6,8 @@ detection, CLI --check wiring. No live DB, no real crawler, no real LLM."""
 import builtins
 import os
 import pathlib
+import tempfile
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine
@@ -404,3 +406,51 @@ class TestReportResilientWriter:
         assert ru._write_report_resilient(
             tmp_path / "r.md", "body") is not None
         assert "Stale file handle" in capsys.readouterr().out
+
+
+class TestSnapshotRetentionPolicy:
+    """Owner policy 2026-12-31: after a SUCCESSFUL incremental sync the
+    pre-run snapshot dump (1 GB+) is deleted; only THIS run's dump path
+    (ctx.snapshot) is touched; no crash on share errors."""
+
+    def _ctx(self, snapshot=None):
+        ctx = SimpleNamespace(snapshot=snapshot, errors=[])
+        result = SimpleNamespace(counters={})
+        return ctx, result
+
+    def test_sync_ok_deletes_this_runs_dump(self):
+        tmp = pathlib.Path(tempfile.mkdtemp(dir="/tmp/opencode"))/"dump.dump"
+        tmp.write_bytes(b"x")
+        ctx, result = self._ctx(snapshot=str(tmp))
+        ru._remove_snapshot_if_sync_ok(ctx, result)
+        assert not tmp.exists()
+        assert result.counters["snapshot_removed"] == tmp.name
+
+    def test_missing_dump_records_reason(self):
+        ctx, result = self._ctx(snapshot="/tmp/opencode/nope/dump.dump")
+        ru._remove_snapshot_if_sync_ok(ctx, result)
+        assert result.counters["snapshot_retained_reason"] == "already gone"
+
+    def test_other_dumps_untouched_by_construction(self):
+        """The guard only uses ctx.snapshot — a manual dump elsewhere is
+        not in scope (documented contract; visible by only one
+        unlink-capable path)."""
+        tmp = pathlib.Path(tempfile.mkdtemp(dir="/tmp/opencode"))/"manual.dump"
+        tmp.write_bytes(b"x")
+        ctx, result = self._ctx(snapshot=None)   # e.g. snapshot skipped
+        ru._remove_snapshot_if_sync_ok(ctx, result)
+        assert tmp.exists()
+        assert result.counters == {}
+
+    def test_share_error_does_not_raise(self, monkeypatch):
+        ctx, result = self._ctx(snapshot="/tmp/opencode/dead_dump.dump")
+        # a file that exists (create via real dir) but unlink raises
+        real = pathlib.Path(tempfile.mkdtemp(dir="/tmp/opencode"))/"d.dump"
+        real.write_bytes(b"x")
+        ctx.snapshot = str(real)
+
+        def boom(*a, **k): raise OSError(116, "Stale file handle")
+        monkeypatch.setattr(pathlib.Path, "unlink", boom)
+        ru._remove_snapshot_if_sync_ok(ctx, result)
+        assert real.exists()
+        assert "Stale file handle" in result.counters["snapshot_retained_reason"]

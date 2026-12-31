@@ -786,6 +786,40 @@ def create_snapshot_phase() -> Path:
     return create_snapshot(DB_NAME, target_dir=SNAPSHOT_DIR)
 
 
+def _remove_snapshot_if_sync_ok(ctx: "RunContext",
+                                result: "PhaseResult") -> None:
+    """Delete the pre-run snapshot dump after a SUCCESSFUL incremental
+    sync (owner policy 2026-12-31: snapshots are large, 1 GB+; a
+    successful sync closed the recovery window it was taken for).
+
+    Guard rails:
+    * only the exact dump path THIS run's snapshot phase created
+      (``ctx.snapshot``) — everything else (operator's manual dumps,
+      the person-privacy pre-migration snapshot) is never touched;
+    * records the decision in the phase counters (`snapshot_removed`
+      / `snapshot_retained_reason`) so the report + summary log carry
+      the outcome;
+    * never raises — a share hiccup on unlink must not fail an
+      otherwise-successful sync (loud print instead).
+    """
+    dump_path = ctx.snapshot
+    if not dump_path:
+        return
+    try:
+        p = Path(dump_path)
+        if not p.exists():
+            result.counters["snapshot_retained_reason"] = "already gone"
+            return
+        p.unlink()
+        result.counters["snapshot_removed"] = p.name
+        print(f"[snapshot] sync ok — pre-run snapshot removed: {p.name}",
+              flush=True)
+    except OSError as exc:
+        result.counters["snapshot_retained_reason"] = str(exc)
+        print(f"[snapshot] sync ok but pre-run snapshot could not be "
+              f"removed ({dump_path}): {exc}", flush=True)
+
+
 def _post_phase_reconcile(name: str, stage: Optional[str],
                           defs: Optional[Dict], ledger: StageLedger) -> None:
     """After a successful best-effort phase, reconcile its stage: data
@@ -867,6 +901,15 @@ def run_update(phases: Optional[str] = None, skip: Optional[str] = None,
                     ctx.snapshot = counters if isinstance(counters, str) else str(counters)
                 if name == "sync":
                     ctx.sync_stats = counters or {}
+                    # owner policy (2026-12-31): when the incremental
+                    # sync finished successfully the pre-run snapshot is
+                    # obsolete (the DB advanced; the next runs' snapshot
+                    # becomes the new recovery point) — delete it right
+                    # here so 1 GB+ dumps do not pile up on the share.
+                    # Delete ONLY this run's file (path from the phase
+                    # result); never the operator's historical dumps
+                    # (e.g. the person-privacy pre-migration snapshot).
+                    _remove_snapshot_if_sync_ok(ctx, result)
             except TimeoutError as exc:
                 result.status = "timeout"
                 result.errors.append(str(exc))

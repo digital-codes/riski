@@ -346,6 +346,25 @@
   844+ passed (only the pre-existing env-gap failures).
 
 
+## 27. pre-run snapshot retention policy — implemented 2026-12-31
+##      (`3ce927c`): removed after a SUCCESSFUL incremental sync
+
+- **Owner policy**: snapshots are 1 GB+; when the incremental sync
+  finishes successfully the recovery window it was taken for is closed
+  → delete the pre-run dump right after the sync phase (not at run
+  end), so the share does not accumulate dumps. Historical/status never
+  touched: ONLY the exact dump path this run's snapshot phase created
+  (`ctx.snapshot`) — manual dumps and the person-privacy
+  pre-migration snapshot (riski2_2026-12-31_1441.dump) are out of scope
+  by construction. On failure of the sync phase the dump is retained
+  (the recovery point stays valid); unlink errors are recorded
+  (`snapshot_retained_reason`) and printed, never raised. The decision
+  lands in the sync counters (`snapshot_removed` |
+  `snapshot_retained_reason`) → update report + summary log. Tests in
+  `TestSnapshotRetentionPolicy` (4 cases incl. a sync-failed /
+  share-error scenario).
+
+
 ## 22. repos must not ship instance.yaml — template split — NEW
 ##      2026-12-30 (operator: pull on deployment hosts, then recreate
 ##      the live config)
