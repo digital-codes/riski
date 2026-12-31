@@ -284,6 +284,28 @@
   encrypted into `Person_meta`).
 
 
+## 25. hard-coded host paths in module code — swept 2026-12-31
+##      (guard: TestPathLiteralGuard)
+
+- **What**: `scripts/pii_givenvocab_mask.py` bootstrapped
+  `sys.path.insert("/mnt_ai/agent/riski…")`; `scripts/kgTopicStory.py`
+  pinned `DEFAULT_NEWSLETTER_DIR="/mnt_ai/data/ka_data/…/output/"`;
+  `scripts/kgUpdateVerify.py`+`src/db/db_snapshot.py` carried literal
+  snapshot defaults; `pgOcr`/`pgChunks` argparse defaults were literal
+  `/mnt_ai/...` paths. **Why missed before**: the config-anchored sweep
+  (todo §20) watched `os.getenv` literal defaults only — plain module
+  constants and `sys.path` bootstraps run without env vars.
+- **Fixes**: `pii_givenvocab_mask` resolves its roots from
+  `os.path.abspath(__file__)` (works wherever the checkout lives);
+  `kgTopicStory` reads `paths.newsletter_dir` (env `NEWSLETTER_DIR`),
+  new DEFAULTS key + template entry; `db_snapshot.DEFAULT_SNAPSHOT_DIR`
+  reads `DEFAULTS update.snapshot_dir`; `pgOcr`/`pgChunks` argparse
+  defaults resolve from the paths section; `oparlUpdate` constants read
+  `DEFAULTS paths.*`; stale docstrings mention the anchors instead of
+  host paths. Guard `TestPathLiteralGuard` fails the suite on quoted
+  `/mnt_ai|/home/agent|/home/okl` literals in src/scripts outside
+  `src/instanceConfig.py` (the DEFAULTS anchor).
+
 ## 22. repos must not ship instance.yaml — template split — NEW
 ##      2026-12-30 (operator: pull on deployment hosts, then recreate
 ##      the live config)

@@ -217,9 +217,12 @@ def run(pdf_dir: Path, md_dir: Path, limit: int | None = None,
 
 
 def main(argv: list[str] | None = None) -> int:
+    from src.instanceConfig import section as _paths_section
+    default_pdf_dir = _paths_section("paths")["pdf_dir"]
+    default_md_dir = _paths_section("paths")["extracted_dir"]
     ap = argparse.ArgumentParser(description="OCR PDFs missing markdown via src.remote.ocr (Mistral)")
-    ap.add_argument("--pdf-dir", default="/mnt_ai/data/odd26/ris/ko_pdf")
-    ap.add_argument("--md-dir", default="/mnt_ai/data/odd26/ris/ko_extracted")
+    ap.add_argument("--pdf-dir", default=default_pdf_dir)
+    ap.add_argument("--md-dir", default=default_md_dir)
     ap.add_argument("--out-dir", default=None,
                     help="Write markdown here instead of --md-dir (read-only canonical dir)")
     ap.add_argument("--limit", type=int, default=None, help="Max PDFs to OCR (testing)")

@@ -57,7 +57,7 @@ windows without NER hits (mid-sentence proper nouns nobody labeled and
 windows around weak hits) and returns additional guarded person names found
 there — false negatives are the harm, false positives are accepted.
 
-Usage (needs /home/agent/bin/python - has spacy, psycopg2, requests):
+Usage (needs the project venv — has spacy, psycopg2, requests):
 
     python scripts/pii_person_mask.py --file --csv changes.csv            # dry run
     python scripts/pii_person_mask.py --file --csv changes.csv --apply    # write

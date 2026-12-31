@@ -7,7 +7,7 @@ printing a PASS/FAIL matrix.
 Usage::
 
     uvicorn src.apiServer:app --port 8000   # server side
-    /home/agent/bin/python3.14 scripts/test_kg_api.py [--base http://localhost:8000]
+    .venv/bin/python scripts/test_kg_api.py [--base http://localhost:8000]
 """
 
 from __future__ import annotations

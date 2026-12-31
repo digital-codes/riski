@@ -34,8 +34,11 @@ Runner = Callable[[List[str], dict], Tuple[int, str, str]]
 # tables expected in the TOC / restored database (main OParl tables)
 VERIFY_TABLES = ("Paper", "File", "AgendaItem", "Meeting")
 
-# historical local default (orphaned by RISKI_SNAPSHOT_DIR contracts)
-DEFAULT_SNAPSHOT_DIR = "/mnt_ai/data/riski/snapshots"
+# default snapshot dir: anchored on the instance-config
+# `update.snapshot_dir` knob (Karlsruhe-local value in DEFAULTS, not a
+# literal; deployments pin theirs in config/env — RISKI_SNAPSHOT_DIR)
+from src.instanceConfig import DEFAULTS as _IC_DEFAULTS
+DEFAULT_SNAPSHOT_DIR = _IC_DEFAULTS["update"]["snapshot_dir"]
 
 # extension statements a non-superuser restore chokes on (benign to skip:
 # the extensions must pre-exist in the target database, see README)

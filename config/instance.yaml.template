@@ -58,6 +58,7 @@ paths:
   pdf_dir: "/mnt_ai/data/odd26/ris/ko_pdf"
   extracted_dir: "/mnt_ai/data/odd26/ris/ko_extracted"
   sums_dir: "/mnt_ai/data/odd26/ris/ko_sums"
+  newsletter_dir: "/mnt_ai/data/ka_data/ka_aktuelles/output/"
   log_filename: "ko_update_crawl.log"
   intents_file: "config/intents.yaml"
   lexical_stop_terms_file: "config/lexical_stop_terms.txt"

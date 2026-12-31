@@ -113,6 +113,9 @@ DEFAULTS: Dict[str, Dict[str, Any]] = {
         "pdf_dir": f"{DEFAULT_DATA_DIR}/ko_pdf",
         "extracted_dir": f"{DEFAULT_DATA_DIR}/ko_extracted",
         "sums_dir": f"{DEFAULT_DATA_DIR}/ko_sums",
+        # communal newsletter corpus (kgTopicStory; not RISKI_DATA_DIR-
+        # derived — a different share tree)
+        "newsletter_dir": "/mnt_ai/data/ka_data/ka_aktuelles/output/",
         "log_filename": "ko_update_crawl.log",
         # per-deployment feature-config files (referenced, not duplicated)
         "intents_file": "config/intents.yaml",

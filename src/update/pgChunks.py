@@ -616,9 +616,11 @@ def fix_small_contents(directory: str, dry_run: bool = False,
 
 
 def main() -> None:
+    from src.instanceConfig import section as _paths_section
+    default_md_dir = _paths_section("paths")["extracted_dir"]
     ap = argparse.ArgumentParser(
         description="Chunk + embed oversized OCR markdown documents (resumable).")
-    ap.add_argument("-d", "--directory", default="/mnt_ai/data/odd26/ris/ko_extracted")
+    ap.add_argument("-d", "--directory", default=default_md_dir)
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--report", default=None, help="write the completeness report here")

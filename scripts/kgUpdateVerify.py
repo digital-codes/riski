@@ -10,7 +10,7 @@ registry (cursor-gated, best-effort class).
 Sequence per run:
 
 1. SNAPSHOT — pg_dump -Fc of riski_agentic into RISKI_SNAPSHOT_DIR
-   (default /mnt_ai/data/riski/snapshots; same env contract as
+   (default: instance-config `update.snapshot_dir`; same env contract as
    riskiUpdate; verified with pg_restore --list); critical: on failure
    the run stops.
 2. KG PHASES — the kg stages, each individually idempotent:
@@ -46,10 +46,11 @@ from src.db import get_engine
 from src.db.db_snapshot import DEFAULT_SNAPSHOT_DIR, create_snapshot
 
 
-# same env contract as riskiUpdate (RISKI_SNAPSHOT_DIR); the shared
-# db_snapshot default keeps the historical /mnt_ai path for local runs
+# same env contract as riskiUpdate (RISKI_SNAPSHOT_DIR); the DEFAULTS
+# snapshot anchor (instanceConfig `update.snapshot_dir`) is the
+# Karlsruhe-local path — deployments pin theirs in the config/env
 from src.instanceConfig import setting as _uv_setting
-SNAP_DIR = _uv_setting("update", "snapshot_dir", env="RISKI_SNAPSHOT_DIR") or DEFAULT_SNAPSHOT_DIR
+SNAP_DIR = _uv_setting("update","snapshot_dir", env="RISKI_SNAPSHOT_DIR") or DEFAULT_SNAPSHOT_DIR
 
 # statement extraction backend for the chain's statements phase
 # (change: nemotron-import). Production pin: deepinfra/nemotron — flipped

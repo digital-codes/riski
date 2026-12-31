@@ -18,8 +18,8 @@ exist only in memory.
 
 Write policy (unchanged): only *_pii mirrors are updated, 1:1 length.
 Usage:
-  /home/agent/bin/python scripts/pii_givenvocab_mask.py --chunk --apply --csv out.csv
-  /home/agent/bin/python scripts/pii_givenvocab_mask.py --file  --csv out.csv   # dry run
+  .venv/bin/python scripts/pii_givenvocab_mask.py --chunk --apply --csv out.csv
+  .venv/bin/python scripts/pii_givenvocab_mask.py --file  --csv out.csv   # dry run
 """
 import argparse
 import csv
@@ -28,8 +28,8 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, "/mnt_ai/agent/riski/scripts")
-sys.path.insert(0, "/mnt_ai/agent/riski")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pii_person_mask as ppm
 
 

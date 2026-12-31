@@ -28,11 +28,11 @@ from datetime import datetime, timedelta, timezone
 # crawl reads the live config via _oparl()/_paths() so env/config-file
 # overrides apply without code edits. CLI flags still win over both.
 # ----------------------------------------------------------------------
-from src.instanceConfig import section as _instance_section
+from src.instanceConfig import section as _instance_section, DEFAULTS as _IC_DEFAULTS
 
 DEFAULT_SYSTEM_URL = "https://web2.karlsruhe.de/ris/oparl"
-DEFAULT_OUTPUT_FOLDER = "/mnt_ai/data/odd26/ris/ko"
-DEFAULT_OUTPUT_PDF_FOLDER = "/mnt_ai/data/odd26/ris/ko_pdf"
+DEFAULT_OUTPUT_FOLDER = _IC_DEFAULTS["paths"]["json_dir"]
+DEFAULT_OUTPUT_PDF_FOLDER = _IC_DEFAULTS["paths"]["pdf_dir"]
 DEFAULT_LOG_FILENAME = "ko_update_crawl.log"
 
 # backwards-compatible aliases (Karlsruhe defaults; live values via config)

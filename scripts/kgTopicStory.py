@@ -71,7 +71,6 @@ _KS = _load_search_helpers()
 
 DEFAULT_TERMS = ["turmbergbahn", "wildparkstadion", "kultur",
                  "kaiserstrasse", "staatstheater", "haushalt"]
-DEFAULT_NEWSLETTER_DIR = "/mnt_ai/data/ka_data/ka_aktuelles/output/"
 DEFAULT_OUT_DIR = "stories"
 DEFAULT_LIMIT = 80
 DEFAULT_AREAS = 3
@@ -81,6 +80,11 @@ DIGEST_CHARS = 220
 DAY_DIR_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 from src.instanceConfig import flag as _story_flag
 from src.instanceConfig import setting as _story_setting
+# config-anchored (owner rule, todo §25): no hardcoded host paths at the
+# call site — the newsletter directory resolves env > config file >
+# DEFAULTS (`paths.newsletter_dir`)
+NEWSLETTER_DIR = _story_setting("paths", "newsletter_dir",
+                                env="NEWSLETTER_DIR")
 LLM_SLEEP = float(_story_setting("stories", "llm_sleep",
                                  env="RISKI_STORY_LLM_SLEEP", cast=float))
 LLM_RETRY_SLEEP = float(_story_setting(
@@ -719,7 +723,7 @@ def main(argv: list[str] | None = None) -> int:
                         metavar="YYYY-MM-DD", help="timespan end")
     parser.add_argument("--out", default=DEFAULT_OUT_DIR,
                         help="output directory (default: %(default)s)")
-    parser.add_argument("--newsletter-dir", default=DEFAULT_NEWSLETTER_DIR,
+    parser.add_argument("--newsletter-dir", default=NEWSLETTER_DIR,
                         help="newsletter corpus root (default: %(default)s)")
     parser.add_argument("--no-variants", action="store_true",
                         help="search the term as-is only (no orthographic "

@@ -148,3 +148,36 @@ class TestVerbatimEnvDefaultGuard:
                     if match.group(1) not in ic.ALLOWED_ENV_BOOTSTRAP:
                         offenders.append((path, no))
         assert offenders          # the guard would flag a new verbatim site
+
+
+class TestPathLiteralGuard:
+    """Owner rule (2026-12-31): module code must not carry hard-coded
+    HOST paths (/mnt_ai…, /home/agent…, /home/okl…). Everything
+    location-specific lives in instanceConfig DEFAULTS (mirrored by
+    config/instance.yaml.template) or the 3.12/3.11 freeze files. The
+    earlier config-anchored sweep only watched os.getenv defaults —
+    plain constants (DEFAULT_NEWSLETTER_DIR) and sys.path bootstraps
+    slipped through (todo 25)."""
+
+    ALLOWED = {"src/instanceConfig.py"}  # the DEFAULTS anchor lives here
+
+    PATH_RE = re.compile(
+        r"['\"](/mnt_ai|/home/agent|/home/okl)[^'\"]*['\"]")
+
+    def test_no_host_path_literals_outside_the_anchor(self):
+        offenders = []
+        for root in (Path("src"), Path("scripts")):
+            for path in sorted(root.rglob("*.py")):
+                rel = str(path)
+                if "/tests/" in rel or "__pycache__" in rel:
+                    continue
+                if rel in self.ALLOWED:
+                    continue
+                for i, line in enumerate(
+                        path.read_text(encoding="utf-8").splitlines(), 1):
+                    if self.PATH_RE.search(line):
+                        offenders.append(f"{rel}:{i}: {line.strip()}")
+        assert not offenders, (
+            "hard-coded host paths in module code — anchor them in "
+            "instanceConfig DEFAULTS:/ the config template "
+            f"(offenders: {offenders})")
