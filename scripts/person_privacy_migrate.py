@@ -73,8 +73,17 @@ def _snapshot(engine_unused, args) -> str | None:
         return None
     from src.db import DB_NAME
     from src.db.db_snapshot import create_snapshot
-
-    path = create_snapshot()
+    # config-anchored snapshot dir (todo 25/26 single-source): the
+    # instance.yaml `update.snapshot_dir` (env RISKI_SNAPSHOT_DIR wins)
+    # — NOT the hardcoded Karlsruhe default, which never existed on
+    # second deployment hosts
+    from src.instanceConfig import setting as _pp_setting
+    snapshot_dir = _pp_setting("update", "snapshot_dir",
+                               env="RISKI_SNAPSHOT_DIR")
+    if snapshot_dir:
+        path = create_snapshot(target_dir=snapshot_dir)
+    else:
+        path = create_snapshot()
     return str(path)
 
 
