@@ -120,7 +120,9 @@ DEFAULTS: Dict[str, Dict[str, Any]] = deepcopy(_TEMPLATE_OPTS)
 # ----------------------------------------------------------------------
 _EXTRA_REQUIRED_DEFAULTS = (
     "import.miss_budget",
+    "import.ocr_scope",
     "import.scope",
+    "import.summarize_scope",
     "oparl.filter_horizon_min_days",
     "paths.newsletter_dir",
 )

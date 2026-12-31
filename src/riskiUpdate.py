@@ -245,10 +245,15 @@ def _phase_sync(ctx: RunContext, last_date: Optional[str]) -> Dict[str, Any]:
     # explicit crawl output dir = the instance config's json_dir (env
     # RISKI_PATHS__JSON_DIR > config file > RISKI_DATA_DIR-derived
     # /mnt_ai default): identical to the dir the preflight initialised
+    window_out: List[str] = []
     code = syncIncremental.sync(
-        last_date=last_date, output_folder=_section("paths")["json_dir"])
+        last_date=last_date, output_folder=_section("paths")["json_dir"],
+        window_out=window_out)
     if code != 0:
         raise RuntimeError(f"syncIncremental exited {code}")
+    ctx.pdf_window = [Path(p) for p in window_out]
+    print(f"[sync] pdf window: {len(ctx.pdf_window)} file(s) written "
+          "by this crawl", flush=True)
     # run-row counters from the just-finished run
     engine = get_engine()
     with engine.connect() as conn:
@@ -259,16 +264,40 @@ def _phase_sync(ctx: RunContext, last_date: Optional[str]) -> Dict[str, Any]:
     return dict(row) if row else {}
 
 
-def _ocr_stats_with_keys(ctx: RunContext) -> Dict[str, Any]:
+def _ocr_stats_with_keys(ctx: RunContext,
+                         window_pdfs: Optional[List[Path]] = None) -> Dict[str, Any]:
     """pgOcr with per-item outcome keys (stage-ledger recording). A failed
     OCR attempt first checks the PDF itself: invalid/empty PDFs
     (pdfinfo where available, else `file`; missing tools → unknown) are
-    terminal, not retryable failures."""
-    from src.update.pgOcr import find_missing, ocr_pdf_to_markdown, pdf_status
+    terminal, not retryable failures.
 
+    Window mode (2026-12-31, deployment-share OPR fix): with an explicit
+    PDF window from the sync capture the phase scans ONLY those files —
+    the full pdf_dir listing (up to 106k files over the FUSE share)
+    hung the phase for the whole PHASE_TIMEOUT without sending a single
+    OCR request. `import.ocr_scope` = `legacy` keeps the full-scan
+    (one-off backfills)."""
+    from src.update.pgOcr import find_missing, find_missing_window, ocr_pdf_to_markdown, pdf_status
+
+    from src.instanceConfig import setting as _ic_setting
+
+    scope = (_ic_setting("import", "ocr_scope",
+                         env="RISKI_OCR_SCOPE") or "window").lower()
     stats = {"missing": 0, "ocr_ok": 0, "ocr_failed": 0, "empty": 0,
              "ok_keys": [], "failed_keys": [], "empty_keys": []}
-    missing = find_missing(PDF_DIR, MD_DIR)
+    if scope == "legacy":
+        # full-scan fallback (one-off backfills; the deployment-share
+        # behavior that hung the phase is exactly this path)
+        missing = find_missing(PDF_DIR, MD_DIR)
+    elif window_pdfs:
+        missing = find_missing_window(window_pdfs, MD_DIR)
+    else:
+        # window scope, nothing written by this crawl → empty phase
+        # (deliberately NOT a full listing — that is the share hang)
+        print("[ocr] window scope: no PDFs written by this crawl — "
+              "phase empty", flush=True)
+        return stats
+    MD_DIR.mkdir(parents=True, exist_ok=True)
     stats["missing"] = len(missing)
     MD_DIR.mkdir(parents=True, exist_ok=True)
     for pdf_path in missing:
@@ -296,7 +325,11 @@ def _ocr_stats_with_keys(ctx: RunContext) -> Dict[str, Any]:
 
 
 def _phase_ocr(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
-    stats = _run_with_deadline(lambda: _ocr_stats_with_keys(ctx), PHASE_TIMEOUT)
+    stats = _run_with_deadline(
+        lambda: _ocr_stats_with_keys(ctx, getattr(ctx, "pdf_window", None) or []),
+        PHASE_TIMEOUT)
+    ctx.md_window = [MD_DIR / f"{stem}.md" for stem in stats["ok_keys"]]
+    print(f"[ocr] md window: {len(ctx.md_window)} file(s)", flush=True)
     for key in stats["ok_keys"]:
         ledger.record(key, "ocr", STATUS_DONE)
     for key, reason in stats["failed_keys"]:
@@ -308,8 +341,24 @@ def _phase_ocr(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
 
 def _phase_summaries(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     from src.update.pgSummarize import _run_summarizer
+    from src.instanceConfig import setting as _ic_setting
 
-    _run_with_deadline(lambda: _run_summarizer(MD_DIR, SUMS_DIR), PHASE_TIMEOUT)
+    scope = (_ic_setting("import", "summarize_scope",
+                         env="RISKI_SUMMARIZE_SCOPE") or "window").lower()
+    window = list(getattr(ctx, "md_window", None) or [])
+    if scope != "legacy" and window:
+        _run_with_deadline(
+            lambda: _run_summarizer(MD_DIR, SUMS_DIR, files=window),
+            PHASE_TIMEOUT)
+    elif scope != "legacy":
+        # window scope, no OCR output this crawl → phase empty
+        # (deliberately NOT a full src-tree read — that hung the phase)
+        print("[summaries] window scope: no OCR markdown this crawl — "
+              "phase empty", flush=True)
+    else:
+        # legacy one-off backfill: corpus-wide scan (q98 semantics)
+        _run_with_deadline(
+            lambda: _run_summarizer(MD_DIR, SUMS_DIR), PHASE_TIMEOUT)
     return {}
 
 

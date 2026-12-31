@@ -378,6 +378,34 @@
   share-error scenario).
 
 
+## 28. phases audited for the full-directory-listing share trap —
+##      window-scoped 2026-12-31 (commit after audit)
+
+- **Audit** (2026-12-31). Same failure type as the PASS-1/OCR symptom:
+  any phase walking the shared cache (json_dir/pdf_dir/extracted_dir)
+  hangs the deployment run. Verdict per phase after the fix:
+  * `snapshot` — DB-side pg_dump + small report dir: no share scan
+  * `sync` — window-scoped crawl (401-horizon probe + json/pdf capture)
+  * `ocr` — `find_missing_window` over the crawl's capture list;
+    full-scan only for `import.ocr_scope=legacy` (backfills)
+    env `RISKI_OCR_SCOPE`
+  * `summaries` — this was THE remaining trap: the phase used to read
+    the whole `ko_extracted` tree every run (100k+ files, plus per-file
+    read for the corpus q98 statistic). Window mode: OCR md files of
+    this crawl only; classification per-file `length > CUTOFF` → LLM
+    summary, else copy verbatim (the corpus quantile is a full-scan
+    concept; very-large docs belong to pgChunks, not this phase);
+    `import.summarize_scope` env `RISKI_SUMMARIZE_SCOPE`
+  * `content` — safe share-wise (pgAddSummaries is `ko_sums`-scoped;
+    the ko_sums tree contains only summarized oversized docs; full_dir
+    touched one file at a time by name, no enumeration)
+  * `teasers`/`geo`/`tags`/`pii_masks`/`protocols`/`grounding` — DB-driven (no directory walks).
+- Defaults knobs live in the single-source template + live config:
+  `import.ocr_scope` / `import.summarize_scope`, both added to the
+  required manifest. Suites touched: pgSummarize (window) +
+  riskiUpdatePreflight + instanceConfig — 82 passed.
+
+
 ## 22. repos must not ship instance.yaml — template split — NEW
 ##      2026-12-30 (operator: pull on deployment hosts, then recreate
 ##      the live config)

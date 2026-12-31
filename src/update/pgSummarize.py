@@ -65,45 +65,76 @@ def _strip_code_fence(summary: str) -> str:
     return cleaned
 
 
-def _run_summarizer(src_dir: Path | None = None, dst_dir: Path | None = None) -> None:
+def _run_summarizer(src_dir: Path | None = None, dst_dir: Path | None = None,
+                    files: list | None = None) -> None:
+    """Summarize markdown into ko_sums.
+
+    Window mode (change: windowed-oparl-import follow-up, 2026-12-31;
+    deployment-share fix): with ``files`` (the md files produced by THIS
+    run's OCR window) the phase touches ONLY those — the legacy path
+    reads the ENTIRE src tree (100k+ files over the FUSE share hung the
+    phase). Window classification: ``length > CUTOFF`` → LLM summary,
+    else copy verbatim (the legacy corpus-wide q98 top-2% exclusion is a
+    full-scan concept; very large docs are chunked separately by
+    pgChunks, not by this phase)."""
     src_dir = src_dir or SRC_DIR
     dst_dir = dst_dir or DST_DIR
-    md_files = sorted([f for f in src_dir.iterdir() if f.suffix == ".md" and f.is_file()])
-    print(len(md_files), md_files[:10])
+    if files is not None:
+        md_files = [Path(f) for f in files if Path(f).is_file()]
+        print(len(md_files), md_files[:10])
+        md_lengths, md_lines = [], []
+        for f in md_files:
+            text = f.read_text(encoding="utf-8", errors="replace")
+            md_lengths.append(len(text))
+            md_lines.append(text.count("\n") + 1)
+        df = pd.DataFrame(
+            {"file": [f.name for f in md_files], "length": md_lengths,
+             "lines": md_lines}
+        )
+        df = df.drop(df[df["length"] < 20].index)
+        df = df.drop(df[df["lines"] < 5].index)
+        df["ratio"] = df.length / df.lines
+        df = df.drop(df[df["ratio"] < 10].index)
+        df_q98 = df                                   # no corpus quantile in window mode
+        df_large = df_q98[df_q98.length > CUTOFF]
+        df_small = df_q98[df_q98.length <= CUTOFF]
+    else:
+        md_files = sorted([f for f in src_dir.iterdir() if f.suffix == ".md" and f.is_file()])
+        print(len(md_files), md_files[:10])
 
-    # Collect lengths/lines only — contents are read lazily per file below
-    # (loading ~130k markdown files into memory at once is unnecessary).
-    md_lengths, md_lines = [], []
-    for f in md_files:
-        text = f.read_text(encoding="utf-8", errors="replace")
-        md_lengths.append(len(text))
-        md_lines.append(text.count("\n") + 1)
+        # Collect lengths/lines only — contents are read lazily per file below
+        # (loading ~130k markdown files into memory at once is unnecessary).
+        md_lengths, md_lines = [], []
+        for f in md_files:
+            text = f.read_text(encoding="utf-8", errors="replace")
+            md_lengths.append(len(text))
+            md_lines.append(text.count("\n") + 1)
 
-    df = pd.DataFrame(
-        {"file": [f.name for f in md_files], "length": md_lengths, "lines": md_lines}
-    )
+        df = pd.DataFrame(
+            {"file": [f.name for f in md_files], "length": md_lengths, "lines": md_lines}
+        )
 
-    # Drop empty / very small files
-    df = df.drop(df[df["length"] < 20].index)
-    # Drop files which contain only a single line, most likely an image link
-    df = df.drop(df[df["lines"] < 5].index)
-    df["ratio"] = df.length / df.lines
-    # Drop files with bad ratio, probably an OCR issue
-    df = df.drop(df[df["ratio"] < 10].index)
+        # Drop empty / very small files
+        df = df.drop(df[df["length"] < 20].index)
+        # Drop files which contain only a single line, most likely an image link
+        df = df.drop(df[df["lines"] < 5].index)
+        df["ratio"] = df.length / df.lines
+        # Drop files with bad ratio, probably an OCR issue
+        df = df.drop(df[df["ratio"] < 10].index)
 
-    print(df.describe())
+        print(df.describe())
 
-    q98 = df["length"].quantile(0.98)
-    print("98th percentile:", q98)
+        q98 = df["length"].quantile(0.98)
+        print("98th percentile:", q98)
 
-    df_q98 = df[df.length <= q98]
-    print("DF Q98:", df_q98.describe())
+        df_q98 = df[df.length <= q98]
+        print("DF Q98:", df_q98.describe())
 
-    df_large = df_q98[df_q98.length > CUTOFF]
-    print("DF large:", df_large.describe())
+        df_large = df_q98[df_q98.length > CUTOFF]
+        print("DF large:", df_large.describe())
 
-    df_small = df_q98[df_q98.length <= CUTOFF]
-    print("DF small:", df_small.describe())
+        df_small = df_q98[df_q98.length <= CUTOFF]
+        print("DF small:", df_small.describe())
 
     os.makedirs(dst_dir, exist_ok=True)
 

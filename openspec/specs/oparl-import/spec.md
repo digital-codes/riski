@@ -55,6 +55,24 @@ The incremental updater SHALL crawl the OParl API from the last recorded run sta
 - **WHEN** an entity was created before the baseline but modified after it, and the endpoint supports `modifiedSince`
 - **THEN** the entity is fetched and logged with status `modified`
 
+### Requirement: No phase enumerates the crawl cache
+Every update phase SHALL touch only the crawl window (the files/named
+paths this run produced) or the DB — never a full listing of
+`json_dir`/`pdf_dir`/`ko_extracted` over the shared cache. Overrides:
+`import.ocr_scope` / `import.summarize_scope` = `legacy` for explicit
+one-off backfills (env `RISKI_OCR_SCOPE` / `RISKI_SUMMARIZE_SCOPE`).
+
+#### Scenario: OCR phase with no writer traffic
+- **WHEN** the crawl wrote no PDFs (empty window) in window scope
+- **THEN** the OCR phase is empty (a full enumeration of the pdf cache
+  would have hung the run on the deployment share)
+
+#### Scenario: Summaries phase in window scope
+- **WHEN** the OCR phase produced K markdown files for this run
+- **THEN** the summaries phase reads only those K files (per-file
+  CUTOFF classification) — a corpus-wide read of ~100k markdown files
+  over the FUSE share no longer happens
+
 ### Requirement: Windowed import (change windowed-oparl-import, 2026-12-31)
 The import SHALL consume the sync WINDOW — the file list the crawl wrote
 in this run (captured per file) — and SHALL NOT enumerate the full
