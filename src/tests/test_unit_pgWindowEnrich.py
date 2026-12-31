@@ -44,7 +44,7 @@ class TestPgAddSummariesWindow:
             encoding="utf-8")
         assert "--sid-file" in src
         assert "sid_file=sid_file" in src
-        assert "sid_file empty — nothing to classify" in src
+        assert "sid-file empty" in src
 
     def test_riskiupdate_phase_wiring(self):
         import inspect

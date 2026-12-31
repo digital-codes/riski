@@ -412,14 +412,30 @@
     summary, else copy verbatim (the corpus quantile is a full-scan
     concept; very-large docs belong to pgChunks, not this phase);
     `import.summarize_scope` env `RISKI_SUMMARIZE_SCOPE`
-  * `content` — safe share-wise (pgAddSummaries is `ko_sums`-scoped;
-    the ko_sums tree contains only summarized oversized docs; full_dir
-    touched one file at a time by name, no enumeration)
-  * `teasers`/`geo`/`tags`/`pii_masks`/`protocols`/`grounding` — DB-driven (no directory walks).
+  * `content` + `protocols` — DB-driven but re-iterating the WHOLE File
+    table every run (md reads + chunk-store upserts / per-file chunk
+    classification over 52k rows — the "Reading from file" flood and
+    the `scanned 53990` report line). Windowed since the 2026-12-31
+    fix: File scan filtered by this run's stems (--stems-file) / sids
+    (--sid-file); EMPTY window ⇒ empty pass (never the legacy path —
+    see below), early-skip of already-embedded Files before any read.
+    CLI runs keep the full-corpus behavior.
+  * `teasers`/`geo`/`tags`/`pii_masks`/`grounding` — DB-driven (no
+    directory walks).
 - Defaults knobs live in the single-source template + live config:
   `import.ocr_scope` / `import.summarize_scope`, both added to the
   required manifest. Suites touched: pgSummarize (window) +
   riskiUpdatePreflight + instanceConfig — 82 passed.
+- **Second deployment finding (post-fix dev run, 12-31 17:10)**: with
+  an EMPTY sync window the sid/stem files were omitted and BOTH
+  windowable phases silently fell back to the FULL corpus pass
+  (protocol classify scanned 53,990 Files, wrote 29k rows; content had
+  re-read every md). Fixed (`8494d78`): windowed behavior is EXPLICIT —
+  a run carrying `ctx.pdf_window` always passes sid/stems files (they
+  can be empty → "scanned 0", loud); only a CLI run without a window
+  attribute keeps the legacy path. Live verification with an empty
+  sid-file: `[protocol] File: 0 scanned, wrote 0 …`.
+
 - **Mid-run rescue recipe** (a run whose tree predates the fix, e.g.
   the deployment run that finished OCR but hung in the old
   `summaries`): terminate the phase, `git pull`, then replay ONLY the
