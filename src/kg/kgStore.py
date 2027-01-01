@@ -127,6 +127,11 @@ class KgStore:
         # wait up to 30s on writers instead of failing with 'locked'
         self.conn.execute("PRAGMA busy_timeout = 300000")
         self.conn.execute("PRAGMA journal_mode = WAL")
+        # additive column migrations are part of the store contract
+        # (deployment finding 2027-01-01: the chain's abstimmung stage
+        # crashed with 'no such column: verify_note' because
+        # ensure_verify_note was only unit-test-wired)
+        self.ensure_verify_note()
 
     def close(self) -> None:
         self.conn.close()

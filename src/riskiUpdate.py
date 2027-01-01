@@ -453,13 +453,34 @@ def _phase_geo(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
 def _phase_tags(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     from src.update import pgCategorise
 
-    def run():
+    # window mode (2027-01-01): the tagger re-scanned the FULL File table
+    # (+40k rows) per run — with the run's sid file the three passes see
+    # only this crawl's items; an empty window = empty pass (the
+    # backfill needs the one-off `import.tags_scope=legacy` setting).
+    if not hasattr(ctx, "pdf_window"):
         with _argv("all"):
             code = pgCategorise.main()
         if code not in (0, None):
             raise RuntimeError(f"pgCategorise exited {code}")
-
-    _run_with_deadline(run, PHASE_TIMEOUT)
+        return {}
+    from src.instanceConfig import setting as _ic_setting
+    scope = (_ic_setting("import", "tags_scope",
+                         env="RISKI_TAGS_SCOPE") or "window").lower()
+    if scope == "legacy":
+        with _argv("all"):
+            code = pgCategorise.main()
+        if code not in (0, None):
+            raise RuntimeError(f"pgCategorise exited {code}")
+        return {}
+    sids = sorted(getattr(ctx, "file_sids", None) or [])
+    import tempfile as _tf
+    with _tf.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+        fh.write("\n".join(str(s) for s in sids))
+        sid_path = fh.name
+    with _argv("all", f"--sid-file={sid_path}"):
+        code = pgCategorise.main()
+    if code not in (0, None):
+        raise RuntimeError(f"pgCategorise exited {code}")
     return {}
 
 

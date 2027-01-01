@@ -291,13 +291,6 @@ def main() -> None:
                  _P(args.stems_file).read_text(encoding="utf-8").splitlines()
                  if ln.strip()}
         print(f"window mode: {len(stems)} filename stem(s)")
-    ap.add_argument("-e", "--embeddings", action="store_true", help='Add embedding vectors')
-    ap.add_argument(
-        "--embed-missing", action="store_true",
-        help="Embed only files without a contentEmbeddings row (targeted incremental pass)",
-    )
-    ap.add_argument("--dry-run", action="store_true", help="Do not write to DB; just report actions.")
-    args = ap.parse_args()
 
     sums_dir = Path(args.sums_dir).expanduser().resolve()
     if not sums_dir.is_dir():

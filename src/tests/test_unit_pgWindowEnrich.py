@@ -53,3 +53,42 @@ class TestPgAddSummariesWindow:
 
         assert "--stems-file=" in inspect.getsource(ru._phase_content)
         assert "--sid-file=" in inspect.getsource(ru._phase_protocols)
+
+
+
+class TestCategoriseWindow:
+    def test_tags_sid_file_wiring(self):
+        """pgCategorise gains --sid-file across the 3 passes; the
+        riskiUpdate tags phase passes the window sid file as soon as a
+        sync window exists."""
+        from pathlib import Path
+        src = Path("src/update/pgCategorise.py").read_text(encoding="utf-8")
+        assert "--sid-file" in src
+        assert "sid_file" in src
+        assert 'pass_name' in src
+        ru = Path("src/riskiUpdate.py").read_text(encoding="utf-8")
+        phased = ru[ru.index("def _phase_tags"):ru.index("def _phase_pii_masks")]
+        assert "--sid-file=" in phased
+        assert "RISKI_TAGS_SCOPE" in phased or "tags_scope" in phased
+
+    def test_store_self_migrates_verify_note(self):
+        """kgStore opens with ensure_verify_note (idempotent additive
+        column) — the chain's abstimmung stage must not crash on a
+        pre-migration store (deployment finding 2027-01-01)."""
+        import tempfile
+        import sqlite3
+        from src.kg.kgStore import KgStore
+        import os
+        p = os.path.join(tempfile.mkdtemp(dir="/tmp/opencode"), "t.sqlite")
+        store = KgStore(p)
+        note = "True: the unchanged rubric confirms"
+        store.conn.execute(
+            "INSERT INTO pair_documents (pair_key, doc_key) VALUES (?, ?)",
+            ("k|1", "1"),
+        )
+        store.set_verify_note("k|1", "1", note)
+        val = store.conn.execute(
+            "SELECT verify_note FROM pair_documents WHERE pair_key='k|1' "
+            "AND doc_key='1'").fetchone()[0]
+        assert val == note
+        store.close()

@@ -123,6 +123,7 @@ _EXTRA_REQUIRED_DEFAULTS = (
     "import.ocr_scope",
     "import.scope",
     "import.summarize_scope",
+    "import.tags_scope",
     "oparl.filter_horizon_min_days",
     "paths.newsletter_dir",
 )

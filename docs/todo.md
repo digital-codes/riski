@@ -394,7 +394,8 @@
 
 
 ## 28. phases audited for the full-directory-listing share trap —
-##      window-scoped 2026-12-31 (commit after audit)
+##      window-scoped 2026-12-31 (commit after audit) — see §29 for the
+##      2027-01-01 v3 findings (tags window + kgStore migration)
 
 - **Audit** (2026-12-31). Same failure type as the PASS-1/OCR symptom:
   any phase walking the shared cache (json_dir/pdf_dir/extracted_dir)
@@ -426,15 +427,52 @@
   `import.ocr_scope` / `import.summarize_scope`, both added to the
   required manifest. Suites touched: pgSummarize (window) +
   riskiUpdatePreflight + instanceConfig — 82 passed.
-- **Second deployment finding (post-fix dev run, 12-31 17:10)**: with
-  an EMPTY sync window the sid/stem files were omitted and BOTH
-  windowable phases silently fell back to the FULL corpus pass
-  (protocol classify scanned 53,990 Files, wrote 29k rows; content had
-  re-read every md). Fixed (`8494d78`): windowed behavior is EXPLICIT —
-  a run carrying `ctx.pdf_window` always passes sid/stems files (they
-  can be empty → "scanned 0", loud); only a CLI run without a window
-  attribute keeps the legacy path. Live verification with an empty
-  sid-file: `[protocol] File: 0 scanned, wrote 0 …`.
+## 29. windowed phases v3 (2027-01-01 deploy run) + tags windows +
+##      kgStore verify_note migration
+
+- **Third deploy finding (run 2027-01-01 16:08, tree with the windowed
+  phases)**: the streaming works live — `[kg]` stage lines, protocol
+  empty-window pass, snapshot deleted after the sync (§27), identify/
+  chains/protocols visible.
+- **tags was the last un-windowed pass**: `pgCategorise("all")`
+  scanned 73k regex + 40k llm rows per run for a handful of new tags
+  (`tags llm scanned=40052 tagged items=5`). Windowed now:
+  `--sid-file` across papertype/regex/llm passes; knob
+  `import.tags_scope` env `RISKI_TAGS_SCOPE` (window default, legacy =
+  corpus-wide untagged scan — the first-deployment backfill, tab
+  because that deployment still has 40k untagged teasers); from the
+  40k-row iteration per run down to the window pass. Required-manifest
+  updated. Unit wire: source guards + resolve; suites green
+  (71 tests across the windowed family).
+- **abstimmung crash** (`sqlite3.OperationalError: no such column:
+  verify_note`): `ensure_verify_note` was only unit-test-wired — the
+  store now self-migrates the additive column on OPEN
+  (`kgStore.ensure_verify_note` in `__init__`; idempotent; the ka-ris
+  deployment store gains the column at the next chain start).
+- **Prior findings (deduplicated evidence)**:
+  * v2 deploy run 2027-01-01 (tree with 52bc3ee, pre-6df192d): content
+    died on the duplicated argparse block (`32fb636`); empty-window
+    protocol pass live (`File: 0 scanned`).
+  * second deploy finding (12-31 17:10, post-fix): EMPTY sync window
+    omitted sid/stems files and both windowable phases silently fell
+    back to FULL-corpus — fixed (`52bc3ee`): windowed behavior is
+    EXPLICIT as soon as the run carries `ctx.pdf_window`; CLI-only
+    stays legacy.
+
+
+- **v2 deploy run 2027-01-01 (tree with 52bc3ee, pre-6df192d)**:
+  `content` died on `ArgumentError: conflicting option strings: -e,
+  --embeddings` — an editing accident left a DUPLICATED argparse block
+  in `pgAddSummaries.main()` (extra `-e` + `--embed-missing` +
+  `--dry-run` + a second `parse_args()` after the stems handling).
+  Fixed fix-forward (`32fb636`); smoke-verified the block parses once.
+  The run also showed the empty-window pass working (`protocol:
+  sid-file empty`, `File: 0 scanned`). Grounding's 3h timeout remains
+  the known chain workload issue — after pulling `6df192d` the next
+  run's chain reports per-stage lines live (`[kg] …`) instead of
+  standing invisible; markers for the validation run: content phase
+  < a minute, no `Reading from file` flood, grounding `[kg]` lines.
+
 
 - **Mid-run rescue recipe** (a run whose tree predates the fix, e.g.
   the deployment run that finished OCR but hung in the old

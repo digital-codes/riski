@@ -16,7 +16,8 @@ except ImportError:
     pass
 
 import re
-from typing import Iterable, Optional, Tuple
+from pathlib import Path
+from typing import Iterable, Optional, Set, Tuple
 
 from sqlalchemy import MetaData, Table, select
 
@@ -134,7 +135,8 @@ def _tag_manager(engine, item_table: str) -> TagManager:
     return TagManager(item_table, tags=[], engine=engine)
 
 
-def derive_papertype_tags(engine, dry_run: bool = False, count: Optional[int] = None) -> dict:
+def derive_papertype_tags(engine, dry_run: bool = False, count: Optional[int] = None,
+                          sid_file: Optional[set[int]] = None) -> dict:
     """Pass 1 (task 3.1): authoritative document-type tags from Paper.paperType.
 
     Canonicalizes via :func:`canonicalize_document_type` (``Haushalt THH n``
@@ -146,6 +148,8 @@ def derive_papertype_tags(engine, dry_run: bool = False, count: Optional[int] = 
     stmt = select(paper.c.sid, paper.c.oparlKey, paper.c.papertype).where(
         paper.c.papertype.isnot(None)
     )
+    if sid_file is not None:
+        stmt = stmt.where(paper.c.sid.in_(sorted(sid_file)))
     if count:
         stmt = stmt.limit(count)
 
@@ -173,13 +177,16 @@ def derive_name_regex_tags(
     item_tables: Tuple[str, ...] = ("AgendaItem", "File"),
     dry_run: bool = False,
     count: Optional[int] = None,
+    sid_file: Optional[set[int]] = None,
 ) -> dict:
     """Pass 2 (task 3.2): document-type tags by regex over name columns.
 
     Reuses the pgAddTags pattern vocabularies (per item table). Names
     starting with ``-`` are skipped (pgAddTags convention for withdrawn
     items). Unmatched names are left to the LLM pass (task 3.3).
-    """
+
+    Window mode (2027-01-01): ``sid_file`` narrows every item table's
+    scan (AgendaItem sid / File sid) to THIS update run's entries."""
     stats: dict = {"scanned": 0, "tagged_items": 0, "skipped_withdrawn": 0, "unmatched": 0, "tags": {}}
     for table in item_tables:
         patterns = _NAME_PATTERNS[table]
@@ -187,6 +194,8 @@ def derive_name_regex_tags(
         tbl = Table(table, metadata, autoload_with=engine)
         name_col = tbl.c.name
         stmt = select(tbl.c.sid, tbl.c.oparlKey, name_col).where(name_col.isnot(None))
+        if sid_file is not None:
+            stmt = stmt.where(tbl.c.sid.in_(sorted(sid_file)))
         if count:
             stmt = stmt.limit(count)
 
@@ -270,6 +279,7 @@ def derive_llm_tags(
     dry_run: bool = False,
     count: Optional[int] = None,
     force: bool = False,
+    sid_file: Optional[set[int]] = None,
 ) -> dict:
     """Pass 3 (task 3.3): batch LLM classification over ``File.teaser``.
 
@@ -279,6 +289,10 @@ def derive_llm_tags(
     (compat view ``file_tags_assoc_compat``) — the legacy ``File_tags_assoc``
     mirror table is retired, and gating on it would re-bill every untagged
     file on each run (change: nemotron-import D9).
+
+    Window mode (change: windowed-oparl-import follow-up, 2027-01-01):
+    ``sid_file`` narrows the scan to THIS update run's File sids — the
+    deployment pre-window pass scanned 40k couple rows per run.
     """
     from sqlalchemy import text as _t
 
@@ -291,6 +305,8 @@ def derive_llm_tags(
         select(file_tbl.c.sid, file_tbl.c.oparlKey, file_tbl.c.name, file_tbl.c.teaser)
         .where(file_tbl.c.teaser.isnot(None))
     )
+    if sid_file is not None:
+        stmt = stmt.where(file_tbl.c.sid.in_(sorted(sid_file)))
     if not force:
         # unified-store gate: files with an llm-sourced assignment row are
         # done (new-docs-only; retired legacy tables stay out of the query)
@@ -364,7 +380,17 @@ def main(argv=None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="Do not write tags")
     ap.add_argument("--count", type=int, default=None, help="Limit rows per pass (testing)")
     ap.add_argument("--force", action="store_true", help="LLM pass: re-classify already-tagged files")
+    ap.add_argument(
+        "--sid-file", default=None,
+        help="path to a file with one sid per line — window mode over ALL "
+             "passes (change: windowed-oparl-import follow-up, 2027-01-01; "
+             "the pre-window deployment pass scanned 40k rows per run)")
     args = ap.parse_args(argv)
+    sid_file: Optional[set[int]] = None
+    if args.sid_file:
+        sid_file = {int(ln.strip()) for ln in
+                    Path(args.sid_file).read_text(encoding="utf-8").splitlines()
+                    if ln.strip()}
 
     engine = get_engine()
 
@@ -375,8 +401,11 @@ def main(argv=None) -> int:
     }
     order = ["papertype", "regex", "llm"] if args.pass_name == "all" else [args.pass_name]
     for name in order:
-        stats = passes[name](engine, dry_run=args.dry_run, count=args.count) if name != "llm" else \
-            passes[name](engine, dry_run=args.dry_run, count=args.count, force=args.force)
+        kw: dict = {"sid_file": sid_file}
+        if name == "llm":
+            kw["force"] = args.force
+        stats = passes[name](engine, dry_run=args.dry_run,
+                             count=args.count, **kw)
         _print_stats(name, stats)
     return 0
 

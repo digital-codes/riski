@@ -71,6 +71,10 @@ import:
                              # window = summaries only this crawl's OCR md
                              # (per-file CUTOFF, no corpus stats); legacy =
                              # corpus-wide scan (q98 percentile semantics).
+  tags_scope: window         # window | legacy (RISKI_TAGS_SCOPE) — window =
+                             # tagger only this crawl's sids; legacy =
+                             # corpus-wide untagged-file scan (first
+                             # deployment backfills).
 
 paths:
   json_dir: "/mnt_ai/data/odd26/ris/ko"
