@@ -119,6 +119,7 @@ DEFAULTS: Dict[str, Dict[str, Any]] = deepcopy(_TEMPLATE_OPTS)
 # reach a deployment.
 # ----------------------------------------------------------------------
 _EXTRA_REQUIRED_DEFAULTS = (
+    "update.chain_phase_timeout",
     "import.miss_budget",
     "import.ocr_scope",
     "import.scope",

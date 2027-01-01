@@ -515,6 +515,59 @@
 - Note: the run's steady state also confirms the empty-window content
   and protocol behavior (protocol: sid-file empty → 0 scanned).
 
+## 31. dependabot/security sweep (python3.11 & npm) — 2027-01-01
+##      (commit 8056d3b; two manual deletion steps remain)
+
+- **Finding (pip-audit over both freezes)**: the ONLY open advisories on
+  the python freeze sets are `soupsieve==2.10` CVE-2026-126190/126193/
+  126191 (CSS selector parser recursion/ReDoS-class). **No fixed
+  release exists on PyPI** (catalog tops out at 2.10); the old
+  requirements.txt pin `soupsieve==4.1.4` was a NONEXISTENT version
+  (broke fresh venv builds) — fixed to 2.10 on both freezes
+  (requirement parity guard green).
+
+- **Reachability**: bs4's only consumer in the repo is
+  `utils/mandate/getMandates.py` (standalone scraper using
+  `find_all`/class predicates) — the CVEs live in soupsieve's CSS
+  selector engine paths (`.select()`/combinators), which the repo never
+  uses. Not reachable from pipeline/runtime; keep watching for an
+  upstream 4.x release.
+- **npm**: `npm audit` on `app/` — 0 vulnerabilities (markdown-it
+  15.0.2 already on main; the branch `dependabot/npm_and_yarn/app/
+  markdown-it-15.0.2` is redundant).
+- **Resume marker (run 2027-01-01 17:49, `d407042` tree)**: the
+  statements stage CAME BACK clean from the kill — the queue line
+  shows the resume-scope contract in action: `595 pairs with response
+  docs, 6287 without, 71 informative skipped` (the response-bearing
+  subset is exactly the 595 responses the previous run completed).
+  Per-pair tick cadence: 3–4 pairs per ~12 s tick (two LLM calls per
+  pair + inline verdict); request/response extraction errors 0 so far.
+  Completed-pair budget line for the 6884 remaining: expect the stage
+  to consume `update.chain_phase_timeout`-bounded 4h per run; repeated
+  runs drain it (resume-safe).
+- **Dependabot branches to CLOSE (manual, auth-needed from here)**:
+  - `dependabot/pip/soupsieve-4.0` — unbuildable (4.0 does not exist on
+    PyPI; the pandas-equivalent "CVE fix candidate" resolution is a
+    pip-metadata artifact)
+  - `dependabot/npm_and_yarn/app/markdown-it-15.0.2` — already
+    superseded on main
+  - `git push origin --delete dependabot/pip/soupsieve-4.0
+    dependabot/npm_and_yarn/app/markdown-it-15.0.2` (or close the PRs in
+    the GitHub UI).
+
+
+
+
+- **v4 deploy finding (2027-01-01, tree with 52bc3ee)**: the content
+  phase printed "Using file: …" per ko_sums file and still traversed
+  the SUMS tree even with `window mode: 0 filename stem(s)` — the
+  stems filter ran only AFTER the map was built (`iter_md_files`
+  rglob'ed the whole ko_sums tree). Fixed: stem-mode mapping
+  (explicit per-stem sums-vs-full copy choice with the same
+  size rule, no directory enumeration; legacy untouched).
+- Note: the run's steady state also confirms the empty-window content
+  and protocol behavior (protocol: sid-file empty → 0 scanned).
+
 - **v5 note (2027-01-01)**: the unit sweep's one NEW-looking failure
   `test_unit_pgIntentRouter.py::TestLiveDb::
   test_month_without_year_resolves_current_year` is

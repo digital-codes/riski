@@ -217,6 +217,9 @@ update:
   lock_file: "/tmp/riski-update.lock"            # RISKI_UPDATE_LOCK
   summary_log: "results/update_summary.jsonl"    # RISKI_SUMMARY_LOG (repo-relative)
   grounding_timeout: 10800        # RISKI_GROUNDING_TIMEOUT (s, 3h)
+  chain_phase_timeout: 14400      # per sub-phase deadline INSIDE the kg chain (s, 4h;
+                                  # statements stage needs the larger cap — 2480 pairs/~2h
+                                  # in the first run) — RISKI_CHAIN_PHASE_TIMEOUT
   phase_timeout: 7200             # RISKI_PHASE_TIMEOUT (s, 2h/phase)
   gate_verify_fraction: 0.01      # RISKI_GATE_VERIFY_FRACTION (pgIngestGate drift check)
   gate_verify_fraction_crawl: 0.0 # same env, crawl-side inline pass (0 = off, historical)

@@ -60,12 +60,20 @@ STATEMENTS_ENDPOINT = "deepinfra"
 
 # per sub-phase deadline inside the chain (the outer 3h budget is the
 # orchestrator's `update.grounding_timeout`; this bounds EACH individual
-# stage so e.g. a stuck identify phase cannot eat the full chain budget)
+# stage so e.g. a stuck identify phase cannot eat the full chain budget).
+# Dedicated knob `update.chain_phase_timeout` (env RISKI_CHAIN_PHASE_TIMEOUT,
+# fallback RISKI_PHASE_TIMEOUT): the statements stage with the full pair
+# backlog needs ~4h (2027-01-01 deployment: 2480 pairs ≈ 2h at the
+# 7200s default killed the stage mid-pool) — the default rides the
+# shipped instance.yaml.
 from src.instanceConfig import setting as _chain_setting
 
 _CHAIN_PHASE_TIMEOUT = float(
-    _chain_setting("update", "phase_timeout", env="RISKI_PHASE_TIMEOUT")
-    or 7200.0)
+    _chain_setting(
+        "update", "chain_phase_timeout",
+        env="RISKI_CHAIN_PHASE_TIMEOUT",
+        env_alt=("RISKI_PHASE_TIMEOUT",),
+    ) or 14400.0)
 
 
 def snapshot() -> str:
