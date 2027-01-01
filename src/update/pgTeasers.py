@@ -26,6 +26,7 @@ scripts (no more psycopg2/requests boilerplate, no `-u`/`-p` flags).
 
 import argparse
 import sys
+from pathlib import Path
 
 # Dual-mode import support: allow running this file directly as a script
 # (``python src/<name>.py``) as well as importing it as ``src.pgTeasers``.
@@ -60,6 +61,10 @@ def parse_args():
     p.add_argument("-c", "--count", type=int, default=None, help="number of files to process")
     p.add_argument("-l", "--lang", default="de", help="language for teaser (de=German, en=English)")
     p.add_argument("--ids", type=str, nargs='*', default=[], help="file ids")
+    p.add_argument("--ids-file", default=None,
+                   help="path to a file with one File.sid per line — window "
+                        "mode (owner rule 2027-01-01: only THIS run's sids; "
+                        "an EMPTY file = no work at all)")
     p.add_argument("--oparlid", type=str, default=None, help="process only files where column oparlKey equals this value")
     p.add_argument("--force", action="store_true", help="overwrite existing teaser")
     p.add_argument("--chunked-only", action="store_true",
@@ -190,6 +195,10 @@ def main():
     args = parse_args()
     files = []
     idset = set(int(i.strip()) for i in args.ids) if args.ids else set()
+    if args.ids_file:
+        idset |= {int(ln.strip()) for ln in
+                  Path(args.ids_file).read_text(encoding="utf-8").splitlines()
+                  if ln.strip()}
     count = args.count
 
     print(f"Connecting via shared src.db layer (language: {args.lang}, model: {args.model or 'configured summary model'})...")

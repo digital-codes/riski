@@ -8,6 +8,7 @@ except ImportError:
     pass
 
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import (
@@ -64,8 +65,10 @@ def create_streets_agendaitems_table(engine):
     return table
 
 
-def add_street_agendaitem_refs(street_table, agendaitem_table, progress_every=500, gate=True):
-    # type: (Table, Table, int, bool) -> int
+def add_street_agendaitem_refs(street_table, agendaitem_table,
+                               progress_every=500, gate=True,
+                               agendaitem_sids: set[int] | None = None):
+    # type: (Table, Table, int, bool, set[int] | None) -> int
     """Add Street -> AgendaItem relations efficiently.
 
     Performance characteristics:
@@ -77,7 +80,11 @@ def add_street_agendaitem_refs(street_table, agendaitem_table, progress_every=50
     With *gate* (default), newly inserted links are classified by the LLM
     GeoGate (change: geo-gating) — permissive: gate failures leave the rows
     ungated (visible) for the cleanup pass.
-    """
+
+    Window mode (2027-01-01, owner rule: only new/modified entries):
+    ``agendaitem_sids`` narrows the AgendaItem scan to THIS update run's
+    items (streets stay global — the vocabulary barely changes; the
+    full 19k×2k pair walk was the per-run cost)."""
     engine = openDb()
     metadata = MetaData()
 
@@ -100,6 +107,9 @@ def add_street_agendaitem_refs(street_table, agendaitem_table, progress_every=50
             select(agendaitem_table.c.sid, agendaitem_table.c.name)
             .order_by(agendaitem_table.c.id)
         ).fetchall()
+        if agendaitem_sids is not None:
+            agendaitems = [r for r in agendaitems
+                           if int(r.sid) in agendaitem_sids]
         total = len(agendaitems)
 
         existing_pairs = {
@@ -200,6 +210,25 @@ def main():
     Returns:
         None
     """
+    ap = None  # argparse optional (kept CLI-shaped for the pipeline)
+    import argparse as _argparse
+
+    _apa = _argparse.ArgumentParser(
+        description="Street->AgendaItem reference matcher (window mode: "
+                    "--items-file with one AgendaItem.sid per line)")
+    _apa.add_argument("--items-file", default=None,
+                      help="window mode: match only these AgendaItem sids "
+                           "(owner rule 2027-01-01: update phases process "
+                           "new/modified entries)")
+    _apa.add_argument("--prune", action="store_true",
+                      help="flag passthrough tolerated (unused here)")
+    args = _apa.parse_args()
+    agendaitem_sids: set[int] | None = None
+    if args.items_file:
+        agendaitem_sids = {int(ln.strip()) for ln in
+                           Path(args.items_file).read_text(encoding="utf-8").splitlines()
+                           if ln.strip()}
+        print(f"street refs window: {len(agendaitem_sids)} AgendaItem sid(s)")
     engine = openDb()
     metadata = MetaData()
 
@@ -214,6 +243,7 @@ def main():
     count = add_street_agendaitem_refs(
         street_table, agendaitem_table,
         gate=not _no_gate_arg(),
+        agendaitem_sids=agendaitem_sids,
     )
     print(f"Added {count} street-agendaitem references")
 

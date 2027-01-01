@@ -253,6 +253,8 @@ def _phase_sync(ctx: RunContext, last_date: Optional[str]) -> Dict[str, Any]:
         raise RuntimeError(f"syncIncremental exited {code}")
     ctx.pdf_window = [Path(p) for p in window_out]
     ctx.file_stems = {p.stem for p in ctx.pdf_window}
+    print(f"[sync] pdf window: {len(ctx.pdf_window)} file(s) written by this crawl",
+          flush=True)
     # resolve to File.sids for the windowed phases (protocol classify)
     ctx.file_sids: list[int] = []
     if ctx.file_stems:
@@ -273,8 +275,36 @@ def _phase_sync(ctx: RunContext, last_date: Optional[str]) -> Dict[str, Any]:
     print(f"[sync] pdf window: {len(ctx.pdf_window)} file(s) written "
           f"by this crawl; {len(ctx.file_sids)} File.sid(s) resolved",
           flush=True)
-    # run-row counters from the just-finished run
+    # AgendaItem window (owner rule: every phase processes only new/
+    # modified entries): the run's item log carries this run's per-entity
+    # entries (element_type='AgendaItem'); resolve oparlIds to sids for
+    # the geo reference matchers.
+    ctx.item_sids_agendaitems: list[int] = []
     engine = get_engine()
+    with engine.connect() as conn:
+        row = conn.execute(text(
+            'SELECT baseline, end_state, total_new, total_modified, errors, id '
+            'FROM "oparlUpdateRuns" ORDER BY run_timestamp DESC LIMIT 1'
+        )).mappings().first()
+        run_id = int(row["id"]) if row else None
+        if run_id is not None:
+            try:
+                oparl_ids = [r[0] for r in conn.execute(text(
+                    'SELECT oparl_id FROM "oparlUpdateRunItems" '
+                    "WHERE run_id = :rid AND element_type = 'AgendaItem'"),
+                    {"rid": run_id}).fetchall()]
+                if oparl_ids:
+                    ai_rows = conn.execute(text(
+                        'SELECT sid FROM "AgendaItem" '
+                        'WHERE "oparlId" = ANY(:ids)'),
+                        {"ids": sorted(oparl_ids)}).fetchall()
+                    ctx.item_sids_agendaitems = sorted(int(r[0]) for r in ai_rows)
+            except Exception as exc:
+                print(f"[sync] warning: AgendaItem window resolution failed: "
+                      f"{type(exc).__name__}: {exc}", flush=True)
+    print(f"[sync] AgendaItem window: {len(ctx.item_sids_agendaitems)} sid(s)",
+          flush=True)
+    # run-row counters from the just-finished run
     with engine.connect() as conn:
         row = conn.execute(text(
             'SELECT baseline, end_state, total_new, total_modified, errors '
@@ -416,13 +446,26 @@ def _phase_content(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
 def _phase_teasers(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     from src.update import pgTeasers
 
+    # window mode (owner rule: every phase processes only new/modified):
+    # the empty-missing scan + LLM gen run ONLY against this run's File
+    # sids (ctx.file_sids); CLI-only (no window attribute) keeps the
+    # missing-teaser corpus scan.
+    args: list = []
+    if hasattr(ctx, "pdf_window"):
+        ids = sorted(getattr(ctx, "file_sids", None) or [])
+        import tempfile as _tf
+        with _tf.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+            fh.write("\n".join(str(s) for s in ids))
+            args = ["--ids-file", fh.name]
+
     def run():
-        with _argv():
+        with _argv(*args):
             try:
                 pgTeasers.main()
-            except SystemExit as exc:
+            except SystemExit as exc:  # argparse/validation exits
                 if exc.code not in (0, None):
                     raise RuntimeError(f"pgTeasers exited {exc.code}")
+        return {}
 
     _run_with_deadline(run, PHASE_TIMEOUT)
     return {}
@@ -431,18 +474,37 @@ def _phase_teasers(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
 def _phase_geo(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     from src.update import pgAddDistrictRefs, pgAddFileGeoRefs, pgAddStreetRefs
 
+    # window mode (2027-01-01, owner rule: every phase processes only
+    # new/modified entries): File sids + AgendaItem sids of THIS run
+    # (the run's item log). CLI-only (no window attribute) keeps the
+    # full-corpus behavior; the empty window passes files but the
+    # matchers get an EMPTY map (they write nothing).
+    window: bool = hasattr(ctx, "pdf_window")
+    import tempfile as _tf
+    file_path: str | None = None
+    agenda_path: str | None = None
+    if window:
+        file_sids = sorted(getattr(ctx, "file_sids", None) or [])
+        with _tf.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+            fh.write("\n".join(str(s) for s in file_sids))
+            file_path = fh.name
+        agenda_sids = sorted(getattr(ctx, "item_sids_agendaitems", None) or [])
+        with _tf.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+            fh.write("\n".join(str(s) for s in agenda_sids))
+            agenda_path = fh.name
+
     parts = []
 
     def run():
-        with _argv("--prune"):
+        with _argv(*(["--prune"] + (["--sid-file", file_path] if window else []))):
             code = pgAddFileGeoRefs.main()
         if code not in (0, None):
             raise RuntimeError(f"pgAddFileGeoRefs exited {code}")
         parts.append("fileGeoRefs")
-        with _argv():
+        with _argv(*([f"--items-file={agenda_path}"] if window else [])):
             pgAddStreetRefs.main()
         parts.append("streetRefs")
-        with _argv():
+        with _argv(*([f"--items-file={agenda_path}"] if window else [])):
             pgAddDistrictRefs.main()
         parts.append("districtRefs")
 

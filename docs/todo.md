@@ -503,6 +503,42 @@
   windows are the expected steady state of the resumed run.
 
 
+## 30. pgAddSummaries md-map: explicit stems mapping — commit 8ed2fe7
+
+- **v4 deploy finding (2027-01-01, tree with 52bc3ee)**: the content
+  phase printed "Using file: …" per ko_sums file and still traversed
+  the SUMS tree even with `window mode: 0 filename stem(s)` — the
+  stems filter ran only AFTER the map was built (`iter_md_files`
+  rglob'ed the whole ko_sums tree). Fixed: stem-mode mapping
+  (explicit per-stem sums-vs-full copy choice with the same
+  size rule, no directory enumeration; legacy untouched).
+- Note: the run's steady state also confirms the empty-window content
+  and protocol behavior (protocol: sid-file empty → 0 scanned).
+
+- **v5 note (2027-01-01)**: the unit sweep's one NEW-looking failure
+  `test_unit_pgIntentRouter.py::TestLiveDb::
+  test_month_without_year_resolves_current_year` is
+  calendar-dependent ("September" resolves to live meeting rows; after
+  the year boundary there are no September rows in the resolved scope)
+  — fails identically on pristine `origin/main` (verified via
+  worktree) — not caused by the window work. Treat with the env-gap
+  category (TestLiveDb should pin its meeting dates synthetic).
+- **Final audit state (windowed family complete per owner rule "all
+  phases only new/modified")**: the remaining corpus-wide pass was GEO
+  (`pgAddFileGeoRefs._iter_files` full File walk + string_agg text
+  assembly, 53k rows/run; street/district refs iterated the whole
+  19k-AgendaItem set; teasers' missing-scan was corpus-wide).
+  Windowed now: File walkers take `--sid-file`; ref matchers take
+  `--items-file` (AgendaItem sids from THIS run's item log via
+  `oparlUpdateRunItems`→`AgendaItem.oparlId` resolution —
+  `run_items to sids` in `_phase_sync`); pgTeasers takes `--ids-file`
+  (empty window = no work). CLI entries keep the legacy full pass.
+  Everything else DB-driven and either the window item set or the
+  incremental ledger/watermark semantics (content/stems, tags/
+  sid-file, ocr/summaries window, pii/watermark, protocols/sid-file,
+  grounding new-docs-only, snapshot retention after sync).
+
+
 ## 22. repos must not ship instance.yaml — template split — NEW
 ##      2026-12-30 (operator: pull on deployment hosts, then recreate
 ##      the live config)

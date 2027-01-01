@@ -63,8 +63,9 @@ def create_districts_agendaitems_table(engine):
     return table
 
 
-def add_district_agendaitem_refs(district_table, agendaitem_table, gate=True):
-    # type: (Table, Table, bool) -> int
+def add_district_agendaitem_refs(district_table, agendaitem_table, gate=True,
+                                 agendaitem_sids: set[int] | None = None):
+    # type: (Table, Table, bool, set[int] | None) -> int
     """Process all agenda items for all districts and add name matches.
 
     This function finds all pairs where a district name appears in an agenda item name
@@ -73,6 +74,9 @@ def add_district_agendaitem_refs(district_table, agendaitem_table, gate=True):
     Args:
         district_table: SQLAlchemy Table object for District table
         agendaitem_table: SQLAlchemy Table object for AgendaItem table
+        agendaitem_sids: window mode (2027-01-01) — only these AgendaItem
+            sids (the district × all-items walk is the per-run cost; the
+            update run's new/modified items are the relevant set)
 
     Returns:
         Number of new references inserted
@@ -93,6 +97,9 @@ def add_district_agendaitem_refs(district_table, agendaitem_table, gate=True):
         # Get all agenda items with their names
         agendaitem_stmt = select(agendaitem_table.c.sid, agendaitem_table.c.name)
         agendaitems = conn.execute(agendaitem_stmt).fetchall()
+        if agendaitem_sids is not None:
+            agendaitems = [r for r in agendaitems
+                           if int(r.sid) in agendaitem_sids]
 
         # For each district, check all agenda items
         inserted_count = 0
@@ -171,6 +178,26 @@ def main():
     Returns:
         None
     """
+    import argparse as _argparse
+
+    _ap = _argparse.ArgumentParser(
+        description="District->AgendaItem reference matcher (window mode: "
+                    "--items-file with one AgendaItem.sid per line)")
+    _ap.add_argument("--items-file", default=None,
+                     help="window mode: match only these AgendaItem sids "
+                          "(owner rule 2027-01-01: update phases process "
+                          "new/modified entries)")
+    _ap.add_argument("--no-gate", action="store_true",
+                     help="flag passthrough tolerated")
+    args = _ap.parse_args()
+    agendaitem_sids: set[int] | None = None
+    if args.items_file:
+        from pathlib import Path as _P
+
+        agendaitem_sids = {int(ln.strip()) for ln in
+                           _P(args.items_file).read_text(encoding="utf-8").splitlines()
+                           if ln.strip()}
+        print(f"district refs window: {len(agendaitem_sids)} AgendaItem sid(s)")
     engine = openDb()
     metadata = MetaData()
 
@@ -185,6 +212,7 @@ def main():
     count = add_district_agendaitem_refs(
         district_table, agendaitem_table,
         gate=not _no_gate_arg(),
+        agendaitem_sids=agendaitem_sids,
     )
     print(f"Added {count} district-agendaitem references")
 

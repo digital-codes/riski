@@ -70,7 +70,8 @@ def _load_entities(engine, table: str):
         return conn.execute(select(tbl.c.id, tbl.c.name)).all()
 
 
-def _iter_files(engine, limit: int, batch_size: int = 500):
+def _iter_files(engine, limit: int, batch_size: int = 500,
+                sid_file: set[int] | None = None):
     """Yield (file_sid, name, content) batches.
 
     change: geo-gating ops review — matching runs over the document's
@@ -81,11 +82,33 @@ def _iter_files(engine, limit: int, batch_size: int = 500):
     the more complete reference and the gate's authoritative field.
     change: unify-file-content-in-chunks — the text comes from
     ``File_chunks`` (the single text store), assembled per file via a
-    correlated aggregate. Smaller batches: text rows are ~8 KB each."""
+    correlated aggregate. Smaller batches: text rows are ~8 KB each.
+
+    Window mode (2027-01-01, owner rule: only new/modified entries):
+    ``sid_file`` restricts the walk to THIS update run's File sids — the
+    legacy full table walk (53k rows + string_agg content assembly) ran
+    per update on the deployment."""
     md = MetaData()
     f = Table("File", md, autoload_with=engine)
-    last_sid = 0
+    batch_size = min(batch_size, len(sid_file) or batch_size) \
+        if sid_file else batch_size
     with engine.connect() as conn:
+        if sid_file is not None:
+            for chunk_start in range(0, len(sid_file), batch_size):
+                chunk = sorted(sid_file)[chunk_start:chunk_start + batch_size]
+                stmt = text(
+                    'SELECT f.sid, f.name, (SELECT string_agg(fc.text, chr(10) '
+                    'ORDER BY fc.chunk_index) FROM "File_chunks" fc '
+                    'WHERE fc.file_sid = f.sid) AS content '
+                    'FROM "File" f WHERE f.sid > :last_sid '
+                    f'AND f.sid = ANY(:sids) '
+                    'ORDER BY f.sid LIMIT :batch')
+                rows = conn.execute(
+                    stmt, {"sids": chunk, "batch": batch_size}).fetchall()
+                if rows:
+                    yield rows
+            return
+        last_sid = 0
         while True:
             # correlated string_agg over the file's chunks — raw SQL: the
             # ORDER BY inside string_agg cannot be expressed portably via
@@ -131,7 +154,8 @@ def strip_venue_noise(text: str) -> str:
 
 
 def match_files(engine, limit: int | None = None, dry_run: bool = False,
-                rebuild: bool = False, gate: bool = True) -> dict:
+                rebuild: bool = False, gate: bool = True,
+                sid_file: set[int] | None = None) -> dict:
     """Match street/district names against File name + content, write the
     file geo association tables. Idempotent: existing (entity, file) pairs
     are skipped. With *rebuild*, the tables are wiped first — use after a
@@ -224,7 +248,7 @@ def match_files(engine, limit: int | None = None, dry_run: bool = False,
         gated_new.clear()
         gated_new.update({name: [] for name in matchers})
 
-    for batch in _iter_files(engine, limit):
+    for batch in _iter_files(engine, limit, sid_file=sid_file):
         for file_sid, name, content in batch:
             scanned += 1
             # venue boilerplate first: "Bürgersaal, Rathaus am Marktplatz"
@@ -316,12 +340,26 @@ def main(argv=None) -> int:
     ap.add_argument("--prune-only", action="store_true", help="Only prune, skip file matching")
     ap.add_argument("--rebuild", action="store_true", help="Wipe the file geo tables before matching (use after matching-mechanism changes)")
     ap.add_argument("--no-gate", action="store_true", help="Skip the LLM geo gate (links written ungated, visible until cleanup)")
+    ap.add_argument("--sid-file", default=None,
+                    help="path to a file with one File.sid per line — window mode: "
+                         "match only THESE files (owner rule 2027-01-01: update "
+                         "phases process new/modified entries; the full-corpus "
+                         "walk is the CLI/backfill path)")
     args = ap.parse_args(argv)
 
     engine = get_engine()
+    sid_file: set[int] | None = None
+    if args.sid_file:
+        from pathlib import Path as _P
+
+        sid_file = {int(ln.strip()) for ln in
+                    _P(args.sid_file).read_text(encoding="utf-8").splitlines()
+                    if ln.strip()}
+        print(f"geo window mode: {len(sid_file)} File sid(s)")
     if not args.prune_only:
         stats = match_files(engine, limit=args.limit, dry_run=args.dry_run,
-                            rebuild=args.rebuild, gate=not args.no_gate)
+                            rebuild=args.rebuild, gate=not args.no_gate,
+                            sid_file=sid_file)
         for key, val in stats.items():
             print(f"  {key}: {val}")
     if args.prune or args.prune_only:
