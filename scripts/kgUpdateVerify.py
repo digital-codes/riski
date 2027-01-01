@@ -58,6 +58,15 @@ SNAP_DIR = _uv_setting("update","snapshot_dir", env="RISKI_SNAPSHOT_DIR") or DEF
 # fallback remains `olc`.
 STATEMENTS_ENDPOINT = "deepinfra"
 
+# per sub-phase deadline inside the chain (the outer 3h budget is the
+# orchestrator's `update.grounding_timeout`; this bounds EACH individual
+# stage so e.g. a stuck identify phase cannot eat the full chain budget)
+from src.instanceConfig import setting as _chain_setting
+
+_CHAIN_PHASE_TIMEOUT = float(
+    _chain_setting("update", "phase_timeout", env="RISKI_PHASE_TIMEOUT")
+    or 7200.0)
+
 
 def snapshot() -> str:
     """Critical phase: consistent full-DB dump, verified.
@@ -84,17 +93,51 @@ def phase(name: str, cmd: list[str], dry: bool) -> dict:
     if dry:
         print(f"[{name}] dry-run: would run {' '.join(cmd)}")
         return {"phase": name, "status": "planned"}
-    t0 = __import__("time").time()
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    dt = __import__("time").time() - t0
-    status = "ok" if r.returncode == 0 else "failed"
-    tail = (r.stdout or "").strip().splitlines()[-1:] or [""]
+    # stream the sub-phase output (deployment finding 2027-01-01: the
+    # chain sat for hours producing per-item ticker lines so output was
+    # only printed at exit — impossible to distinguish progress from a
+    # hang). Popen + drain thread keep the exit-code contract and make
+    # every line visible live.
+    import threading as _th
+    import time as _t
+
+    t0 = _t.time()
+    proc = subprocess.Popen(
+        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        bufsize=1,
+    )
+    lines: list[str] = []
+    holder: dict = {"rc": None, "drained": False}
+
+    def _drain():
+        while True:
+            line = proc.stdout.readline()
+            if line:
+                stripped = line.rstrip("\n")
+                lines.append(stripped)
+                print(f"[{name}] {stripped}", flush=True)
+            if proc.poll() is not None:
+                holder["rc"] = proc.returncode
+                holder["drained"] = True
+                return
+
+    th = _th.Thread(target=_drain, daemon=True)
+    th.start()
+    th.join(_CHAIN_PHASE_TIMEOUT)
+    if not holder["drained"]:
+        proc.kill()
+        th.join(10)
+        raise RuntimeError(
+            f"[{name}] exceeded {_CHAIN_PHASE_TIMEOUT}s — killed")
+    dt = _t.time() - t0
+    rc = holder["rc"]
+    status = "ok" if rc == 0 else "failed"
+    tail = lines[-1:] or [""]
     print(f"[{name}] {status} in {dt:.0f}s | {tail[0][:100]}")
-    if r.returncode != 0:
-        print((r.stdout or "")[-500:])
-        print((r.stderr or "")[-500:])
+    if rc != 0:
+        print("".join(lines)[-1500:])
     return {"phase": name, "status": status, "seconds": round(dt, 1),
-            "returncode": r.returncode}
+            "returncode": rc}
 
 
 def pg_baseline() -> dict:

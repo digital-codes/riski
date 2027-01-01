@@ -527,15 +527,50 @@ def _phase_grounding(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     from pathlib import Path
 
     script = Path(__file__).resolve().parent.parent / "scripts" / "kgUpdateVerify.py"
-    code = subprocess.run(  # noqa: S603 - fixed repo script, no shell
+    # stream the chain's output (deployment finding 2027-01-01: with
+    # stdout=PIPE the whole chain ran INVISIBLE for hours — the phase's
+    # 3h deadline consumed with zero console lines, so an operator
+    # cannot tell healthy LLM backfill from a hang). Line-streaming
+    # loop with the same deadline via Popen.
+    proc = subprocess.Popen(  # noqa: S603 - fixed repo script, no shell
         [sys.executable, str(script)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        timeout=GROUNDING_TIMEOUT,
+        bufsize=1,
     )
-    if code.returncode != 0:
-        tail = "\n".join((code.stdout or "").splitlines()[-25:])
-        raise RuntimeError(f"kgUpdateVerify exited {code.returncode}:\n{tail}")
-    return {"output": (code.stdout or "").strip()[-2000:]}
+    out_lines: list[str] = []
+
+    def _drain(deadline_s: float) -> int | None:
+        """Consumer thread: stream lines until EOF; return the rc at EOF."""
+        while True:
+            line = proc.stdout.readline()
+            if line:
+                stripped = line.rstrip("\n")
+                out_lines.append(stripped)
+                print(f"[kg] {stripped}", flush=True)
+                continue
+            if proc.poll() is not None:
+                return proc.returncode
+
+    import threading
+
+    code_holder: dict = {"rc": None, "done": False}
+
+    def _runner():
+        code_holder["rc"] = _drain(GROUNDING_TIMEOUT)
+        code_holder["done"] = True
+
+    t = threading.Thread(target=_runner, daemon=True)
+    t.start()
+    t.join(GROUNDING_TIMEOUT)
+    if not code_holder["done"]:
+        proc.kill()
+        raise RuntimeError(
+            f"kgUpdateVerify exceeded {GROUNDING_TIMEOUT} s — killed")
+    rc = code_holder["rc"]
+    if rc not in (0, None):
+        tail = "\n".join(out_lines[-25:])
+        raise RuntimeError(f"kgUpdateVerify exited {rc}:\n{tail}")
+    return {"output": "\n".join(out_lines)[-2000:]}
 
 
 # stage definitions for ledger integration: stage -> (candidate universe,

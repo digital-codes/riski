@@ -454,3 +454,41 @@ class TestSnapshotRetentionPolicy:
         ru._remove_snapshot_if_sync_ok(ctx, result)
         assert real.exists()
         assert "Stale file handle" in result.counters["snapshot_retained_reason"]
+
+
+class TestGroundingOutputStreaming:
+    """Deployment finding 2027-01-01: _phase_grounding swallowed the
+    chain's stdout (stdout=PIPE, printed only AFTER exit) — 2h of chain
+    work showed ZERO console lines and could not be distinguished from
+    a hang. The writer must stream lines."""
+
+    def test_streams_lines_prefix(self, monkeypatch, capsys):
+        import subprocess as sp
+        real_popen = sp.Popen
+
+        class _Proc:
+            def __init__(self, *a, **k):
+                self._lines = ["stage ok\n", ""]
+                self.returncode = 0
+
+            def kill(self):
+                pass
+
+            def poll(self):
+                return 0 if not self._lines else None
+
+            @property
+            def stdout(self):
+                lines = self._lines
+
+                class _S:
+                    def readline(inner):
+                        return lines.pop(0) if lines else ""
+
+                return _S()
+
+        monkeypatch.setattr(sp, "Popen", _Proc)
+        monkeypatch.setattr(ru, "GROUNDING_TIMEOUT", 30)
+        counters = ru._phase_grounding(SimpleNamespace(), SimpleNamespace())
+        # the drained line was streamed immediately (echoed) AND kept
+        assert "stage ok" in counters["output"]

@@ -31,15 +31,35 @@ def test_grounding_phase_runs_chain_script(monkeypatch, tmp_path):
 
     called = {}
 
-    class _Done:
+    class _Proc:
         returncode = 0
-        stdout = "ok"
+        stdout = None
 
-    def fake_run(cmd, **kw):
+        def __init__(self):
+            self._lines = ["ok", ""]
+            self.returncode = 0
+
+        def kill(self):
+            pass
+
+        def poll(self):
+            return 0 if len(self._lines) <= 1 else None
+
+        @property
+        def stdout(self):
+            proc = self
+
+            class _S:
+                def readline(inner):
+                    return proc._lines.pop(0) if proc._lines else ""
+
+            return _S()
+
+    def fake_popen(cmd, **kw):
         called["cmd"] = cmd
-        return _Done()
+        return _Proc()
 
-    monkeypatch.setattr(ru.subprocess, "run", fake_run)
+    monkeypatch.setattr(ru.subprocess, "Popen", fake_popen)
     out = g["fn"]()
     assert called["cmd"][1].endswith("kgUpdateVerify.py")
     assert out["output"] == "ok"
@@ -50,10 +70,27 @@ def test_grounding_phase_surfaces_chain_failure(monkeypatch, tmp_path):
     g = reg._phases[[p["name"] for p in reg._phases].index("grounding")]
 
     class _Fail:
-        returncode = 3
-        stdout = "gate failed"
+        def __init__(self):
+            self._lines = ["gate failed", ""]
+            self.returncode = 3
 
-    monkeypatch.setattr(ru.subprocess, "run", lambda cmd, **kw: _Fail())
+        def kill(self):
+            pass
+
+        def poll(self):
+            return 3 if len(self._lines) <= 1 else None
+
+        @property
+        def stdout(self):
+            proc = self
+
+            class _S:
+                def readline(inner):
+                    return proc._lines.pop(0) if proc._lines else ""
+
+            return _S()
+
+    monkeypatch.setattr(ru.subprocess, "Popen", lambda cmd, **kw: _Fail())
     import pytest
 
     with pytest.raises(RuntimeError, match="kgUpdateVerify exited 3"):
