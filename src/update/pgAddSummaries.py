@@ -51,14 +51,39 @@ class Embedding(Base):
         'oparlKey', 'chunk_index', name='uq_embedding_key_chunk'),)
 
 
-def iter_md_files(sums_dir: Path, full_dir: Path) -> dict[str, Path]:
+def iter_md_files(sums_dir: Path, full_dir: Path,
+                  stems: set[str] | None = None) -> dict[str, Path]:
     """Recursively find markdown files and map their stems to the best match.
 
     If a matching file exists in ``full_dir`` and is smaller than the one in
     ``sums_dir`` (but still under 3000 bytes and less than twice the size), it
     is preferred. Otherwise the file from ``sums_dir`` is used.
-    """
+
+    Window mode (2027-01-01, deployment fix): with ``stems`` the map is
+    built EXPLICITLY for those stems only — no directory enumeration at
+    all (the pre-window pass listed the whole ko_sums tree and printed a
+    "Using file" line per file; on the deployment share that list cost
+    hundreds of reads per run even with an empty window)."""
     md_map: dict[str, Path] = {}
+    if stems is not None:
+        for stem in sorted(stems):
+            p = sums_dir / (stem + ".md")
+            full = full_dir / (stem + ".md")
+            if p.is_file() and full.is_file():
+                sums_size = p.stat().st_size
+                full_size = full.stat().st_size
+                if (full_size < 3000) and (full_size < 2 * sums_size):
+                    md_map[stem] = full
+                else:
+                    md_map[stem] = p
+            elif p.is_file():
+                md_map[stem] = p
+            elif full.is_file():
+                md_map[stem] = full
+            # neither copy present: the md phase (ocr cache) skipped this
+            # file — no entry (matches the legacy mapping for absent files)
+        print(f"window md_map: {len(md_map)} file(s) for {len(stems)} stems")
+        return md_map
     for p in sums_dir.rglob("*.md"):
         if p.is_file():
             full_path = full_dir / p.name
@@ -72,6 +97,7 @@ def iter_md_files(sums_dir: Path, full_dir: Path) -> dict[str, Path]:
             else:
                 md_map[p.stem] = p
             print(f"Using file: {md_map[p.stem]}, size: {md_map[p.stem].stat().st_size} bytes")
+    return md_map
     return md_map
 
 
@@ -309,8 +335,8 @@ def main() -> None:
         Base.metadata.create_all(engine)
         ensure_embedding_unique_constraint(engine)
 
-    md_map = iter_md_files(sums_dir, full_dir)
-    print(f"Found {len(md_map)} markdown files under: {sums_dir}")
+    md_map = iter_md_files(sums_dir, full_dir, stems=stems)
+    print(f"Found {len(md_map)} markdown file(s) mapped")
 
     metadata = MetaData()
     file_tbl = Table("File", metadata, autoload_with=engine)
