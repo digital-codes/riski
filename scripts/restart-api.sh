@@ -1,7 +1,7 @@
 #!/bin/bash
 # repo root = directory containing this script's parent (portable)
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PORT=11385
+PORT=11384
 APP="src.apiServer:app"
 
 echo "Stopping existing API process on port $PORT..."
