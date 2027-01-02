@@ -653,7 +653,30 @@ def _phase_grounding(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     if rc not in (0, None):
         tail = "\n".join(out_lines[-25:])
         raise RuntimeError(f"kgUpdateVerify exited {rc}:\n{tail}")
-    return {"output": "\n".join(out_lines)[-2000:]}
+    # link the chain's structured report into the update report:
+    # kgUpdateVerify writes results/kg_update_verify_<date>.json with
+    # per-phase statuses + counter deltas; the grounding phase's
+    # counters land in the update report's "Phase counters" block.
+    chain_report = _phase_grounding_chain_report()
+    if chain_report:
+        print(f"[grounding] chain report: {chain_report}", flush=True)
+    return {"output": "\n".join(out_lines)[-2000:],
+            "chain_report": chain_report}
+
+
+def _phase_grounding_chain_report() -> Optional[str]:
+    """Latest `results/kg_update_verify_<stamp>.json` (kgUpdateVerify's
+    structured report — per-phase statuses + counter deltas). Today's
+    file wins when several exist (re-runs in one day); None when the
+    chain wrote none."""
+    import glob
+
+    results_dir = SUMMARY_LOG.parent
+    matches = sorted(glob.glob(str(results_dir / "kg_update_verify_*.json")))
+    same_day = [p for p in matches
+                if Path(p).name.endswith(f"{datetime.now():%Y-%m-%d}.json")]
+    return (same_day[-1] if same_day
+            else (matches[-1] if matches else None))
 
 
 # stage definitions for ledger integration: stage -> (candidate universe,
@@ -1374,10 +1397,20 @@ def render_report(ctx: RunContext, registry: PhaseRegistry,
         lines.append("## Phase counters\n")
         for name in registry.names():
             if name in counters:
+                links = {}
+                if name == "grounding" and \
+                        isinstance(counters[name], dict) and \
+                        counters[name].get("chain_report"):
+                    links = {"chain_report": counters[name]["chain_report"]}
+                    shown = {k: v for k, v in counters[name].items()
+                             if k != "chain_report"}
                 lines.append(
                     f"- {name}: "
-                    + json.dumps(counters[name], ensure_ascii=False,
+                    + json.dumps(shown if links else counters[name],
+                                 ensure_ascii=False,
                                  sort_keys=True, default=str))
+                for label, link in links.items():
+                    lines.append(f"  - {label}: `{link}`")
         lines.append("")
 
     if ctx.sync_stats:

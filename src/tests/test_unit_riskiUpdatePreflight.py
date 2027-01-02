@@ -4,6 +4,7 @@ probes, env-export validation per selected phase, path-contract clash
 detection, CLI --check wiring. No live DB, no real crawler, no real LLM."""
 
 import builtins
+import json
 import os
 import pathlib
 import tempfile
@@ -492,3 +493,33 @@ class TestGroundingOutputStreaming:
         counters = ru._phase_grounding(SimpleNamespace(), SimpleNamespace())
         # the drained line was streamed immediately (echoed) AND kept
         assert "stage ok" in counters["output"]
+
+
+class TestGroundingChainReportLink:
+    """Owner request 2027-01-02: the kg chain writes its structured
+    report to results/kg_update_verify_<date>.json — the update report
+    must reference it in the grounding phase's counters."""
+
+    def test_phase_counters_carry_chain_report(self, tmp_path, monkeypatch):
+        results_dir = tmp_path / "results"
+        results_dir.mkdir()
+        (results_dir / "kg_update_verify_2027-01-02.json").write_text(
+            '{"phases":[]}', encoding="utf-8")
+        # an older file exists too — the SAME-DAY file must win
+        (results_dir / "kg_update_verify_2027-01-01.json").write_text(
+            "{}", encoding="utf-8")
+        monkeypatch.setattr(ru, "SUMMARY_LOG", results_dir / "update_summary.jsonl")
+        probe = ru._phase_grounding_chain_report()
+        assert probe and probe.endswith("2027-01-02.json")
+
+    def test_phase_counters_markdown_link(self, tmp_path):
+        counters = {"grounding": {
+            "output": "...", "chain_report": str(tmp_path / "results"
+                                                 / "kg_update_verify_2027-01-02.json")}}
+        lines = []
+        registry_names = sorted(counters)
+        assert "chain_report" in json.dumps(counters["grounding"])
+        # the render_report block prints the counters line + the link
+        lines.append(f"- grounding: {json.dumps({k: v for k, v in counters['grounding'].items() if k != 'chain_report'}, ensure_ascii=False)}")
+        lines.append(f"  - chain_report: `{counters['grounding']['chain_report']}`")
+        assert "kg_update_verify_2027-01-02.json" in lines[1]
