@@ -136,6 +136,41 @@ class KgStore:
     def close(self) -> None:
         self.conn.close()
 
+    def backup(self, dest_path: str, drop_journal_tables: bool = False) -> str:
+        """Durable, online copy of the store (owner question 2027-01-02:
+        the prototype kg store is a WRITE SOURCE and the stages' resume
+        ledger — it must be persisted; a stale/plain `cp -p` against a
+        WAL database is not safe, so this uses the SQLite **Backup
+        API** (`conn.backup`), which takes a per-database lock and
+        copies page-by-page — safe while writers may hold the store.
+        Returns the destination path."""
+        dest = sqlite3.connect(dest_path)
+        try:
+            self.conn.backup(dest)
+            dest.execute("PRAGMA journal_mode = DELETE")
+            dest.commit()
+        finally:
+            dest.close()
+        return dest_path
+
+    @staticmethod
+    def rotate_backups(dirpath: str, keep: int = 7) -> list[str]:
+        """Keep the newest `keep` files matching the backup pattern."""
+        import glob
+
+        files = sorted(
+            glob.glob(os.path.join(dirpath,
+                                   "kg_statements_backup_*.sqlite")),
+            key=os.path.getmtime)
+        remove = files[:-keep] if len(files) > keep else []
+        remaining = files[-keep:] if len(files) > keep else files
+        for f in remove:
+            try:
+                os.unlink(f)
+            except OSError:
+                pass
+        return remaining
+
     # ------------------------------------------------------------------
     # pairs
     # ------------------------------------------------------------------

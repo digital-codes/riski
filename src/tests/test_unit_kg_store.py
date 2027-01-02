@@ -147,3 +147,44 @@ class TestVerifyNote:
         store.ensure_verify_note()
         cols2 = [r[1] for r in store.conn.execute("PRAGMA table_info(pair_documents)")]
         assert cols == cols2
+
+
+class TestBackupAPI:
+    """kg store persistence contract (owner question 2027-01-02): the
+    prototype store is the resume ledger and write source — must be
+    persisted with the SQLite Backup API (safe under WAL), rotated."""
+
+    def test_backup_restores_rows(self, tmp_path):
+        from src.kg.kgStore import KgStore
+
+        store = KgStore(str(tmp_path / "kg.sqlite"))
+        store.upsert_pair(pair_key="k|1", paper_key="p", meeting_key="m",
+                          meeting_date="2026-10-01", confidence=0.7,
+                          signal="sig")
+        store.conn.commit()
+        out = store.backup(str(tmp_path / "kg_statements_backup_t.sqlite"))
+        store.close()
+        copy = KgStore(out)
+        row = copy.conn.execute(
+            "SELECT paper_key FROM pairs WHERE pair_key='k|1'").fetchone()
+        assert row[0] == "p"
+        copy.close()
+
+    def test_rotation_keeps_newest(self, tmp_path):
+        import os
+        import time as _time
+
+        from src.kg.kgStore import KgStore
+
+        names = []
+        for i in range(9):
+            f = str(tmp_path / f"kg_statements_backup_{i:04d}.sqlite")
+            open(f, "wb").close()
+            os.utime(f, (_time.time() - (100 - i * 10),
+                         _time.time() - (100 - i * 10)))
+            names.append(f)
+        kept = KgStore.rotate_backups(str(tmp_path), keep=3)
+        # oldest 6 removed; 3 newest remain
+        assert all(os.path.exists(n) for n in names[-3:])
+        assert not any(os.path.exists(n) for n in names[:-3])
+        assert len(kept) == 3

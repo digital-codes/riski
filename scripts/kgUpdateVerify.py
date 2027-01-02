@@ -240,6 +240,27 @@ def main() -> int:
     print(json.dumps({"delta": grew, "phases": [p["status"] for p in results],
                       "report": out}, indent=1))
     failed = [p for p in results if p["status"] == "failed"]
+    # kg store persistence (owner question 2027-01-02): the prototype
+    # store results/kg_statements.sqlite is the resume ledger + the
+    # per-stage write source — keep it DURABLE after a successful chain
+    # via the SQLite Online Backup API (safe under WAL), rotate the
+    # last N copies. Backup failure is loud, never fatal (the chain's
+    # data already landed in the store).
+    try:
+        from src.kg.kgStore import KgStore
+
+        store_path = os.path.join("results", "kg_statements.sqlite")
+        if os.path.exists(store_path):
+            s = KgStore(store_path)
+            stamp = __import__("datetime").datetime.now().strftime(
+                "%Y-%m-%d_%H%M")
+            out = s.backup(os.path.join(
+                "results", f"kg_statements_backup_{stamp}.sqlite"))
+            s.close()
+            print(f"kg-store backup: {out}")
+            KgStore.rotate_backups("results", keep=7)
+    except Exception as exc:  # noqa: BLE001 - loud, never fatal
+        print(f"warning: kg-store backup failed: {exc}")
     return 1 if failed else 0
 
 
