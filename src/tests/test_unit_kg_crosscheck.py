@@ -57,3 +57,25 @@ class TestSystemOneVerdict:
         from src.kg.kgRemote import KgRemote
 
         assert hasattr(KgRemote, "systemone")
+
+
+class TestDecisionEndpointRename:
+    """2027-01-02 owner refactor: the crosscheck/decision config block
+    renamed 'olc' -> 'decision' (llm 'decision' = the kg
+    knowledgeGrounding verdict route), with olc kept as a deprecated
+    ALIAS resolving to the same block."""
+
+    def test_decision_block_carries_the_metis_pins(self):
+        from src.kg.kgRemote import KgRemote
+        r = KgRemote("decision")
+        import src.private as pr
+        assert r._sysone_url == getattr(pr, "SYSONE_URL")
+        assert r._sysone_model == getattr(pr, "SYSONE_MDL")
+
+    def test_olc_alias_resolves_to_the_decision_block(self):
+        from src.kg.kgRemote import CLOUD_CONFIG_ATTRS, KgRemote
+        assert "olc" in CLOUD_CONFIG_ATTRS          # alias documented
+        a = KgRemote("olc")
+        b = KgRemote("decision")
+        assert a._sysone_url == b._sysone_url
+        assert a._sysone_model == b._sysone_model

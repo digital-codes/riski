@@ -79,7 +79,7 @@ def store(tmp_path):
         s.set_pair_status(pair, status)
     s.upsert_statement("A|2026|1", "request", None, json.dumps(
         {"topic": "A-topic", "requested_action": "Bau",
-         "extraction_meta": {"model": "gpt-oss:20b-cloud", "endpoint": "olc"}},
+         "extraction_meta": {"model": "gpt-oss:20b-cloud", "endpoint": "decision"}},
         ensure_ascii=False))
     s.upsert_statement("A|2026|1", "response", None, json.dumps(
         {"response_type": "zugestimmt", "outcome_db": "zugestimmt"},
@@ -104,7 +104,7 @@ def test_backfill_emits_for_statement_pairs_without_grounding(store):
     assert facts["topic"] == "A-topic"
     # provenance: model + endpoint from the statement's extraction_meta
     assert facts["provenance"]["model"] == "gpt-oss:20b-cloud"
-    assert facts["provenance"]["provider"] == "olc"
+    assert facts["provenance"]["provider"] == "decision"
 
 
 def test_backfill_never_overwrites_existing_grounding(store):

@@ -56,7 +56,11 @@ Stats JSONs: `results/kg_identification_stats.json`,
   **switched 2026-11-18: same protocol, half the OLC_SYSONE cost,
   verified on 8 live pairs — 7/8 identical verdict directions, the one
   deviation a borderline 0.548/0.158 case**),
-  tagging `clef:27b-cloud` one-call-all-tags. `--endpoint olc` is the
+  tagging `clef:27b-cloud` one-call-all-tags. NOTE the terminology
+  (2027-01-02): the TAGGER route `--endpoint olc` genuinely rides the
+  ollama cloud; the DECISION route in the kg chain is now named
+  `decision` (greenpt metis via private.py SYSONE_*; 'olc' remains its
+  deprecated alias). `--endpoint olc` is the
   scripts' default; german-only output is enforced in the prompts
   (the earlier mistral runs mixed English otherwise). Local candidates
   remain documented for history + `kgModelSelect --include-local`.

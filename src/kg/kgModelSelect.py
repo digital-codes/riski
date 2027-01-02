@@ -88,7 +88,7 @@ def run_model(
     extractor = StatementExtractor(remote, model) if endpoint == "ollama" else remote
     # verdicts need the SystemOne decision route (deepinfra has none)
     from src.kg.kgRemote import KgRemote as _KgRemote
-    verdict_remote = remote if endpoint != "deepinfra" else _KgRemote("olc")
+    verdict_remote = remote if endpoint != "deepinfra" else _KgRemote("decision")   # decision block; alias "olc" remains valid
     from src.kg.kgCrossCheck import check_pair
     from src.kg.kgStatements import texts_for_role
 

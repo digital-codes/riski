@@ -87,20 +87,27 @@ def api_model_id(model_ref: str) -> str:
 
 
 CLOUD_CONFIG_ATTRS = {
-    "olc": {
+    # "decision" — the CROSS-CHECK/CATEGORISATION decision-model block:
+    # the SystemOne verdict pins ride greenpt metis (`SYSONE_*` in
+    # private.py — the production decision model, 2026-12-18 owner
+    # decision, verified equal direction behaviour on live pairs).
+    # The chat fallback (SystemOne-unreachable runs) resolves the
+    # OLC_* summary pins (cheap ollama-cloud chat). NOTE 2027-01-02:
+    # the earlier name "olc" implied the ollama-cloud ROUTE — the
+    # verdicts never ran there ("olc" remains accepted as an alias
+    # for the same block until 2027-07).
+    "decision": {
         "base_url": "OLC_SUMMARY_URL",
         "chat_key": "OLC_SUMMARY_KEY",
         "chat_model": "OLC_SUMMARY_MDL",     # cheaper than OLC_LLM (user decision 2026-11-18)
         "summary_url": "OLC_SUMMARY_URL",
         "summary_model": "OLC_SUMMARY_MDL",
         "summary_key": "OLC_SUMMARY_KEY",
-        # decision verdicts: greenpt metis (SYSONE_* in private.py) —
-        # same protocol, half the OLC_SYSONE cost, verified equal
-        # direction behaviour on live pairs (2026-11-18)
         "sysone_url": "SYSONE_URL",
         "sysone_model": "SYSONE_MDL",
         "sysone_key": "SYSONE_KEY",
     },
+    "olc": None,  # deprecated alias for the "decision" block (validated at init)
     # dedicated cross-check/failure-diagnose model (CCLLM_* in
     # private.py; operator-added 2026-11-19) — deliberately separate
     # from the extraction chat model: the diagnose call needs a
@@ -147,6 +154,10 @@ class KgRemote:
             )
         self.endpoint_name = endpoint
         self._cloud = CLOUD_CONFIG_ATTRS.get(endpoint)
+        # deprecated alias: "olc" keeps resolving to the decision block
+        # (the verdicts ride greenpt metis, not the ollama-cloud route)
+        if self._cloud is None and endpoint == "olc":
+            self._cloud = CLOUD_CONFIG_ATTRS["decision"]
         self._extract_cfg = None
         if endpoint == "deepinfra":
             # config-driven provider (change: nemotron-import D2): model &&

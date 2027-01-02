@@ -3,6 +3,13 @@
 > **Status: 2026-12-02 (v1)** — maintained as a dated snapshot; refresh
 > instructions at the bottom ("Updating this document").
 >
+> **Terminology (owner 2027-01-02)**: `kg` = **knowledgeGrounding** (statement-grounding
+> pipeline: verified `paper×meeting` facts + verdicts). The historical label
+> "knowledgeGraph" matches the RETIRED full-graph idea (SKids/RDF triplestore in
+> `utils/kg/`) only — the shipped system is NOT an entity-level graph; item
+> interconnections live in `kg_pair_links`/tag co-occurrence/the network graph
+> view. Use "grounding" (not "graph") whenever describing this layer.
+>
 > Scope: the knowledge-extraction layer (`src/kg/`, kg_* stores, kg
 > surfaces in API/update/frontend). Answers: what code exists, in which
 > region, how advanced it is, and how it participates in the regular
@@ -52,7 +59,7 @@ Run manually per stage; resumable; each stage skips already-done items.
 | Module | Purpose | Maturity |
 |---|---|---|
 | `src/kg/kgVocab.py` | Load `config/kg_vocabulary.yaml` (topics, outcome anchors, roles, qualifiers) — single source of truth shared with tags/vocabulary config | stable, production |
-| `src/kg/kgStore.py` | Typed SQLite wrapper; the prototype store `results/kg_statements.sqlite` (schema: pairs, statements, tags, chains, runs) | stable; slated to become build-only |
+| `src/kg/kgStore.py` | Typed SQLite wrapper` (with the SQLite Online Backup API `KgStore.backup` + 7-copy rotation wired into the chain runner — **kpost persistence rule: the store must be PERSISTED**; plain cp against WAL is not safe); the prototype store `results/kg_statements.sqlite` (schema: pairs, statements, tags, chains, runs) | stable; slated to become build-only |
 | `src/kg/kgIdentify.py` | Stage 1: discover request/response document pairs from OParl (`pair_key`, resumable set-diff) | stable |
 | `src/kg/kgEscalate.py` | Tier-2/3 pair identification escalation (longer pairs, different signals) | stable, exercised |
 | `src/kg/kgChains.py` | Reconstruct item history chains → `pair_links` (prev/next, linear). The only "graph-ish" stored structure | small (117 LOC), stable |

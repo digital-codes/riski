@@ -71,5 +71,5 @@ extractor** so the pairs join the response-first queue:
 ```bash
 kill $(cat results/kg_statements_run.pid)
 nohup .venv/bin/python -m src.kg.kgStatements \
-      --endpoint olc > results/kg_statements_run5.log 2>&1 &
+      --endpoint decision (alias: olc — see kgRemote block rename 2027-01-02) > results/kg_statements_run5.log 2>&1 &
 ```

@@ -491,7 +491,7 @@ def main() -> int:
     # the ollama.com chat route is NOT used for verdicts).
     crosscheck_remote = remote
     if args.endpoint == "deepinfra":
-        crosscheck_remote = KgRemote("olc")
+        crosscheck_remote = KgRemote("decision")   # exact block name; 'olc' is the deprecated alias
         log.info(
             "crosscheck verdicts: SystemOne decision model=%s @ %s "
             "(private.py SYSONE_MDL/SYSONE_URL)",

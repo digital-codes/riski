@@ -262,7 +262,8 @@ the regular workflow:
 python src/update/syncIncremental.py                     # as today (PG grows)
 python src/update/pgOcr.py … && python src/update/pgAddSummaries.py …   # as today
 python -m src.kg.kgDryRun   # (replaced by) kgMigrate.py --apply  ← kg layer
-python -m src.kg.kgStatements --endpoint olc …           # statements for the NEW pairs only
+python -m src.kg.kgStatements --endpoint decision …      # statements for the NEW pairs only
+                                              # ('olc' remains the deprecated alias)
 ```
 
 Update semantics (per layer):

@@ -20,7 +20,7 @@ verdict (noul), wall time per pair. A tuning report lands in
 ## Current default (task 7.2)
 
 * `kgStatements` / `kgTagSystemOne` / `kgCrossCheck` default
-  `--endpoint olc` → chat: `OLC_SUMMARY_MDL` (gpt-oss:20b-cloud);
+  `--endpoint decision` → chat: `OLC_SUMMARY_MDL` (gpt-oss:20b-cloud); verdicts: greenpt metis (`SYSONE_*`); the deprecated alias `olc` continues to resolve to the same block.
   verdicts: `metis` via greenpt (SYSONE_*), switched for cost;
   diagnose-with-reason: CCLLM route (`CCLLM_MDL`).
 * `--model` CLI flag overrides per run; `None` = endpoint default —

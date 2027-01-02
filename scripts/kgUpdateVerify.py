@@ -55,7 +55,7 @@ SNAP_DIR = _uv_setting("update","snapshot_dir", env="RISKI_SNAPSHOT_DIR") or DEF
 # statement extraction backend for the chain's statements phase
 # (change: nemotron-import). Production pin: deepinfra/nemotron — flipped
 # only after a recorded kgModelSelect comparison leg (task 4.2/4.3);
-# fallback remains `olc`.
+# fallback remains the `decision` cloud block (formerly `olc`).
 STATEMENTS_ENDPOINT = "deepinfra"
 
 # per sub-phase deadline inside the chain (the outer 3h budget is the
@@ -191,7 +191,7 @@ def main() -> int:
     ap.add_argument("--statements-endpoint", default=STATEMENTS_ENDPOINT,
                     help="statement extraction backend for the statements "
                     "phase (named KgRemote endpoint; production reference: "
-                    "deepinfra/nemotron, fallback olc)")
+                    "deepinfra/nemotron, fallback decision-formerly-olc)")
     args = ap.parse_args()
 
     from sqlalchemy import text  # noqa: F401
@@ -214,7 +214,7 @@ def main() -> int:
         results.append(phase("statements", [py, "-m", "src.kg.kgStatements",
                                             "--endpoint", args.statements_endpoint],
                              args.dry_run))
-    results.append(phase("tags", [py, "-m", "src.kg.kgTagSystemOne", "--endpoint", "olc", "--limit", "200"],
+    results.append(phase("tags", [py, "-m", "src.kg.kgTagSystemOne", "--endpoint", "decision", "--limit", "200"],
                          args.dry_run))
     results.append(phase("authors", [py, "-m", "src.kg.kgAuthors"], args.dry_run))
     results.append(phase("crosscheck-tune", [py, "-m", "src.kg.kgTune", "--limit", "60"],
