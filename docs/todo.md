@@ -535,6 +535,18 @@
 - **npm**: `npm audit` on `app/` — 0 vulnerabilities (markdown-it
   15.0.2 already on main; the branch `dependabot/npm_and_yarn/app/
   markdown-it-15.0.2` is redundant).
+- **v6 docs-sync sweep (2027-01-02)**: README grounding bullet carries
+  the `[kg]` streaming contract + the `update.chain_phase_timeout`
+  knob + the crosscheck-critic metis pin (greenpt `SYSONE_*`, 0.5
+  threshold, `d3:2b` docstring-pin as the fallback); README
+  update-workflow bullets list the windowed-family scopes incl.
+  content/tags/teasers/geo/protocols with the empty-window=
+  end-empty-pass rule; `docs/deployment-py311.md` step 5 carries the
+  knob set; module docstrings name the verdict model inline
+  (kgCrossCheck module + kgStatements endpoint paragraph); main spec
+  gained the narrowed-phase + empty-window scenarios. Nothing else
+  stale found in the sweep. Evidence: diff `62d43af`→`eea1245`
+  (6 files, 53 insertions), validator 45/0, suites green (42 + 43).
 - **Resume marker (run 2027-01-01 17:49, `d407042` tree)**: the
   statements stage CAME BACK clean from the kill — the queue line
   shows the resume-scope contract in action: `595 pairs with response

@@ -73,6 +73,23 @@ one-off backfills (env `RISKI_OCR_SCOPE` / `RISKI_SUMMARIZE_SCOPE`).
   CUTOFF classification) — a corpus-wide read of ~100k markdown files
   over the FUSE share no longer happens
 
+#### Scenario: Enrichment phases narrowed to the run's items
+- **WHEN** the update run carries a sync window (content/tags/
+  teasers/geo file+item lists; the item log resolves AgendaItem sids
+  via `oparlUpdateRunItems`)
+- **THEN** the content phase maps ONLY the window stems (no `ko_sums`
+  tree listing), the tags passes scan only the window sids
+  (`--sid-file` across papertype/regex/llm), teasers process only the
+  window Files (`--ids-file`), and geo matches only the window Files
+  (`--sid-file`) plus the window AgendaItems (`--items-file`)
+
+#### Scenario: Empty window means empty pass
+- **WHEN** a run's sync window carried no items (or the list resolved
+  to zero sids/stems)
+- **THEN** every such phase is an EMPTY pass with a loud summary
+  (never a full-corpus/fallback rescan); the CLI-only paths (no
+  window attribute) keep the legacy full behavior for backfill runs
+
 ### Requirement: Windowed import (change windowed-oparl-import, 2026-12-31)
 The import SHALL consume the sync WINDOW — the file list the crawl wrote
 in this run (captured per file) — and SHALL NOT enumerate the full

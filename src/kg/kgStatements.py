@@ -34,7 +34,12 @@ Usage::
 Endpoints come from the named registry (``--endpoint``, default
 ``"ollama"``, the offline fallback); ``deepinfra`` resolves the baseline
 nemotron model from ``config/extract_defaults.yaml`` and records model //
-endpoint provenance on every statement and grounding row."""
+endpoint provenance on every statement and grounding row. The inline
+crosscheck critic rides the greenpt metis SystemOne decision model
+(``SYSONE_URL``/``SYSONE_MDL``/``SYSONE_KEY`` in ``private.py``,
+threshold noul ≥ 0.5; ``--crosscheck-verdict-model`` names only the
+language-model FALLBACK for SystemOne-unreachable runs — with `None`
+the fallback falls to the client's default chat model."""
 
 from __future__ import annotations
 

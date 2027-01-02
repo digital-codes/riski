@@ -17,6 +17,14 @@ extraction-prompt adjustments (max 3 iterations). ``--tuning-report``
 appends the iteration summary (mismatch classes, tried change, pass
 rate) to ``results/kg_crosscheck_tuning.md``.
 
+Verdict model (pip-pin, prod chain): greenpt metis SystemOne decision
+model — ``SYSONE_URL`` / ``SYSONE_MDL`` / ``SYSONE_KEY`` in
+``src/private.py`` (mapped through ``KgRemote``'s ``olc`` cloud block;
+the noul threshold is 0.5). ``--verdict-model`` names only the
+language-model FALLBACK used when the SystemOne route is unreachable
+(2026-12-18 owner decision: same protocol, half the OLC_SYSONE cost,
+verified equal direction behaviour on live pairs).
+
 Usage::
 
     python -m src.kg.kgCrossCheck --limit 20           # sample batch
