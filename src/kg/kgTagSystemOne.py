@@ -39,7 +39,6 @@ from src.remote import get_prompt
 
 log = get_logger("riski.kg.tags.sysone")
 
-DEFAULT_STORE = "results/kg_statements.sqlite"
 MIN_CONFIDENCE = 0.5
 HEAD_MAX_CHARS = 6000
 
@@ -154,7 +153,9 @@ class SysOneTagger:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE)
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--endpoint", default="olc")
     parser.add_argument("--limit", type=int, default=0, help="at most N documents")
     parser.add_argument("--min-confidence", type=float, default=MIN_CONFIDENCE)
@@ -162,34 +163,36 @@ def main() -> int:
 
     engine = get_engine(readonly=True)
     conn = engine.connect()
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     vocab = load_vocab()
     remote = KgRemote(args.endpoint)
 
-    docs = store.conn.execute(
+    # documents seen by identification (kg_file_meta) still lacking a
+    # file-tags assignment in the unified store (the tag authority since
+    # adopt-rismdl-tag-schema; from_uid = "<table>_<sid>"
+    from src.update import tagAssignments as _TA
+    from src.schema import BASE_URI as _BASE_URI
+
+    docs = store.query(
         """
-        SELECT DISTINCT dm.doc_key AS doc_key, d.filename, d.name
-        FROM file_meta dm
-        LEFT JOIN pair_documents d
-          ON d.pair_key = dm.pair_key AND d.doc_key = dm.doc_key
-        WHERE NOT EXISTS (SELECT 1 FROM file_tags ft WHERE ft.doc_key = dm.doc_key)
-        ORDER BY dm.doc_key
-        """
-    ).fetchall()
+        SELECT f."oparlKey" AS doc_key, f.filename, f.name
+        FROM kg_file_meta fm
+        JOIN "File" f ON f.sid = fm.file_sid
+        WHERE NOT EXISTS (
+            SELECT 1 FROM """ + _TA.STORE_TABLE + """ a
+            WHERE a.reltype = 'Tag' AND a.scheme_uri = :du
+              AND a.from_uid = :uip || fm.file_sid
+        )
+        ORDER BY f."oparlKey"
+        """, {"du": f"{_BASE_URI}/file-tags", "uip": "File_"})
     ticker = StatusTicker()
     ticker.section("tags.sysone")
     ticker.tick(f"docs to tag: {len(docs)}", force=True)
 
-    # vocabulary sync → SQLite (yaml is the single source of truth):
-    # tag descriptions AND qualifiers are upserted on every run, so new
-    # yaml entries land in the store without manual steps
-    for tag, spec in vocab["file_tags"].items():
-        if spec.get("description"):
-            store.upsert_tag(tag, spec["description"])
-    for tag, quals in (vocab.get("qualifiers") or {}).items():
-        for qual, descr in quals.items():
-            store.upsert_qualifier(tag, qual, descr)
-    store.commit()
+    # vocabulary: the registry + unified store are authoritative —
+    # concepts are created on demand by the assignment writes; the
+    # qualifier gate derives from the yaml vocabulary (extraction-time
+    # sanity, unchanged)
     allowed = {tag: set(quals) for tag, quals in (vocab.get("qualifiers") or {}).items()}
 
     tagger = SysOneTagger(remote, vocab, min_confidence=args.min_confidence)
@@ -211,20 +214,23 @@ def main() -> int:
             log.warning("sysone tagging failed for %s: %s", row["doc_key"], exc)
             continue
         for tag, hit in hits.items():
+            # ONE unified-store publish per (doc, tag): the grounded
+            # qualifier (when validated against the vocabulary gate)
+            # rides on the assignment with its qualifier confidence;
+            # first-wins semantics on the stable key. Unresolved docs and
+            # rejected writes are recorded by the store publisher.
             qual = hit.get("qualifier")
             grounded = None
+            conf = hit["confidence"]
             if qual and allowed:
-                if store.upsert_doc_qualifier(
-                    row["doc_key"], tag, qual, hit.get("qual_conf", hit["confidence"]),
-                    "sysone", allowed=allowed,
-                ):
-                    grounded = qual  # only grounded values reach file_tags
+                if qual in allowed.get(tag, set()):
+                    grounded = qual
+                    conf = hit.get("qual_conf", hit["confidence"])
                 else:
                     stats["rejected_qualifiers"] += 1
-            store.upsert_file_tag(
-                row["doc_key"], tag, hit["confidence"], grounded, "sysone"
-            )
-            stats["assignments"] += 1
+            if store.publish_file_tag(row["doc_key"], tag, conf,
+                                      grounded, "sysone"):
+                stats["assignments"] += 1
         if hits:
             stats["tagged"] += 1
         stats["docs"] += 1

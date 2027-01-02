@@ -1,4 +1,9 @@
-"""Unit tests for item history chains (kgChains, no network)."""
+"""Unit tests for item history chains (kgChains, no network).
+
+The chain logic is store-agnostic: fixtures exercise it against the
+retired SQLite prototype store class (``SqliteStore`` — the pg-backed
+``KgStore`` shares the method surface and its semantics are covered in
+``test_unit_kg_store.py``; change kg-store-postgres-cutover)."""
 
 import os
 import sys
@@ -12,7 +17,7 @@ sys.path.insert(
 )
 
 from src.kg.kgChains import build_chains  # noqa: E402
-from src.kg.kgStore import KgStore  # noqa: E402
+from src.kg.kgStore import SqliteStore as KgStoreFixture  # noqa: E402
 
 
 @pytest.fixture
@@ -20,7 +25,7 @@ def store():
     import tempfile
 
     path = os.path.join(tempfile.mkdtemp(), "kg.sqlite")
-    s = KgStore(path)
+    s = KgStoreFixture(path)
     s.ensure_pre_stage()
     # one paper with 3 pairs; last dated pair has the outcome
     for key, d, o in [

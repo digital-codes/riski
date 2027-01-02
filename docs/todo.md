@@ -6,6 +6,123 @@
 > archiving (strike items or update their state). Newest evidence/commands
 > per item; keep entries thorough enough to resume cold.
 
+## 33. kg store PostgreSQL cutover — change `kg-store-postgres-cutover`
+##      DONE 2027-01-02 (implemented + archived in-repo; deployment
+##      backfill COMPLETED on ka-ris with the gate-v2 revision)
+
+- **What**: the kg extraction pipeline no longer uses the SQLite
+  prototype store (`results/kg_statements.sqlite`). `src/kg/kgStore.py`
+  is rewritten as the typed **PostgreSQL store** over the existing
+  `kg_*` tables (cached oparl-key → sid resolution, upsert-only writes
+  with `lock_timeout 10s`, per-stage cursors via `record_stage_run`,
+  grounding materialization via `upsert_grounding`, unified-store tag
+  publisher wired to `pgTagMgr.TagManager`). All 16 kg stage/CLI
+  modules were ported off `sqlite3`; `kgIdentify`/`kgChains`/
+  `kgProtocols`/`kgAbstimmung` record their own `kg_ingestion_runs`
+  cursor rows; `kgStatements` materializes `kg_groundings` in place;
+  the tag stage writes the unified store directly (one publish per
+  (doc, tag), first-wins). The chain (`scripts/kgUpdateVerify.py`) lost
+  its migrate phase and the SQLite store-backup step (the kg layer is
+  covered by the run's pg_dump snapshot). `kgMigrate` survives as the
+  legacy backfill: `--import-sqlite` imports the retired store
+  VERBATIM (import, never regenerate — real `pairs.status`/`pre_stage`,
+  doc-level statements, verify_note) with the cutover gates
+  (source-scoped per-table counts, per-status distributions, and the
+  frozen golden sample: ~10 statement-bearing pairs selected
+  deterministically BEFORE the apply, compared field-by-field
+  afterwards, JSON canonical).
+- **Data incident (dev DB, resolved in-session)**: a careless manual
+  cleanup removed `kg_file_meta` rows with `chunk_count = 3` corpus-wide
+  (the fixture teardown had intended only its two explicit file sids).
+  Fully restored the same session by re-deriving the producer scope:
+  every `kg_pair_documents.file_sid` missing from `kg_file_meta` was
+  re-inserted with its `File_chunks` count (the same query `kgIdentify`
+  uses) — 1,596 rows restored, table back to 28,013 rows, values
+  verified against the chunk counter on samples. Lesson wired into the
+  backfill fixture teardown: explicit file sids only, plus a round-trip
+  guard that fails loudly instead of leaving leftovers.
+- **Evidence**: unit sweep 903 passed / 1 skipped / 1 failed — the one
+  failure is the PRE-EXISTING calendar-dependent
+  `test_unit_pgIntentRouter.py::TestLiveDb::test_month_without_year_
+  resolves_current_year` (todo §29 v5 note, fails identically on
+  pristine origin/main). New suites green: `test_unit_kg_store.py`
+  (legacy + pg store, 18), `test_unit_kg_cutover_ports.py` (17),
+  `test_unit_kg_chains.py` (3, SqliteStore fixtures). RW-gated
+  integration suites green with `RW_USER=dev RW_PWD=dev` exported:
+  `test_integration_kg_migrate_backfill.py` (2 tests: freeze-then-land
+  + tamper-gate + idempotent restore),
+  `test_integration_kg_migrate_tags.py` (tag phase), grounding gates.
+  Live smokes on the dev DB: identify resume + protocols/abstimmung
+  verdict scans + chains (256 chains, 240 role outcomes merged via the
+  priority gate) + `kgStats`/`kgExport` read CLIs +
+  `kg_ingestion_runs` cursors recorded by the stages themselves.
+- **Operator runbook (ka-ris deployment host)** — steps 1–3 DONE
+  2027-01-02 (pull + preflight, snapshot, dry-run freeze + apply with
+  `cutover gate ok`); steps 4–5 remain operator-side. Full migration
+  reference: **`docs/kg-sqlite-migration.md`**; short form:
+  1. ~~Pull this revision; `python3 src/riskiUpdate.py --check
+     --phases grounding` (preflight green).~~ DONE
+  2. Take a pre-run pg snapshot (standard `riskiUpdate` does it; for a
+     manual run: the shared snapshot helper).
+  3. Ensure NO kg chain/stage is running, then:
+     `python3 -m src.kg.kgMigrate --import-sqlite` (dry-run: freezes
+     `results/kg_backfill_golden_sample.json` — review it) then
+     `python3 -m src.kg.kgMigrate --import-sqlite --apply`.
+     Acceptance: `cutover gate ok: statuses={...} historical-surplus={...}`
+     printed — per-status distribution equals the SQLite source (this
+     REPAIRS the historical all-`identified` import), every source row
+     landed verbatim, `golden_problems: []`, historical pre-cutover
+     rows reported-and-retained, sqlite file hash unchanged.
+  4. Run the full pipeline once (`python3 src/riskiUpdate.py`): expect
+     the kg phases to complete WITHOUT a migrate phase, previously
+     extracted pairs skipped without re-billing the deepinfra endpoint,
+     and per-table row deltas only on genuinely new pairs.
+  5. Archive cold with the hash anchor — a pre-backfill file md5 was
+     never captured separately on the hosts; the recorded pre-state is
+     the frozen golden manifest (proven unchanged since the freeze by
+     the manifest-identity check, `docs/kg-sqlite-migration.md` §6):
+     ```bash
+     md5sum results/kg_statements.sqlite \
+         > results/kg_statements.sqlite.retired-<date>.md5
+     mv results/kg_statements.sqlite \
+        results/kg_statements.sqlite.retired-<date>
+     ```
+     (never delete; the manifest + gate JSONs stay as evidence).
+- **Deployment finding 2027-01-02 13:16 (ka-ris, gate v1 apply)**: the
+  first production apply LANDED everything (tag gate 1075/1075 with
+  `new_rows: 0`, grounding gate 6869 `failures: 0`, per-status repair
+  landed) but failed the v1 gate semantics on a pre-populated kg
+  layer: (a) SQLite ISO-timestamp `meeting_date` vs pg DATE day
+  precision, (b) historical pre-cutover rows beyond the current source
+  file (author statements, older statements/crosschecks/pair
+  documents), (c) first-wins-stale staged tag confidences. FIXED
+  in-repo (gate v2: deficit-strict counts + pre-run pg freeze in the
+  manifest exposing historical rows + day-precision compare +
+  `TagManager.add_tags(refresh=True)` value re-publish; selection is
+  cross-host deterministic — the dev dry-run picked the SAME 10 pairs).
+  **COMPLETED 2027-01-02 13:37 (ka-ris, gate-v2 apply)**: 
+  `cutover gate ok: statuses={'identified': 71, 'statements': 8312}
+  historical-surplus={pair_documents: 55, pair_links: 24, statements:
+  7784, crosschecks: 1333}` — ledger cold-repair landed, every source
+  row verbatim, tag gate 1075/1075 with in-place re-publish
+  (`kg_tags_new_rows: 0`), grounding gate 6,869 `failures: 0`,
+  sqlite file untouched. Remaining operator steps: the full pipeline
+  run (steps 4 above — the one-snapshot-per-run amendment rides this
+  run: `[snapshot] run snapshot adopted` in the `[kg]` stream, no second
+  dump) and the cold archival (step 5).
+- **Rollback**: revert the commit + restore the pre-run pg snapshot;
+  the SQLite file stays untouched throughout (the old single-store
+  path is one revert away).
+- **Cost notes**: zero LLM cost for the backfill itself (model-free);
+  the statements stage post-cutover resumes from `kg_pairs.status` —
+  the SQLite source carried 8,383 pairs (8,312 extracted at
+  `statements`, 71 pending at `identified`) while the pre-backfill pg
+  `kg_pairs` layer held 8,400 rows ALL at `identified` (the historical
+  import hardcodes the status). RESOLVED by the completed backfill:
+  the ledger now governs (71 pending + new pairs only, no re-billing).
+  The ~17 pg-resident pairs without a SQLite source row keep
+  `identified` (live-delta adds) and re-extract normally.
+
 ## 20. env knobs default from config — change
 ##      `config-anchored-env-defaults` — DONE 2026-12-29 (archived)
 
@@ -376,6 +493,16 @@
 
 ## 27. pre-run snapshot retention policy — implemented 2026-12-31
 ##      (`3ce927c`): removed after a SUCCESSFUL incremental sync
+
+- **Amendment 2027-01-02 (single snapshot per run, change
+  kg-store-postgres-cutover task 6.3)**: when the run SELECTS the
+  `grounding` phase the retention window stays open past the sync —
+  the pre-run dump is the kg chain's rollback anchor (the chain runs
+  `--snapshot skip` and ADOPTS the dump via `RISKI_RUN_SNAPSHOT`,
+  TOC-verified; NO second 1 GB+ pg_dump before grounding) and is
+  deleted after a successful chain (`snapshot_removed_after_grounding`;
+  retained with a reason on chain failure). Standalone
+  `kgUpdateVerify.py` runs keep dumping their own snapshot.
 
 - **Owner policy**: snapshots are 1 GB+; when the incremental sync
   finishes successfully the recovery window it was taken for is closed

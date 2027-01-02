@@ -19,11 +19,15 @@ verification checks pass (verified baseline: 219/244 top-number matches,
 
 Unverified protocols stay unattached (never attributed) and are counted
 in the run summary — the statement layer only sees attributed evidence.
+Writes land in the kg layer of the main PostgreSQL database
+(``kg_pairs``/``kg_pair_documents``/``kg_file_meta`` — change:
+kg-store-postgres-cutover).
 
 Usage::
 
     python -m src.kg.kgProtocols                  # full run (resumable)
     python -m src.kg.kgProtocols --sample 10      # attach at most N pairs
+    python -m src.kg.kgProtocols --limit 50       # work-set cap
 """
 
 from __future__ import annotations
@@ -45,8 +49,6 @@ from src.kg.kgStatus import StatusTicker
 from src.kg.kgVocab import load_vocab, resolve_mapping
 
 log = get_logger("riski.kg.protocols")
-
-DEFAULT_STORE = "results/kg_statements.sqlite"
 
 TOP_RE = re.compile(r"(?i)Punkt\s*([0-9IVX]+(?:\.[0-9]+)?)\s*der Tagesordnung")
 FILE_TOP_RE = re.compile(r"(?i)protokoll\b.*?(\d{2}\.\d{2}\.\d{4}).*?\bTOP\s*-?\s*([0-9]+)")
@@ -143,14 +145,16 @@ def pair_candidates(store: KgStore) -> Iterable[Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE)
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--sample", type=int, default=0, help="at most N pairs")
     parser.add_argument("--limit", type=int, default=0)
     args = parser.parse_args()
 
     engine = get_engine(readonly=True)
     conn = engine.connect()
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     vocab = load_vocab()
     ticker = StatusTicker()
     ticker.section("protocols")
@@ -324,7 +328,7 @@ def main() -> int:
                 stats["not_attached"] += 1
 
     # status progression: pairs keep status 'identified' until statements
-    store.commit()
+    store.record_stage_run("protocols", "ok", stats["pairs_scanned"])
     ticker.tick(f"done: {stats}", force=True)
     import json
 

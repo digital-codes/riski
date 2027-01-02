@@ -2,8 +2,11 @@
 
 Stage 4 (tasks 5.1/5.2): for each identified pair, two JSON-constrained
 LLM calls (design D5/D11) extract concise German grounding statements.
-Output goes into the SQLite `statements` table; processed pairs move
-`identified → statements` (resume-safe — re-runs skip them).
+Output goes into the kg layer of the main PostgreSQL database
+(`kg_statements` — change kg-store-postgres-cutover, direct writes; the
+grounding bag materializes its `kg_groundings` record in the same run).
+Processed pairs move `identified → statements` (resume-safe — re-runs
+skip them; already-extracted pairs are never re-billed).
 
 > change: centralize-llm-instruction-prompts — both stage instructions live
 > in `config/instruction_prompts.json` (ids `kg-statement-request` /
@@ -118,7 +121,7 @@ current checkpoint state and the exact resume command.
   concise). mistral was chosen for bulk extraction; kgModelSelect
   (task 7.1) does the formal quality comparison.
 
-## Output (SQLite)
+## Output (PostgreSQL kg layer)
 
 | table | contents |
 |---|---|
@@ -129,8 +132,9 @@ Observed: request stage extracts real facts with empty fields where
 absent; response stage is skipped when the pair has no response
 document (structurally rare — 230 verified protocol attachments).
 
-The migrated PG layer keeps these stages in `kg_statements.fields_json`
-(JSONB). The folded per-pair grounding bags additionally materialize as
-one `kg_groundings` record per pair on the next `kgMigrate --apply`
-(re-validated against the grounding-keys vocabulary, anchored at the
-pair's response document; see `docs/kgMigrateKnit.md`).
+The kg layer keeps these stages in `kg_statements.fields_json`
+(JSONB). The folded per-pair grounding bag materializes its
+`kg_groundings` record in the same run (re-validated against the
+grounding-keys vocabulary, anchored at the pair's response document;
+kgMigrate's legacy grounding import phase does the same for the
+retired-store backfill — see `docs/kgMigrateKnit.md`).

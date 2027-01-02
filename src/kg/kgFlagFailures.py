@@ -52,7 +52,7 @@ from src.db import get_engine, get_logger
 from src.kg.kgRemote import KgRemote
 from src.kg.kgStore import KgStore
 from src.kg.kgStatus import StatusTicker
-from src.kg.kgCrossCheck import render_response_text, source_text
+from src.kg.kgCrossCheck import fields_dict, render_response_text, source_text
 from src.remote import get_prompt
 from src.db import get_engine as _pg_engine  # noqa: F401 (pg parity later)
 
@@ -127,12 +127,10 @@ def field_flags(pair_key: str, stage: str, fields: dict, src: str,
 def flag_statement(store: KgStore, pair_key: str, stage: str, hits: list[dict],
                    apply: bool) -> int:
     """Write the _flags + _flagged blocks; blank the suspect values."""
-    row = store.conn.execute(
-        "SELECT fields_json FROM statements WHERE pair_key=? AND stage=? LIMIT 1",
-        (pair_key, stage)).fetchone()
-    if row is None:
+    rows = store.statements_for_pair(pair_key, [stage])
+    if not rows:
         return 0
-    fields = json.loads(row[0])
+    fields = fields_dict(rows[0]["fields_json"])
     flags = fields.setdefault("_flags", {})
     flagged = fields.setdefault("_flagged", {})
     n = 0
@@ -148,15 +146,15 @@ def flag_statement(store: KgStore, pair_key: str, stage: str, hits: list[dict],
             fields[key] = ""  # hallucination-proof: value removed
         n += 1
     if n and apply:
-        store.conn.execute(
-            "UPDATE statements SET fields_json=? WHERE pair_key=? AND stage=?",
-            (json.dumps(fields, ensure_ascii=False), pair_key, stage))
+        store.replace_statement_fields(pair_key, stage, fields)
     return n
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default="results/kg_statements.sqlite")
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--endpoint", default="olc")
     parser.add_argument("--apply", action="store_true",
                         help="write flags + blank the suspect values")
@@ -165,12 +163,16 @@ def main() -> int:
 
     engine = get_engine(readonly=True)
     conn = engine.connect()
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     remote = KgRemote.for_diagnose() or KgRemote(args.endpoint)
 
-    rows = store.conn.execute(
-        "SELECT pair_key, reason FROM crosschecks WHERE verdict='failed' ORDER BY rowid"
-    ).fetchall()
+    rows = store.query(
+        """
+        SELECT sp.paper_oparl || '|' || sp.meeting_oparl AS pair_key, cc.reason
+        FROM kg_crosschecks cc
+        JOIN kg_pairs sp ON sp.pair_id = cc.pair_id
+        WHERE cc.verdict = 'failed' ORDER BY cc.updated_at
+        """)
     if args.limit:
         rows = rows[: args.limit]
 
@@ -182,13 +184,11 @@ def main() -> int:
         stats["pairs"] += 1
         ticker.tick(f"pairs={stats['pairs']} flagged={stats['flagged_fields']}")
         pk = row["pair_key"]
-        st_row = store.conn.execute(
-            "SELECT fields_json, stage FROM statements WHERE pair_key=? "
-            "AND stage IN ('request','response') LIMIT 1", (pk,)).fetchone()
-        if st_row is None:
+        st_rows = store.statements_for_pair(pk, ["response", "request"])
+        if not st_rows:
             continue
-        stage = st_row[1]
-        fields = json.loads(st_row[0])
+        stage = st_rows[0]["stage"]
+        fields = fields_dict(st_rows[0]["fields_json"])
         # skip already-flagged statements
         if "_flags" in fields:
             continue

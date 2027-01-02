@@ -71,7 +71,7 @@ python -m src.kg.kgProtocols
 python -m src.kg.kgProtocols --limit 500
 
 # custom store
-python -m src.kg.kgProtocols --store path/to/kg_statements.sqlite
+python -m src.kg.kgProtocols --limit 20   # work-set cap (store = pg kg layer)
 ```
 
 ## Output

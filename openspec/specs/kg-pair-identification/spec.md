@@ -6,7 +6,14 @@ Identify, from the OParl database structure alone, documents that constitute req
 ## Requirements
 
 ### Requirement: Database-driven pair discovery
-The system SHALL discover request/response document pairs solely from database tables and columns (Paper, File, File_chunks, AgendaItem, Consultation, Meeting and concept tables) using read-only credentials, without any writes to PostgreSQL.
+The system SHALL discover request/response document pairs solely from
+database tables and columns (Paper, File, File_chunks, AgendaItem,
+Consultation, Meeting and concept tables) using read-only credentials
+for the source access, and SHALL persist identified pairs, their
+attachments and per-file metadata only into the kg layer (`kg_pairs`,
+`kg_pair_documents`, `kg_file_meta`) of the same PostgreSQL database —
+never into the core OParl tables — resumable without duplicating
+output rows.
 
 #### Scenario: Antrag with consultation and decision file
 - **WHEN** a Paper of papertype "Anfrage" or "Antrag" is linked through a Consultation (role "Entscheidung", authoritative) to an AgendaItem of a Meeting whose organization is "Gemeinderat", and decision files are attached to that association set
@@ -19,6 +26,10 @@ The system SHALL discover request/response document pairs solely from database t
 #### Scenario: Wording variance tolerance
 - **WHEN** papertype, result or role values deviate from canonical wording (e.g. "enstimmig zugestimmt", "Kenntnisnahme", mixed-case or hyphenation variants)
 - **THEN** the system classifies them via a configurable mapping (regex/normalization layer) and reports unmatched values in its console output instead of silently dropping the item
+
+#### Scenario: Writes land in the kg layer only
+- **WHEN** identification of a previously unseen paper completes
+- **THEN** the pair exists as a `kg_pairs` row with its attachments in `kg_pair_documents` and the core OParl tables (Paper, File, AgendaItem, Consultation, Meeting) carry no modifications from the stage
 
 ### Requirement: Classification signal hierarchy
 The system SHALL classify item and result types using database columns and name patterns first, vectors/teasers second, and LLM calls only as a last resort; every candidate SHALL carry a provenance field naming the decisive signal and a numeric confidence.

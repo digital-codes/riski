@@ -20,7 +20,10 @@ per stage — design D5/D11):
   ratio ≥ 0.75 among request pairs around the same meeting date).
 
 Extracted pairs move status ``identified -> statements`` (resume-safe:
-re-runs skip completed pairs).
+re-runs skip completed pairs). Statements land in the kg layer of the
+main PostgreSQL database directly (``kg_statements``/``kg_groundings``
+— change: kg-store-postgres-cutover); grounding bags materialize their
+``kg_groundings`` record in the same run.
 
 Usage::
 
@@ -62,7 +65,6 @@ from src.remote import get_prompt
 
 log = get_logger("riski.kg.statements")
 
-DEFAULT_STORE = "results/kg_statements.sqlite"
 DEFAULT_MODEL = "granite4.2:8b"
 MAX_TEXT_CHARS = 12000
 MODIFY_RATIO = 0.75
@@ -101,6 +103,14 @@ RESPONSE_FIELDS = [
 # extraction instruction texts moved to config/instruction_prompts.json
 # (ids: kg-statement-request / kg-statement-response); the {fields}
 # placeholder is formatted at the call site so vocab changes stay in code.
+
+
+def _fields(row_json: Any) -> dict:
+    """Statement fields from a store row: pg JSONB rows deserialize to
+    dicts directly, backfill/legacy rows carry strings."""
+    if isinstance(row_json, dict):
+        return row_json
+    return json.loads(row_json)
 
 
 def texts_for_role(conn: Any, doc_keys: list[str], n_docs: int = 4) -> tuple[str, list[str]]:
@@ -273,26 +283,15 @@ def grounding_backfill(store: KgStore) -> dict:
     Model-free: folds validated bags from the STORED statements, stamps
     provenance with the original run's model (``extraction_meta.model``) or
     ``"backfill"``, and never overwrites an existing grounding row."""
-    rows = store.conn.execute(
-        """
-        SELECT pair_key, stage, fields_json FROM statements
-        WHERE stage IN ('request', 'response')
-        ORDER BY pair_key, stage
-        """
-    ).fetchall()
-    have_grounding = {
-        r["pair_key"]
-        for r in store.conn.execute(
-            "SELECT pair_key FROM statements WHERE stage = 'grounding'"
-        )
-    }
+    rows = store.all_statements(["request", "response"])
+    have_grounding = store.grounding_pair_keys()
     bags: dict[str, dict] = {}
     orig_model: dict[str, str] = {}
     for r in rows:
         if r["pair_key"] in have_grounding:
             continue
         try:
-            bags.setdefault(r["pair_key"], {})[r["stage"]] = json.loads(r["fields_json"])
+            bags.setdefault(r["pair_key"], {})[r["stage"]] = _fields(r["fields_json"])
         except (TypeError, ValueError):
             continue  # unparsable statement row: leave to re-extraction
     stats = {"pairs": 0, "emitted": 0, "invalid": 0}
@@ -318,6 +317,17 @@ def grounding_backfill(store: KgStore) -> dict:
         store.upsert_statement(
             pair_key, "grounding", None, json.dumps(facts, ensure_ascii=False)
         )
+        # materialize the anchored kg_groundings record ONLY where the
+        # store implements the pg grounding surface (the retired SQLite
+        # store has no grounding table — its backfill stays row-level,
+        # matching the pre-cutover semantics)
+        if hasattr(store, "grounding_anchor") and (
+                not store.has_grounding(pair_key)):  # never overwrite
+            try:
+                store.upsert_grounding(pair_key, facts)
+            except ValueError:
+                stats["invalid"] += 1
+                continue
         stats["emitted"] += 1
     stats["pairs"] = len(bags)
     return stats
@@ -356,18 +366,19 @@ def modification_links(store: KgStore) -> int:
         names[row[0]] = row[1] or ""
     conn.close()
 
-    mods = store.conn.execute(
+    mods = store.query(
         """
-        SELECT pair_key, paper_key, meeting_date FROM pairs
-        WHERE request_type = 'aenderungsantrag'
+        SELECT paper_oparl || '|' || meeting_oparl AS pair_key,
+               paper_oparl AS paper_key, session_date::text AS meeting_date
+        FROM kg_pairs WHERE request_type = 'aenderungsantrag'
+        """)
+    cands = store.query(
         """
-    ).fetchall()
-    cands = store.conn.execute(
-        """
-        SELECT pair_key, paper_key, meeting_date FROM pairs
+        SELECT paper_oparl || '|' || meeting_oparl AS pair_key,
+               paper_oparl AS paper_key, session_date::text AS meeting_date
+        FROM kg_pairs
         WHERE request_type IN ('antrag', 'anfrage', 'beschlussvorlage')
-        """
-    ).fetchall()
+        """)
 
     import difflib
 
@@ -418,7 +429,9 @@ def modification_links(store: KgStore) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE)
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument(
         "--model", default=None,
         help="language model override; None = endpoint default "
@@ -440,7 +453,7 @@ def main() -> int:
         "local SystemOne)")
     parser.add_argument(
         "--commit-every", type=int, default=5,
-        help="commit the SQLite store every N pairs (checkpointing; the "
+        help="checkpoint every N pairs (each write already commits; the "
         "long bulk run must survive interruption without repeating work)",
     )
     parser.add_argument(
@@ -453,7 +466,7 @@ def main() -> int:
 
     engine = get_engine(readonly=True)
     conn = engine.connect()
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     vocab = load_vocab()
 
     if args.grounding_only:
@@ -509,12 +522,13 @@ def main() -> int:
     # response-bearing pairs first (they carry the decision evidence);
     # the rest follows — both groups preserve store order otherwise
     with_response, without_response = [], []
+    with_resp_ids = {
+        int(r["pair_id"]) for r in store.query(
+            "SELECT DISTINCT pair_id FROM kg_pair_documents WHERE role = 'response'")
+    }
     for pair in pairs:
-        has_resp = store.conn.execute(
-            "SELECT 1 FROM pair_documents WHERE pair_key = ? AND role = 'response' LIMIT 1",
-            (pair["pair_key"],),
-        ).fetchone()
-        (with_response if has_resp else without_response).append(pair)
+        (with_response if int(pair["pair_id"]) in with_resp_ids
+         else without_response).append(pair)
     pairs = with_response + without_response
     ticker.tick(
         f"queue: {len(with_response)} pairs with response docs, "
@@ -540,11 +554,11 @@ def main() -> int:
             r: [d["doc_key"] for d in docs if d["role"] == r]
             for r in ("request", "modification", "response")
         }
-        author_row = store.conn.execute(
-            "SELECT fields_json FROM statements WHERE pair_key = ? AND stage = 'author'",
-            (pair["pair_key"],),
-        ).fetchone()
-        author = json.loads(author_row[0])["author"] if author_row else ""
+        author_row = store.query_one(
+            "SELECT fields_json FROM kg_statements WHERE pair_id = :pid "
+            "AND stage = 'author'", {"pid": pair["pair_id"]})
+        author = _fields(author_row["fields_json"]).get("author", "") \
+            if author_row else ""
 
         # ---- request stage ------------------------------------------
         _req_clean: dict | None = None
@@ -624,6 +638,7 @@ def main() -> int:
                     pair["pair_key"], "grounding", None,
                     json.dumps(facts, ensure_ascii=False),
                 )
+                store.upsert_grounding(pair["pair_key"], facts)
                 stats["grounding_emitted"] = stats.get("grounding_emitted", 0) + 1
             except Exception as exc:  # noqa: BLE001
                 stats["grounding_errors"] = stats.get("grounding_errors", 0) + 1

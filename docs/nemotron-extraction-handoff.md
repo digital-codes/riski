@@ -24,11 +24,12 @@ ris-tuning SQLite store lands in `riski_agentic` through gated phases
 (`verify_tag_counts`, `verify_grounding_counts` in `src/kg/kgMigrate.py`),
 the `kg_tags`/`kg_qualifiers`/`kg_doc_qualifiers` mirrors are retired to
 schema `tag_retired` (evidence + census queries: `docs/tag_vocabulary.md`),
-and grounded per-pair facts materialize as `kg_groundings` records. The
-SQLite staging store (`results/kg_statements.sqlite`, `KgStore`) stays the
-kg landing zone; `kgTagSystemOne` and the other kg stages keep writing it.
-Pre-retirement rollback anchor:
-`/mnt_ai/data/riski/snapshots/riski_agentic_2026-12-02_2325-pre-kgmirror-retire.dump`.
+and grounded per-pair facts materialize as `kg_groundings` records.
+Post-2027-01 (change kg-store-postgres-cutover): the kg stages write the
+pg kg layer DIRECTLY — the SQLite staging store is retired and consumed
+only through the legacy backfill (`kgMigrate --import-sqlite`,
+`docs/kgMigrateKnit.md`); rollback anchors stay historical
+(`riski_agentic_2026-12-02_2325-pre-kgmirror-retire.dump`).
 
 ## Bigger picture (maintainer, 2026-12-02)
 

@@ -12,13 +12,20 @@ Sequence per run:
 1. SNAPSHOT — pg_dump -Fc of riski_agentic into RISKI_SNAPSHOT_DIR
    (default: instance-config `update.snapshot_dir`; same env contract as
    riskiUpdate; verified with pg_restore --list); critical: on failure
-   the run stops.
-2. KG PHASES — the kg stages, each individually idempotent:
+   the run stops. With `--snapshot skip` (riskiUpdate in-run mode) the
+   chain ADOPTS the caller's pre-run dump (RISKI_RUN_SNAPSHOT,
+   TOC-verified) instead — ONE snapshot per run, no second 1 GB+ dump
+   before grounding.
+2. KG PHASES — the kg stages, each individually idempotent, writing
+   the PostgreSQL kg layer directly (change: kg-store-postgres-cutover;
+   no staging store, no migration phase):
    identify (resumable set-diff), chains, protocols, abstimmung,
-   statements (inline crosscheck, cloud models), tags (SystemOne),
-   migrate (SQLite→PostgreSQL upserts + verification gate).
+   statements (inline crosscheck, cloud models; grounding records
+   materialize in place), tags (SystemOne into the unified store),
+   authors, crosscheck tuning.
 3. VERIFY — PG row counts ≥ previous run's recorded baseline
-   (kg_ingestion_runs cursor semantics).
+   (kg_ingestion_runs cursor semantics; each stage records its own
+   cursor row).
 4. REPORT — markdown next to the snapshot.
 
 Usage::
@@ -51,6 +58,13 @@ from src.db.db_snapshot import DEFAULT_SNAPSHOT_DIR, create_snapshot
 # Karlsruhe-local path — deployments pin theirs in the config/env
 from src.instanceConfig import setting as _uv_setting
 SNAP_DIR = _uv_setting("update","snapshot_dir", env="RISKI_SNAPSHOT_DIR") or DEFAULT_SNAPSHOT_DIR
+
+# snapshot policy (change kg-store-postgres-cutover follow-up 2027-01-02):
+# when the chain runs INSIDE riskiUpdate with its `--snapshot skip`
+# flag it ADOPTS the run's pre-phase pg_dump (passed via the
+# RISKI_RUN_SNAPSHOT env) as its rollback anchor instead of pg_dumping
+# a second 1 GB+ snapshot before grounding. Standalone invocations keep
+# the default (`--snapshot own` = dump + verify as before).
 
 # statement extraction backend for the chain's statements phase
 # (change: nemotron-import). Production pin: deepinfra/nemotron — flipped
@@ -95,6 +109,39 @@ def snapshot() -> str:
         raise RuntimeError(f"snapshot TOC verification failed ({n} TABLE DATA entries)")
     print(f"[snapshot] {out} ({os.path.getsize(out)/1e6:.1f} MB, {n} tables with data)")
     return str(out)
+
+
+def snapshot_skip_mode() -> str | None:
+    """--snapshot skip: ADOPT the caller's pre-run snapshot instead of
+    dumping a second one (change kg-store-postgres-cutover follow-up
+    2027-01-02: when the chain runs as part of riskiUpdate, the run's
+    snapshot phase dump is the rollback anchor for the kg stage writes —
+    one snapshot per run). The caller passes the dump via the
+    ``RISKI_RUN_SNAPSHOT`` env; the path is TOC-verified with the same
+    fidelity bar as our own dump (≥10 TABLE DATA entries) — a missing or
+    non-verified file does NOT abort the (best-effort) phase but is
+    reported loud so the operator knows the rollback anchor is absent."""
+    run_snap = os.environ.get("RISKI_RUN_SNAPSHOT")
+    if not run_snap:
+        print("[snapshot] chain snapshot skipped "
+              "(RISKI_RUN_SNAPSHOT not set — no per-run rollback anchor)")
+        return None
+    if not os.path.exists(run_snap):
+        print(f"[snapshot] run snapshot MISSING: {run_snap} — proceeding "
+              "without a rollback anchor (reported loud, not fatal)")
+        return None
+    env = dict(os.environ, PGPASSWORD=pr.DB_PWD)
+    chk = subprocess.run(["pg_restore", "--list", str(run_snap)], env=env,
+                         capture_output=True, text=True)
+    n = sum(1 for line in chk.stdout.splitlines() if "TABLE DATA" in line)
+    if n < 10:
+        raise RuntimeError(
+            f"run snapshot TOC verification failed ({n} TABLE DATA "
+            f"entries): {run_snap}")
+    print(f"[snapshot] run snapshot adopted: {run_snap} "
+          f"({os.path.getsize(run_snap)/1e6:.1f} MB, {n} tables with data) "
+          "— no second dump")
+    return str(run_snap)
 
 
 def phase(name: str, cmd: list[str], dry: bool) -> dict:
@@ -192,12 +239,21 @@ def main() -> int:
                     help="statement extraction backend for the statements "
                     "phase (named KgRemote endpoint; production reference: "
                     "deepinfra/nemotron, fallback decision-formerly-olc)")
+    ap.add_argument("--snapshot", choices=["own", "skip"], default="own",
+                    help="own = dump + verify this chain's snapshot "
+                    "(standalone default); skip = ADOPT the caller's "
+                    "pre-run dump (RISKI_RUN_SNAPSHOT env, TOC-verified) "
+                    "— used by riskiUpdate so a run generates ONE "
+                    "snapshot, not two")
     args = ap.parse_args()
 
     from sqlalchemy import text  # noqa: F401
 
-    snap = snapshot()
+    snap = snapshot_skip_mode() if args.snapshot == "skip" else snapshot()
     if args.snapshot_only:
+        if args.snapshot == "skip":
+            print("--snapshot-only is meaningless in skip mode "
+                  "(the caller owns the dump)")
         return 0
 
     baseline = pg_baseline()
@@ -219,9 +275,9 @@ def main() -> int:
     results.append(phase("authors", [py, "-m", "src.kg.kgAuthors"], args.dry_run))
     results.append(phase("crosscheck-tune", [py, "-m", "src.kg.kgTune", "--limit", "60"],
                          args.dry_run))
-    migrate_cmd = [py, "-m", "src.kg.kgMigrate", "--apply"] if not args.dry_run else \
-                  [py, "-m", "src.kg.kgMigrate"]
-    results.append(phase("migrate", migrate_cmd, args.dry_run))
+    # (change kg-store-postgres-cutover) the SQLite→PostgreSQL migrate
+    # phase is retired: stages write the kg_* layer directly; kgMigrate
+    # remains only as the legacy --import-sqlite backfill tool.
 
     after = pg_baseline()
     grew = {k: after[k] - baseline[k] for k in baseline}
@@ -240,27 +296,9 @@ def main() -> int:
     print(json.dumps({"delta": grew, "phases": [p["status"] for p in results],
                       "report": out}, indent=1))
     failed = [p for p in results if p["status"] == "failed"]
-    # kg store persistence (owner question 2027-01-02): the prototype
-    # store results/kg_statements.sqlite is the resume ledger + the
-    # per-stage write source — keep it DURABLE after a successful chain
-    # via the SQLite Online Backup API (safe under WAL), rotate the
-    # last N copies. Backup failure is loud, never fatal (the chain's
-    # data already landed in the store).
-    try:
-        from src.kg.kgStore import KgStore
-
-        store_path = os.path.join("results", "kg_statements.sqlite")
-        if os.path.exists(store_path):
-            s = KgStore(store_path)
-            stamp = __import__("datetime").datetime.now().strftime(
-                "%Y-%m-%d_%H%M")
-            out = s.backup(os.path.join(
-                "results", f"kg_statements_backup_{stamp}.sqlite"))
-            s.close()
-            print(f"kg-store backup: {out}")
-            KgStore.rotate_backups("results", keep=7)
-    except Exception as exc:  # noqa: BLE001 - loud, never fatal
-        print(f"warning: kg-store backup failed: {exc}")
+    # (change kg-store-postgres-cutover) the SQLite store-backup step is
+    # retired with the store: the kg_* layer lives inside the PostgreSQL
+    # database covered by this run's pre-phase pg_dump snapshot.
     return 1 if failed else 0
 
 

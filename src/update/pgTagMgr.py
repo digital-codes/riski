@@ -265,13 +265,19 @@ class TagManager:
         confidence: float = 1.0,
         qualifier: Optional[str] = None,
         store_only: bool = False,
+        refresh: bool = False,
     ) -> None:
         """Associate one or more tags with an item identified by *oparl_key*.
 
         Tags that are not already in the tag table are inserted first.
-        Duplicate associations are silently ignored. When *scheme* is given,
-        the association is scheme-scoped: the same tag name may exist under
-        several schemes as separate associations.
+        Duplicate associations (one stable row per item/concept/scheme)
+        are silently ignored *unless* *refresh* is set — with
+        ``refresh=True`` the existing row's ``source``/``confidence``/
+        ``qualifier`` values update in place (change:
+        kg-store-postgres-cutover — the legacy backfill re-publishes the
+        SQLite source's fresh values over historical ones). When *scheme*
+        is given, the association is scheme-scoped: the same tag name may
+        exist under several schemes as separate associations.
 
         *source* must be one of ``_VALID_SOURCES`` (papertype, oparl-keyword,
         name-regex, llm, manual, sysone, llm-kg) or None; *confidence*
@@ -378,6 +384,35 @@ class TagManager:
                             "rowid_uid": f"tag_assignment_{uuid4hex()}",
                             "fuid": item_uid,
                             "okey": oparl_key,
+                            "curi": concept_uri,
+                            "suri": scheme_uri,
+                            "clabel": canonical_label,
+                            "source": source,
+                            "conf": confidence,
+                            "quri": qualifier_uri,
+                        },
+                    )
+                elif refresh:
+                    # value refresh on the SAME stable row (one row per
+                    # (item, concept, scheme); the source value updates
+                    # in place — change kg-store-postgres-cutover: the
+                    # legacy backfill re-publishes the SQLite source's
+                    # fresh values over historical ones)
+                    session.execute(
+                        text(
+                            f"""
+                            UPDATE {TA.STORE_TABLE}
+                            SET source = :source, confidence = :conf,
+                                qualifier_uri = :quri
+                            WHERE from_uid = :uid AND reltype = 'Tag'
+                              AND concept_uri = :curi
+                              AND ((:suri IS NOT NULL AND "scheme_uri" = :suri)
+                                   OR (:suri IS NULL AND "scheme_uri" IS NULL
+                                       AND "scheme_label" IS NOT DISTINCT FROM :clabel))
+                            """
+                        ),
+                        {
+                            "uid": item_uid,
                             "curi": concept_uri,
                             "suri": scheme_uri,
                             "clabel": canonical_label,

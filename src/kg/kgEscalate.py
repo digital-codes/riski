@@ -40,7 +40,6 @@ from src.kg.kgVocab import load_vocab, resolve_mapping
 
 log = get_logger("riski.kg.escalate")
 
-DEFAULT_STORE = "results/kg_statements.sqlite"
 VECTOR_THRESHOLD = 0.65  # cosine acceptance for the vector tier
 
 
@@ -176,7 +175,9 @@ class Escalator:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE)
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--tier", type=int, choices=[2, 3], help="stop after tier N")
     parser.add_argument("--endpoint", default="ollama")
     parser.add_argument("--limit", type=int, default=0, help="escalate at most N pairs")
@@ -185,7 +186,7 @@ def main() -> int:
     vocab = load_vocab()
     engine = get_engine(readonly=True)
     conn = engine.connect()
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
 
     pending = store.pairs_by_status("identified")
     remote = None

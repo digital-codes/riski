@@ -72,15 +72,17 @@ class TestCategoriseWindow:
         assert "RISKI_TAGS_SCOPE" in phased or "tags_scope" in phased
 
     def test_store_self_migrates_verify_note(self):
-        """kgStore opens with ensure_verify_note (idempotent additive
-        column) — the chain's abstimmung stage must not crash on a
-        pre-migration store (deployment finding 2027-01-01)."""
+        """The retired SQLite store opens with ensure_verify_note
+        (idempotent additive column) — the legacy backfill must not
+        crash on a pre-migration store (deployment finding 2027-01-01).
+        On the pg store the column is native DDL (see test_unit_kg_store
+        TestKgStorePg)."""
         import tempfile
         import sqlite3
-        from src.kg.kgStore import KgStore
+        from src.kg.kgStore import SqliteStore
         import os
         p = os.path.join(tempfile.mkdtemp(dir="/tmp/opencode"), "t.sqlite")
-        store = KgStore(p)
+        store = SqliteStore(p)
         note = "True: the unchanged rubric confirms"
         store.conn.execute(
             "INSERT INTO pair_documents (pair_key, doc_key) VALUES (?, ?)",

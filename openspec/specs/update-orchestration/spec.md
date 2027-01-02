@@ -7,6 +7,7 @@ phase-based execution (snapshot → sync → enrich → report) with per-phase
 criticality, pre-run backup snapshots with verification, per-File stage
 tracking with retry-on-next-run semantics, cron-safe operation, and a
 machine- and human-readable run report.
+
 ## Requirements
 
 ### Requirement: One-command update with criticality classes
@@ -18,7 +19,7 @@ idempotency guarantees (re-runs never duplicate rows and skip completed
 work). Phases SHALL declare a criticality class: `critical` (snapshot, sync)
 and `best-effort` (all enrichment phases). A critical phase failure SHALL
 stop the run; a best-effort phase failure SHALL be recorded and the
-remaining phases SHALL still run. The grounding phase SHALL re-use the gated kg chain runner (statement extraction, SystemOne tagging, cross-check tuning, kg migration) instead of re-implementing its stage order, and the tags phase SHALL skip files already carrying an LLM-derived assignment in the unified assignment store.
+remaining phases SHALL still run. The grounding phase SHALL re-use the gated kg chain runner (pair identification, statements extraction, SystemOne tagging, author extraction, cross-check tuning) whose stages write the PostgreSQL kg layer directly and which, in-run, adopts the run's snapshot instead of pg_dumping a second one, instead of re-implementing its stage order, and the tags phase SHALL skip files already carrying an LLM-derived assignment in the unified assignment store.
 
 #### Scenario: Default run executes all phases in order
 - **WHEN** the entry point is invoked without phase arguments
@@ -45,12 +46,16 @@ remaining phases SHALL still run. The grounding phase SHALL re-use the gated kg 
   run exits with the critical-failure code
 
 #### Scenario: Grounding phase runs new pairs only
-- **WHEN** the grounding phase runs on a pipeline whose staging store already contains processed pairs from previous runs
-- **THEN** only pairs newly identified since the last run are statement-extracted and tagged, the kg migration upserts new rows idempotently, and no already-processed pair is re-billed to the remote provider
+- **WHEN** the grounding phase runs on a pipeline whose kg layer already contains processed pairs from previous runs
+- **THEN** only pairs newly identified since the last run are statement-extracted and tagged, the stage writes upsert their rows idempotently and directly, and no already-processed pair is re-billed to the remote provider
 
 #### Scenario: Tags phase skips LLM-tagged files
 - **WHEN** the tags phase runs and a file already carries an LLM-derived assignment in the unified assignment store
 - **THEN** that file is skipped by the LLM classification pass regardless of the retired legacy mirror tables
+
+#### Scenario: Chain runs without a migration phase and without a second snapshot
+- **WHEN** the grounding phase's kg chain completes its stages as part of an update run
+- **THEN** no SQLite→PostgreSQL migration phase is invoked, no store-backup step runs, and the chain does not pg_dump a second snapshot — the run's pre-phase dump (retained past the sync because grounding was selected) is its TOC-verified rollback anchor
 
 ### Requirement: Cumulative summary log
 The pipeline SHALL append exactly one summary record per run to a cumulative machine-readable log (`results/update_summary.jsonl`, JSON lines): run date, exit code class, sync retrieval counters (new/modified/errors, baseline → end_state), per-phase status and duration, and processed-item counts per stage where the phase provides them (e.g. OCR ok/failed/empty, row deltas). The record SHALL be appended once, after the run's final report render; an append failure SHALL be logged and never fail the run. Re-runs and partial runs each append their own record — the log is append-only history, never rewritten.
@@ -77,12 +82,22 @@ snapshot cannot be created or verified, the run SHALL abort before writing.
 Restore tooling SHALL be provided for the operator (restore into a verified
 fresh target before the live database is replaced), but the pipeline SHALL
 NOT automatically restore or replace the live database — recovery from
-failure is retry-on-next-run via idempotent phases.
+failure is retry-on-next-run via idempotent phases. The run SHALL produce
+ONE snapshot per run: when the grounding phase is selected, the post-sync
+deletion of the pre-run dump is held back (the dump is the kg chain's
+rollback anchor), the grounding phase's chain runs in snapshot-skip mode
+and ADOPTS the run's dump (TOC-verified, no second pg_dump), and the dump
+is deleted after a successful chain (retained on chain failure like the
+sync rule; unlink failures are recorded, never fatal).
 
 #### Scenario: Snapshot precedes all writes
 - **WHEN** an update run starts with the snapshot phase
 - **THEN** a verified dump exists in the snapshot directory before the sync
   or enrich phases touch the database
+
+#### Scenario: One snapshot per run with grounding selected
+- **WHEN** the run selects the grounding phase and the sync completes
+- **THEN** the pre-run snapshot is NOT deleted after the sync (retention reason recorded), the chain runs `--snapshot skip` and adopts the run dump via `RISKI_RUN_SNAPSHOT` (TOC-verified, no second dump line), and the dump is deleted after the chain exits successful (retained with a reason when the chain fails)
 
 #### Scenario: Unusable snapshot aborts the run
 - **WHEN** the dump cannot be created or fails verification
@@ -98,7 +113,6 @@ failure is retry-on-next-run via idempotent phases.
   tables are verified afterwards, and the snapshot file is kept as the
   rollback artifact (never dropped by the pipeline)
 
-
 ### Requirement: Run report
 
 At the end of every run — success or failure — the system SHALL write a
@@ -109,7 +123,6 @@ leaves a usable report.
 #### Scenario: Report survives an interrupted run
 - **WHEN** a run is killed during a long phase
 - **THEN** a report exists that reflects all phases completed so far
-
 
 ### Requirement: Run report content
 
@@ -138,7 +151,6 @@ main tables; and the exit-code semantics.
 - **THEN** the report lists the item under a poison-items section with its
   error history so the operator can intervene
 
-
 ### Requirement: Cron-safe operation
 
 The entry point SHALL be safe for unattended scheduled execution: an
@@ -165,7 +177,6 @@ failures) so schedulers and mail(1) can act on them.
   2 when stage failures were recorded but the run completed, and 1 when a
   critical phase failed
 
-
 ### Requirement: Geo inference consumes raw pipeline text
 
 The geo-referencing phases (file geo refs, street links, district links)
@@ -188,7 +199,6 @@ unmasked raw text.
 - **THEN** the written text is the raw, unmasked source text (no
   "[PERSON_n]" pseudonyms, no "(Name entfernt)" markers)
 
-
 ### Requirement: Module layout for pipeline, database and search
 
 The codebase SHALL separate pipeline/update modules, database utilities and
@@ -202,4 +212,3 @@ entity-clustering passes) remain outside this split.
 - **WHEN** an existing command line (e.g. `python src/pgOcr.py --help`) or
   test import (`from src.pgOcr import run`) is used after the restructure
 - **THEN** it behaves identically via the re-export shim
-

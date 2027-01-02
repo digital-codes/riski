@@ -603,20 +603,36 @@ def _phase_grounding(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     ``kg-statement-extraction`` / ``kg-postgres-store``).
 
     The kg stages are new-docs-only by construction: identification skips
-    pair keys already in the staging store, statement extraction resumes on
-    ``status='statements'``, SystemOne tagging skips docs with ``file_tags``
-    rows, the migration upserts. The chain runner keeps its own verification
-    gates (identify/dry-run mismatch aborts)."""
+    pair keys already in the kg layer (``kg_pairs``), statement extraction
+    resumes on ``status='statements'``, SystemOne tagging skips docs with
+    assignments in the unified store, all stages upsert. Since change
+    kg-store-postgres-cutover the stages write the PostgreSQL kg layer
+    DIRECTLY — there is no staging store and no trailing migration
+    phase. The chain runner keeps its own verification gates (per-table
+    row-count baselines)."""
     from pathlib import Path
 
     script = Path(__file__).resolve().parent.parent / "scripts" / "kgUpdateVerify.py"
+    run_phase = next(
+        (r for r in getattr(ctx, "phases", []) if r.name == "grounding"), None)
+    from types import SimpleNamespace as _SimpleNS  # local: tiny ctx shim
+    result = run_phase or _SimpleNS(counters={})
+    cmd = [sys.executable, str(script), "--snapshot", "skip"]
+    env = dict(os.environ)
+    if getattr(ctx, "snapshot", None) and Path(ctx.snapshot).exists():
+        env["RISKI_RUN_SNAPSHOT"] = str(ctx.snapshot)
+    else:
+        result.counters["snapshot_retained_reason"] = (
+            "run snapshot missing for the grounding anchor")
+        print("[grounding] run snapshot missing — chain proceeds WITHOUT "
+              "a rollback anchor (reported, not fatal)", flush=True)
     # stream the chain's output (deployment finding 2027-01-01: with
     # stdout=PIPE the whole chain ran INVISIBLE for hours — the phase's
     # 3h deadline consumed with zero console lines, so an operator
     # cannot tell healthy LLM backfill from a hang). Line-streaming
     # loop with the same deadline via Popen.
     proc = subprocess.Popen(  # noqa: S603 - fixed repo script, no shell
-        [sys.executable, str(script)],
+        cmd, env=env,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         bufsize=1,
     )
@@ -652,7 +668,12 @@ def _phase_grounding(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     rc = code_holder["rc"]
     if rc not in (0, None):
         tail = "\n".join(out_lines[-25:])
+        result.counters["snapshot_retained_reason"] = (
+            "grounding failed (chain rollback anchor kept)")
         raise RuntimeError(f"kgUpdateVerify exited {rc}:\n{tail}")
+    # single snapshot per run: the grounding phase was the last consumer
+    # of the run's pre-phase dump — delete it now (retained on failure).
+    _remove_snapshot_after_grounding(ctx, result)
     # link the chain's structured report into the update report:
     # kgUpdateVerify writes results/kg_update_verify_<date>.json with
     # per-phase statuses + counter deltas; the grounding phase's
@@ -660,8 +681,13 @@ def _phase_grounding(ctx: RunContext, ledger: StageLedger) -> Dict[str, Any]:
     chain_report = _phase_grounding_chain_report()
     if chain_report:
         print(f"[grounding] chain report: {chain_report}", flush=True)
-    return {"output": "\n".join(out_lines)[-2000:],
-            "chain_report": chain_report}
+    # merge the phase bookkeeping into the returned counters (the run
+    # loop stores THIS dict as the phase counters)
+    out = {"output": "\n".join(out_lines)[-2000:],
+           "chain_report": chain_report}
+    out.update({k: v for k, v in getattr(result, "counters", {}).items()
+                if v is not None})
+    return out
 
 
 def _phase_grounding_chain_report() -> Optional[str]:
@@ -1026,10 +1052,19 @@ def create_snapshot_phase() -> Path:
 
 
 def _remove_snapshot_if_sync_ok(ctx: "RunContext",
-                                result: "PhaseResult") -> None:
+                                result: "PhaseResult",
+                                keep_when_grounding: bool = False) -> None:
     """Delete the pre-run snapshot dump after a SUCCESSFUL incremental
     sync (owner policy 2026-12-31: snapshots are large, 1 GB+; a
     successful sync closed the recovery window it was taken for).
+
+    Change kg-store-postgres-cutover follow-up (2027-01-02, single
+    snapshot per run): when the run SELECTS the ``grounding`` phase the
+    retention window stays OPEN past the sync — the run snapshot is the
+    kg chain's rollback anchor (the chain runs with ``--snapshot skip``
+    and ADOPTS this dump instead of pg_dumping a second one). The dump
+    is deleted in the grounding phase afterwards (chain success);
+    retention on failure mirrors the §27 rule.
 
     Guard rails:
     * only the exact dump path THIS run's snapshot phase created
@@ -1044,6 +1079,18 @@ def _remove_snapshot_if_sync_ok(ctx: "RunContext",
     dump_path = ctx.snapshot
     if not dump_path:
         return
+    if keep_when_grounding:
+        try:
+            if Path(dump_path).exists():
+                result.counters["snapshot_retained_reason"] = (
+                    "grounding phase pending (chain rollback anchor)")
+                print(f"[snapshot] sync ok — pre-run snapshot retained for "
+                      f"the grounding phase: {dump_path}", flush=True)
+            else:
+                result.counters["snapshot_retained_reason"] = "already gone"
+        except OSError as exc:
+            result.counters["snapshot_retained_reason"] = str(exc)
+        return
     try:
         p = Path(dump_path)
         if not p.exists():
@@ -1056,6 +1103,31 @@ def _remove_snapshot_if_sync_ok(ctx: "RunContext",
     except OSError as exc:
         result.counters["snapshot_retained_reason"] = str(exc)
         print(f"[snapshot] sync ok but pre-run snapshot could not be "
+              f"removed ({dump_path}): {exc}", flush=True)
+
+
+def _remove_snapshot_after_grounding(ctx: "RunContext",
+                                     result: "PhaseResult") -> None:
+    """§27 extension (single snapshot per run): the grounding phase was
+    the last consumer of the run's pre-phase dump — delete it after a
+    SUCCESSFUL chain (retention mirrors the sync rule: on chain failure
+    the dump stays as the recovery point; unlink errors are recorded,
+    never raised)."""
+    dump_path = getattr(ctx, "snapshot", None)
+    if not dump_path:
+        return
+    try:
+        p = Path(dump_path)
+        if not p.exists():
+            result.counters["snapshot_retained_reason"] = "already gone"
+            return
+        p.unlink()
+        result.counters["snapshot_removed_after_grounding"] = p.name
+        print(f"[snapshot] grounding ok — run snapshot removed: {p.name}",
+              flush=True)
+    except OSError as exc:
+        result.counters["snapshot_retained_reason"] = f"grounding: {exc}"
+        print(f"[snapshot] grounding ok but the run snapshot could not be "
               f"removed ({dump_path}): {exc}", flush=True)
 
 
@@ -1148,7 +1220,14 @@ def run_update(phases: Optional[str] = None, skip: Optional[str] = None,
                     # Delete ONLY this run's file (path from the phase
                     # result); never the operator's historical dumps
                     # (e.g. the person-privacy pre-migration snapshot).
-                    _remove_snapshot_if_sync_ok(ctx, result)
+                    # Single-snapshot-per-run (2027-01-02): when the run
+                    # selects `grounding`, the window stays open past the
+                    # sync — the dump is the kg chain's rollback anchor
+                    # (deleted after the grounding phase completes).
+                    _remove_snapshot_if_sync_ok(
+                        ctx, result,
+                        keep_when_grounding="grounding" in {
+                            ph["name"] for ph in selected})
             except TimeoutError as exc:
                 result.status = "timeout"
                 result.errors.append(str(exc))

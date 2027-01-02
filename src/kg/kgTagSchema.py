@@ -61,7 +61,9 @@ TAGS: dict[str, dict[str, str | None]] = _tags_from_registry()
 
 
 def seed(store: KgStore | None = None, yaml_path: str | None = None) -> int:
-    """Write the TAGS table into the vocabulary YAML and the SQLite store."""
+    """Write the TAGS set into the vocabulary YAML (single source of the
+    kg file-tags scheme; registry is the concept authority so the store
+    upserts are no-ops on the pg layer)."""
     import yaml
 
     with open(yaml_path or DEFAULT_PATH, encoding="utf-8") as fh:
@@ -82,7 +84,9 @@ def seed(store: KgStore | None = None, yaml_path: str | None = None) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default="results/kg_statements.sqlite")
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args()
 
@@ -94,7 +98,7 @@ def main() -> int:
                 print(textwrap.indent(f"qualifiers: {spec['qualifier_hint']}", "    "))
         return 0
 
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     n = seed(store=store)
     ticker = StatusTicker()
     ticker.tick(f"seeded {n} tags", force=True)

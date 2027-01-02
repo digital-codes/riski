@@ -3,7 +3,7 @@
 **Last checkpoint:** 2026-11-17 ~22:33 (end of session, change
 `kg-statement-extraction`, schema spec-driven, **13/18 tasks complete**).
 
-## Current store state (`results/kg_statements.sqlite`)
+## Current store state (PostgreSQL kg layer — change kg-store-postgres-cutover)
 
 *Updated 2026-11-18 ~11:00 — bulk extraction running (see below).*
 
@@ -75,7 +75,7 @@ below 5 pairs. Monitor with:
 ```bash
 tail -f results/kg_statements_run4.log
 python -m src.kg.kgStats   # or quick check:
-python3 -c "from src.kg.kgStore import KgStore; s=KgStore('results/kg_statements.sqlite'); print(s.pair_counts_by_status())"
+python3 -c "from src.kg.kgStore import KgStore; s=KgStore(); print(s.pair_counts_by_status())"
 ```
 
 **Restart after new protocol attachments** (the queue is built at
@@ -256,8 +256,8 @@ scenario, budget at 5):
 row-level match, exact 23/9 vocabulary pair sets); the migrator imports
 tags through a verified phase (`verify_tag_counts`) and materializes
 per-pair grounding facts as `kg_groundings` (`verify_grounding_counts`,
-`--skip-grounding` available). The SQLite staging store stays the kg
-tuning landing zone. Pre-retirement snapshot:
+`--skip-grounding` available). The retired SQLite staging store is consumed only through the legacy
+backfill (`kgMigrate --import-sqlite` — see `docs/kgMigrateKnit.md`). Pre-retirement snapshot:
 `riski_agentic_2026-12-02_2325-pre-kgmirror-retire.dump`. Full apply
 after retirement: gates green (52,912/52,912 tag keys, `new_rows: 0`),
 `migrateTagLegacy --verify` parity True, `schema.sync check` clean.

@@ -37,7 +37,7 @@ from src.db import get_engine, get_logger
 from src.kg.kgRemote import KgRemote
 from src.kg.kgStore import KgStore
 from src.kg.kgStatus import StatusTicker
-from src.kg.kgCrossCheck import render_response_text, source_text
+from src.kg.kgCrossCheck import fields_dict, render_response_text, source_text
 from src.remote import get_prompt as _get_prompt
 
 log = get_logger("riski.kg.tune")
@@ -62,7 +62,9 @@ def classify(reason: str) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default="results/kg_statements.sqlite")
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--endpoint", default="olc")
     parser.add_argument("--limit", type=int, default=40)
     parser.add_argument("--report", default="results/kg_crosscheck_tuning.md")
@@ -72,15 +74,19 @@ def main() -> int:
 
     engine = get_engine(readonly=True)
     conn = engine.connect()
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     # diagnose calls go through the dedicated CCLLM_* client when the
     # operator has configured one; generic cloud chat is the fallback
     remote = KgRemote.for_diagnose() or KgRemote(args.endpoint)
 
-    rows = store.conn.execute(
-        "SELECT pair_key, reason FROM crosschecks WHERE verdict = 'failed' LIMIT :n",
-        {"n": args.limit},
-    ).fetchall()
+    rows = store.query(
+        """
+        SELECT sp.paper_oparl || '|' || sp.meeting_oparl AS pair_key,
+               cc.reason
+        FROM kg_crosschecks cc
+        JOIN kg_pairs sp ON sp.pair_id = cc.pair_id
+        WHERE cc.verdict = 'failed' LIMIT :n
+        """, {"n": args.limit})
     ticker = StatusTicker()
     ticker.section("tune")
     ticker.tick(f"failed pairs to diagnose: {len(rows)}", force=True)
@@ -89,16 +95,13 @@ def main() -> int:
     reset_pairs = 0
     for row in rows:
         pair_key = row["pair_key"]
-        st = store.conn.execute(
-            "SELECT fields_json, stage FROM statements WHERE pair_key = ? "
-            "AND stage IN ('response','request') LIMIT 1",
-            (pair_key,),
-        ).fetchone()
-        if st is None:
+        st_rows = store.statements_for_pair(pair_key, ["response", "request"])
+        if not st_rows:
             continue
-        summary = render_response_text(json.loads(st[0]))
+        st = st_rows[0]
+        summary = render_response_text(fields_dict(st["fields_json"]))
         docs = store.documents_for_pair(pair_key)
-        role = st[1]
+        role = st["stage"]
         keys = [
             d["doc_key"] for d in docs
             if d["role"] in (role, "modification")

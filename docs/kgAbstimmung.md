@@ -52,7 +52,7 @@ warn: OCR-votes CONTRADICT outcome 'zugestimmt' (mehrheit_nein vs
 | pairs with response docs (total, all mechanisms) | **792** |
 
 Stats: `results/kg_abstimmung_stats.json` · runtime ≈ 4 min (read-only
-PG + SQLite upserts), fully resumable.
+pg metadata reads + direct pg kg-layer upserts), fully resumable.
 
 ## Usage
 

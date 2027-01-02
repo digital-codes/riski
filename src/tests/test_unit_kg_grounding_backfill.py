@@ -1,4 +1,9 @@
-"""Unit tests: provenance stamping + grounding backfill (nemotron-import)."""
+"""Unit tests: provenance stamping + grounding backfill (nemotron-import).
+
+The grounding-backfill fixtures exercise the retired SQLite store
+class — changing kg-store-postgres-cutover keeps these semantics for
+the legacy backfill while the pg store additionally materializes
+``kg_groundings`` (covered in test_unit_kg_store.py)."""
 
 import json
 import sqlite3
@@ -10,7 +15,7 @@ from src.kg.kgStatements import (
     grounding_backfill,
     grounding_facts_from_stages,
 )
-from src.kg.kgStore import KgStore
+from src.kg.kgStore import SqliteStore
 
 
 # ----------------------------------------------------------------------
@@ -73,7 +78,7 @@ def test_sanitizer_carries_extraction_meta(tmp_path):
 def store(tmp_path):
     """Fixture staging store: pair A with stmts (no grounding), pair B with
     grounding row already there, pair C statement-free."""
-    s = KgStore(str(tmp_path / "fixture.sqlite"))
+    s = SqliteStore(str(tmp_path / "fixture.sqlite"))
     for pair, status in (("A|2026|1", "identified"), ("B|2026|1", "statements")):
         s.upsert_pair(pair_key=pair, paper_key=pair, meeting_key="2026")
         s.set_pair_status(pair, status)

@@ -1,9 +1,12 @@
 """Discover request/response document pairs from the OParl database.
 
 Stage 1 of the kg pipeline (capability: ``kg-pair-identification``).
-Read-only over PostgreSQL via the shared ``src.db`` layer; output goes
-into the local SQLite store (``results/kg_statements.sqlite`` by
-default).
+Read-only over the core OParl tables via the shared ``src.db`` layer;
+the identified pairs land directly in the kg layer of the main
+PostgreSQL database (``kg_pairs``/``kg_pair_documents``/
+``kg_file_meta`` — change: kg-store-postgres-cutover; the former
+SQLite staging store is retired and only consumable through the
+legacy backfill).
 
 Identification strategy (design D3, tier 1 = structural):
 
@@ -20,7 +23,7 @@ Usage::
 
     python -m src.kg.kgIdentify --sample 20        # console sample
     python -m src.kg.kgIdentify                    # full run (resumable);
-    python -m src.kg.kgIdentify --store path.sqlite --force  # redo pairs
+    python -m src.kg.kgIdentify --force            # redo known pairs
 """
 
 from __future__ import annotations
@@ -41,8 +44,6 @@ from src.kg.kgStatus import StatusTicker
 from src.kg.kgVocab import load_vocab, resolve_mapping
 
 log = get_logger("riski.kg.identify")
-
-DEFAULT_STORE = "results/kg_statements.sqlite"
 
 REQUEST_CLASSES = {"request", "modification"}
 RESPONSE_CLASSES = {"response"}
@@ -196,25 +197,26 @@ def file_chunk_counts(conn, store: KgStore, pair_key: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE, help="SQLite output path")
+    parser.add_argument("--store", default=None, help="deprecated: the store "
+                        "is the PostgreSQL kg layer (path argument ignored)")
     parser.add_argument("--sample", type=int, default=0, help="only process N candidates")
     parser.add_argument("--force", action="store_true", help="reprocess existing pairs")
     args = parser.parse_args()
 
     engine = get_engine(readonly=True)
     conn = engine.connect()
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     vocab = load_vocab()
     ticker = StatusTicker()
     ticker.section("identify")
 
-    # resumability: existing pairs are skipped unless --force
+    # resumability: existing pairs are skipped unless --force (the
+    # pair set now lives in kg_pairs itself)
     done = set()
     if not args.force:
-        done = {r["pair_key"] for r in store.pairs_by_status("identified")}
-        done |= {
-            r["pair_key"]
-            for r in store.conn.execute("SELECT pair_key FROM pairs")
+        done = {
+            f"{r['paper_oparl']}|{r['meeting_oparl']}"
+            for r in store.query("SELECT paper_oparl, meeting_oparl FROM kg_pairs")
         }
 
     counts = {"candidates": 0, "pairs": 0, "skipped": 0, "excluded_meeting": 0, "excluded_class": 0}
@@ -272,6 +274,7 @@ def main() -> int:
         f"{counts['excluded_class']} excluded (unknown papertype)",
         force=True,
     )
+    store.record_stage_run("identify", "ok", counts["pairs"])
     print(
         f"status distribution: {store.pair_counts_by_status()}",
         file=sys.stderr,

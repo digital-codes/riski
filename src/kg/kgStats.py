@@ -8,10 +8,11 @@ identified pair set (spec: pair statistics):
 * number of modification chains (papers of class modification linked to
   originals) — reported as separate request-pair keys.
 
+The store is the PostgreSQL kg layer (kg-store-postgres-cutover).
+
 Usage::
 
-    python -m src.kg.kgStats                      # default store
-    python -m src.kg.kgStats --store path.sqlite  # custom store
+    python -m src.kg.kgStats    # default store
 """
 
 from __future__ import annotations
@@ -21,45 +22,40 @@ import json
 
 from src.kg.kgStore import KgStore
 
-DEFAULT_STORE = "results/kg_statements.sqlite"
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE)
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     args = parser.parse_args()
 
-    store = KgStore(args.store)
-    cur = store.conn
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
 
-    pairs = cur.execute("SELECT COUNT(*) FROM pairs").fetchone()[0]
-    docs = cur.execute(
-        """
-        SELECT role, COUNT(*) AS n FROM pair_documents GROUP BY role
-        """
-    ).fetchall()
-    per_pair = cur.execute(
+    pairs = store.query_one("SELECT COUNT(*) AS n FROM kg_pairs")["n"]
+    docs = store.query(
+        "SELECT role, COUNT(*) AS n FROM kg_pair_documents GROUP BY role")
+    per_pair = store.query(
         """
         SELECT bucket, COUNT(*) AS n FROM (
-            SELECT pair_key, COUNT(*) AS c,
+            SELECT kd.pair_id AS pk, COUNT(*) AS c,
                    CASE WHEN COUNT(*) <= 5 THEN '<=5' ELSE '>5' END AS bucket
-            FROM file_meta GROUP BY pair_key
-        ) GROUP BY bucket
+            FROM kg_pair_documents kd
+            JOIN kg_file_meta fm ON fm.file_sid = kd.file_sid
+            GROUP BY kd.pair_id
+        ) q GROUP BY bucket
+        """)
+    outcome = store.query(
+        "SELECT outcome, COUNT(*) AS n FROM kg_pairs GROUP BY outcome "
+        "ORDER BY n DESC")
+    request_type = store.query(
+        "SELECT request_type, COUNT(*) AS n FROM kg_pairs "
+        "GROUP BY request_type ORDER BY n DESC")
+    chain_keys = store.query_one(
         """
-    ).fetchall()
-    outcome = cur.execute(
-        "SELECT outcome, COUNT(*) AS n FROM pairs GROUP BY outcome ORDER BY n DESC"
-    ).fetchall()
-    request_type = cur.execute(
-        "SELECT request_type, COUNT(*) AS n FROM pairs GROUP BY request_type ORDER BY n DESC"
-    ).fetchall()
-    chain_keys = cur.execute(
-        """
-        SELECT COUNT(DISTINCT pd.pair_key) AS n
-        FROM pair_documents pd
-        WHERE pd.role = 'modification'
-        """
-    ).fetchone()[0]
+        SELECT COUNT(DISTINCT pair_id) AS n FROM kg_pair_documents
+        WHERE role = 'modification'
+        """)["n"]
 
     report = {
         "pairs": pairs,

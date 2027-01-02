@@ -56,8 +56,9 @@ python -m src.kg.kgTune --limit 40 --apply-reset   # diagnose + reset
 python -m src.kg.kgTune --limit 0                  # all failed pairs
 ```
 
-Safe in parallel with the bulk runs (SQLite busy_timeout 300 s after
-the run9 lock lesson — keep concurrent writers' commit windows short).
+Safe in parallel with the bulk runs (pg writes carry `lock_timeout 10s`
+with upsert-only semantics — no writer can hang another; the SQLite
+busy_timeout era is retired with the staging store).
 
 
 ## Field-level failure flagging (2026-11-20, post-archive hardening)
@@ -65,7 +66,7 @@ the run9 lock lesson — keep concurrent writers' commit windows short).
 Operator requirement: failure modes SHALL be flagged at the *statement
 level*; hallucination-suspect facts must never stand as plain field
 values. `kgFlagFailures.py` implements this by injecting two blocks
-into `statements.fields_json` (JSONB absorbs the growth in SQLite and
+into `statements.fields_json` (JSONB absorbs the growth on the pg kg layer and
 PostgreSQL alike — no DDL):
 
 ```json

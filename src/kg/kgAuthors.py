@@ -40,7 +40,6 @@ from src.kg.kgVocab import load_vocab
 
 log = get_logger("riski.kg.authors")
 
-DEFAULT_STORE = "results/kg_statements.sqlite"
 
 _HEADER_MAX_CHARS = 4000
 
@@ -126,7 +125,9 @@ def identify_author(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE)
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--limit", type=int, default=0, help="at most N pairs")
     parser.add_argument("--commit-every", type=int, default=10, help="checkpoint commit interval")
     parser.add_argument("--list-parties", action="store_true")
@@ -134,7 +135,7 @@ def main() -> int:
 
     engine = get_engine(readonly=True)
     conn = engine.connect()
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     vocab = load_vocab()
 
     if args.list_parties:
@@ -172,24 +173,16 @@ def main() -> int:
         # the statement stage picks it up from the pair record
         if label:
             stats["authors_found"] += 1
-            store.conn.execute(
-                """
-                INSERT INTO statements (pair_key, stage, doc_key, fields_json)
-                VALUES (?, 'author', NULL, ?)
-                ON CONFLICT (pair_key, stage, doc_key) DO UPDATE SET
-                    fields_json = excluded.fields_json
-                """,
-                (
-                    pair["pair_key"],
-                    json.dumps(
-                        {
-                            "author": label,
-                            "pattern": pattern,
-                            "meeting_date": pair["meeting_date"],
-                            "provenance": "party_variants",
-                        },
-                        ensure_ascii=False,
-                    ),
+            store.upsert_statement(
+                pair["pair_key"], "author", None,
+                json.dumps(
+                    {
+                        "author": label,
+                        "pattern": pattern,
+                        "meeting_date": pair["meeting_date"],
+                        "provenance": "party_variants",
+                    },
+                    ensure_ascii=False,
                 ),
             )
         else:

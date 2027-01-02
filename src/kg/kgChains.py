@@ -1,12 +1,13 @@
 """Reconstruct item history chains (design D10 amendment).
 
-Post-processing over the SQLite store (no further DB reads needed):
+Post-processing over the kg layer (PostgreSQL ``kg_*`` tables since
+change kg-store-postgres-cutover; no further DB reads needed):
 
 * papers discussed in several Gemeinderat meetings produce several
   pairs — every pair BUT the latest meeting one is marked
-  ``pairs.pre_stage = 1`` ("discussion pair") and consecutive pairs are
-  linked in ``pair_links`` (relation 'next') so a statement layer can
-  distinguish "discussed here" from "decided here".
+  ``kg_pairs.pre_stage`` ("discussion pair") and consecutive pairs are
+  linked in ``kg_pair_links`` (relation 'next') so a statement layer
+  can distinguish "discussed here" from "decided here".
 * outcome-from-role rule: pairs whose consultation role is
   'Kenntnisnahme' but which carry no AgendaItem.result-derived outcome
   get outcome ``kenntnisnahme`` (signal ``db-partial``, reduced
@@ -16,8 +17,7 @@ Post-processing over the SQLite store (no further DB reads needed):
 
 Usage::
 
-    python -m src.kg.kgChains                    # operate on the store
-    python -m src.kg.kgChains --store path.sqlite
+    python -m src.kg.kgChains                    # operate on the kg layer
 """
 
 from __future__ import annotations
@@ -31,8 +31,6 @@ import argparse
 
 from src.kg.kgStore import KgStore
 from src.kg.kgStatus import StatusTicker
-
-DEFAULT_STORE = "results/kg_statements.sqlite"
 
 
 def build_chains(store: KgStore) -> dict:
@@ -94,12 +92,13 @@ def apply_role_outcomes(store: KgStore) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE)
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--db", action="store_true", help="also read PG for role outcomes")
     args = parser.parse_args()
 
-    store = KgStore(args.store)
-    store.ensure_pre_stage()
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
 
     ticker = StatusTicker()
     ticker.section("chains")
@@ -107,7 +106,9 @@ def main() -> int:
     if args.db:
         ticker.tick("applying role outcomes from PG ...")
         stats["role_outcomes"] = apply_role_outcomes(store)
-    store.commit()
+    if "role_outcomes" not in stats:
+        stats["role_outcomes"] = 0  # non-db runs keep the cursor uniform
+    store.record_stage_run("chains", "ok", stats["pairs"] if "pairs" in stats else stats["chains"])
     ticker.tick(f"done: {stats}", force=True)
     store.close()
     return 0

@@ -44,7 +44,7 @@ GND, ORG, FOAF).
 | 1. Initial "risKg" idea | SKOS-based vocabularies, `semantic_triples` table, LLM query-plan → SQL/CTE translation, OParl→RDF migration | **Retired 2026-11-19**: Python code removed, 7 tables + 2 materialized views dropped from `riski_agentic` (archive dump: `/mnt_ai/data/riski/snapshots/kg_orphan_tables_2026-11-19.dump`). SQL artifacts + rationale kept under `utils/kg/`. |
 | 2. Grounding pipeline proposal | "kg-pre-pipeline": identify paper×meeting pairs, attach documents, extract per-field statements | Realized in `src/kg/` stages (see region map). |
 | 3. App consumption | Reuse the extraced statements *inside the search/QA loop* (grounded summary, related docs, follow-ups, chips) | Realized 2026-11 (change `kg-app-integration`). |
-| 4. PG-native store | Move the SQLite prototype store into `riski_agentic` as the typed `kg_*` layer | Realized (change `kg-postgres-integration`); app reads PG only, SQLite producer still the write source (see §5). |
+| 4. PG-native store | Move the SQLite prototype store into `riski_agentic` as the typed `kg_*` layer | Realized (change `kg-postgres-integration`), and the CUTOVER is complete (change `kg-store-postgres-cutover`, 2027-01): the kg stages write the pg layer DIRECTLY — no SQLite write source remains; the retired file is consumed only through the legacy backfill (`kgMigrate --import-sqlite`). |
 
 Key decision documents: `docs/kgpre-pipeline-proposal.md`,
 `docs/pg-orphan-table-analysis.md` (why the triplestore died),
@@ -52,14 +52,14 @@ Key decision documents: `docs/kgpre-pipeline-proposal.md`,
 
 ## 2. Region map — what code belongs where
 
-### Region A — Extraction pipeline (batch, writes SQLite prototype store)
+### Region A — Extraction pipeline (batch, writes the PostgreSQL kg layer)
 
 Run manually per stage; resumable; each stage skips already-done items.
 
 | Module | Purpose | Maturity |
 |---|---|---|
 | `src/kg/kgVocab.py` | Load `config/kg_vocabulary.yaml` (topics, outcome anchors, roles, qualifiers) — single source of truth shared with tags/vocabulary config | stable, production |
-| `src/kg/kgStore.py` | Typed SQLite wrapper` (with the SQLite Online Backup API `KgStore.backup` + 7-copy rotation wired into the chain runner — **kpost persistence rule: the store must be PERSISTED**; plain cp against WAL is not safe); the prototype store `results/kg_statements.sqlite` (schema: pairs, statements, tags, chains, runs) | stable; slated to become build-only |
+| `src/kg/kgStore.py` | Typed store over the kg layer of `riski_agentic` (`kg_pairs`/`kg_pair_documents`/`kg_pair_links`/`kg_statements`/`kg_crosschecks`/`kg_file_meta`/`kg_groundings`/`kg_ingestion_runs`): cached oparl-key → sid resolution, upsert-only writes with `lock_timeout 10s`, stage cursors (`record_stage_run`), grounding materialization, unified-store tag publisher; DDL self-provisioning (`ensure_ddl` — the kg stages self-heal the schema). Legacy: `SqliteStore` = the retired SQLite prototype store reader (the backfill's source; backup-API/rotation retired with the kpost rule — the kg layer is inside the pg snapshot instead). | stable (change kg-store-postgres-cutover) |
 | `src/kg/kgIdentify.py` | Stage 1: discover request/response document pairs from OParl (`pair_key`, resumable set-diff) | stable |
 | `src/kg/kgEscalate.py` | Tier-2/3 pair identification escalation (longer pairs, different signals) | stable, exercised |
 | `src/kg/kgChains.py` | Reconstruct item history chains → `pair_links` (prev/next, linear). The only "graph-ish" stored structure | small (117 LOC), stable |
@@ -73,11 +73,11 @@ Run manually per stage; resumable; each stage skips already-done items.
 | `src/kg/kgTagSchema.py` | Author/seed the tag schema | stable |
 | `src/kg/kgTune.py`, `kgModelSelect.py`, `kgStats.py`, `kgStatus.py`, `kgExport.py` | Tuning/diagnostics: cross-check diagnosis, model comparison, stats report, console status, JSON export | tooling |
 
-### Region B — Store migration (SQLite → PostgreSQL)
+### Region B — Legacy backfill tool (SQLite → PostgreSQL, one-off)
 
 | Module | Purpose | Maturity |
 |---|---|---|
-| `src/kg/kgMigrate.py` (718 LOC) | DDL phase (`kg_*` tables in `riski_agentic`) + SQLite→PG upsert import + verification gates (target counts vs SQLite counts) + `kg_ingestion_runs` cursor. Dry-run by default, `--apply` for writes, `--skip-tags/--skip-statements` partial phases | complete, live-verified; PG is the normative app-read target since first apply. Retires the SQLite store only once the update-cycle hooks exist |
+| `src/kg/kgMigrate.py` | `--import-sqlite` legacy backfill: full-fidelity import of the retired store (real `pairs.status`/`pre_stage`, statement doc-level rows resolved to `file_sid`, verify_note overwrite) with the cutover gates — source-scoped per-table counts, per-status distributions, and the frozen golden sample (`results/kg_backfill_golden_sample.json`, ≈10 statement-bearing pairs, deterministic selection, field-by-field comparison) | complete, live-verified (see `docs/kgMigrateKnit.md` runbook); NOT a chain phase anymore |
 | `scripts/kgUpdateVerify.py` | Snapshot-backed dry-run/verify of the *whole kg phase chain* (pg_dump → identify…migrate → PG baseline delta → markdown report). Proves the stages compose in the update-workflow phase pattern | complete, 9/9 phases verified live (2026-11-20); NOT yet a scheduled update stage |
 | `scripts/test_kg_api.py` | End-to-end API exercise incl. kg fields | tooling |
 
@@ -113,7 +113,7 @@ docs for the dropped tables. Reference only; data lives in an
 
 | Store | Role | Notes |
 |---|---|---|
-| `results/kg_statements.sqlite` (56 MB, 2026-11-20) | Prototype extraction store = **current write source** of all stages; keys (pair key composites, doc urls) swapped web1 → web2 on 2026-12-02 after the OParl endpoint migration (`docs/kgMigrateKnit.md`); backup `results/kg_statements.sqlite.bak-web1-2026-12-02` | 8,301 pairs / 15,400 statements / 52,912 kg-topic tags / 8,094 cross-checks (7,708 passed) as of 2026-11-19 (per `docs/kgStatus.md`) |
+| `results/kg_statements.sqlite` (retired 2027-01, kept on disc = cold evidence) | Prototype extraction store = pre-cutover write source; nothing writes or reads it in the active pipeline (legacy backfill only); keys (pair key composites, doc urls) swapped web1 → web2 on 2026-12-02 after the OParl endpoint migration (`docs/kgMigrateKnit.md`); backup `results/kg_statements.sqlite.bak-web1-2026-12-02` | 8,301 pairs / 15,400 statements / 52,912 kg-topic tags / 8,094 cross-checks (7,708 passed) as of 2026-11-19 (per `docs/kgStatus.md`) |
 | `riski_agentic` PostgreSQL `kg_*` tables | **Normative read store** for the app: `kg_pairs`, `kg_statements`, `kg_groundings` (one validated per-pair grounding record, `kg-tuning-import`), `kg_file_meta`, `kg_pair_documents`, `kg_pair_links`, `kg_crosschecks`, `kg_ingestion_runs` | `kg_tags`/`kg_qualifiers`/`kg_doc_qualifiers` are retired to `tag_retired` (change `kg-tuning-import`; the registry + `tag_assignments` store carry tags/qualifiers) | upsert-loaded by `kgMigrate --apply`; `kg_ingestion_runs` stage cursor mirrors `oparlUpdateRuns` semantics |
 | `config/kg_vocabulary.yaml` | Controlled vocabularies (topics, outcome anchors, party variants, qualifiers, results) | shared by tags, stats, chips |
 | `config/instruction_prompts.json` | All extraction/verification/follow-up prompt texts (`kg-statement-*`, `kg-contradiction-*`, `kg-tag-*`, `kg-followup-questions`, …) | registry documented in `docs/prompt-registry.md` |

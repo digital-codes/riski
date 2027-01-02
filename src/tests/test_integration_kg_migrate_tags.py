@@ -18,7 +18,6 @@ from sqlalchemy import Column, Integer, MetaData, String, Table, text
 
 from src import db
 from src.kg.kgMigrate import (
-    _DDL,
     ensure_ddl,
     import_groundings,
     import_tags,
@@ -26,7 +25,7 @@ from src.kg.kgMigrate import (
     verify_grounding_counts,
     verify_tag_counts,
 )
-from src.kg.kgStore import KgStore
+from src.kg.kgStore import _DDL, SqliteStore as KgStore
 from src.update import tagAssignments as TA
 from src.update.pgTagMgr import TagManager
 

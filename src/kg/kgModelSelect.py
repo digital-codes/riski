@@ -40,7 +40,6 @@ from src.kg.kgStatements import StatementExtractor
 from src.kg.kgStatus import StatusTicker
 from src.remote import get_prompt as _get_prompt
 
-DEFAULT_STORE = "results/kg_statements.sqlite"
 DEFAULT_REPORT = "results/kg_model_selection.md"
 
 
@@ -59,20 +58,19 @@ def stop_local_model(model: str) -> None:
 
 def sample_pairs(store: KgStore, limit: int) -> list[dict]:
     """Fixed sample: pairs WITH response docs first (both stages tested)."""
-    rows = store.conn.execute(
+    rows = store.query(
         """
-        SELECT p.pair_key, p.paper_key, p.meeting_key, p.meeting_date,
-               p.outcome
-        FROM pairs p
-        WHERE p.status = 'identified'
+        SELECT sp.paper_oparl || '|' || sp.meeting_oparl AS pair_key,
+               sp.paper_oparl AS paper_key, sp.meeting_oparl AS meeting_key,
+               sp.session_date::text AS meeting_date, sp.outcome
+        FROM kg_pairs sp
+        WHERE sp.status = 'identified'
         ORDER BY CASE WHEN EXISTS (
-            SELECT 1 FROM pair_documents d
-             WHERE d.pair_key = p.pair_key AND d.role = 'response'
-        ) THEN 0 ELSE 1 END, p.pair_key
+            SELECT 1 FROM kg_pair_documents d
+             WHERE d.pair_id = sp.pair_id AND d.role = 'response'
+        ) THEN 0 ELSE 1 END, sp.paper_oparl, sp.meeting_oparl
         LIMIT :n
-        """,
-        {"n": limit},
-    ).fetchall()
+        """, {"n": limit})
     return [dict(r) for r in rows]
 
 
@@ -175,7 +173,9 @@ def extractor_messages(stage: str, body: str) -> list[dict]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE)
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--limit", type=int, default=8, help="sample pairs per model")
     parser.add_argument(
         "--models",
@@ -199,7 +199,7 @@ def main() -> int:
 
     engine = get_engine(readonly=True)
     conn = engine.connect()
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     pairs = sample_pairs(store, args.limit)
     ticker = StatusTicker()
     ticker.section("modelselect")

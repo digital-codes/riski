@@ -1,4 +1,5 @@
-"""Export the kg SQLite store to JSON (task 8.1).
+"""Export the kg layer (PostgreSQL kg_* tables) to JSON (task 8.1; the
+store is the pg layer since change kg-store-postgres-cutover).
 
 One JSON per export unit:
 * ``pairs``          — full pair records with documents, tags, authors,
@@ -8,7 +9,7 @@ One JSON per export unit:
 Usage::
 
     python -m src.kg.kgExport                         # results/kg_export.json
-    python -m src.kg.kgExport --store path.sqlite --only pairs
+    python -m src.kg.kgExport --only pairs
 """
 
 from __future__ import annotations
@@ -24,7 +25,6 @@ from collections import defaultdict
 
 from src.kg.kgStore import KgStore
 
-DEFAULT_STORE = "results/kg_statements.sqlite"
 DEFAULT_OUT = "results/kg_export.json"
 
 
@@ -32,6 +32,12 @@ def export(store: KgStore, out_path: str, only: str | None) -> dict:
     data: dict = {}
 
     if only in (None, "tags"):
+        # vocabulary sits with the registry (store.tags()/qualifiers()
+        # expose no pg tables anymore); distribution reads the unified
+        # assignment store (scheme file-tags, File_* uid scope)
+        from src.update import tagAssignments as _TA
+        from src.schema import BASE_URI as _BASE_URI
+
         data["tag_vocabulary"] = [
             {"tag": r["tag"], "description": r["description"]} for r in store.tags()
         ]
@@ -39,10 +45,13 @@ def export(store: KgStore, out_path: str, only: str | None) -> dict:
             {"tag": r["tag"], "qualifier": r["qualifier"], "description": r["description"]}
             for r in store.qualifiers()
         ]
-        dist = defaultdict(lambda: {"n": 0, "avg_conf": 0.0})
-        rows = store.conn.execute(
-            "SELECT tag, confidence FROM file_tags"
-        ).fetchall()
+        rows = store.query(
+            "SELECT l.label AS tag, a.confidence FROM "
+            + _TA.STORE_TABLE + " a "
+            "LEFT JOIN " + _TA.LABELS_TABLE + " l ON l.uri = a.concept_uri "
+            "WHERE a.reltype = 'Tag' AND a.scheme_uri = :du "
+            "AND a.from_uid LIKE :pfx",
+            {"du": f"{_BASE_URI}/file-tags", "pfx": "File_%"})
         acc = defaultdict(list)
         for r in rows:
             acc[r["tag"]].append(r["confidence"])
@@ -53,7 +62,15 @@ def export(store: KgStore, out_path: str, only: str | None) -> dict:
 
     if only in (None, "pairs"):
         pairs = []
-        for p in store.conn.execute("SELECT * FROM pairs ORDER BY pair_key"):
+        for p in store.query(
+            """
+            SELECT pair_id, paper_oparl || '|' || meeting_oparl AS pair_key,
+                   paper_oparl AS paper_key, meeting_oparl AS meeting_key,
+                   session_date::text AS meeting_date, request_type, outcome,
+                   outcome_confidence AS confidence,
+                   outcome_signal AS signal, pre_stage, status
+            FROM kg_pairs ORDER BY paper_oparl, meeting_oparl
+            """):
             key = p["pair_key"]
             doc = [
                 {
@@ -65,13 +82,16 @@ def export(store: KgStore, out_path: str, only: str | None) -> dict:
                 for d in store.documents_for_pair(key)
             ]
             stmt = defaultdict(dict)
-            for r in store.conn.execute(
-                "SELECT stage, fields_json FROM statements WHERE pair_key = ?", (key,)
+            for r in store.query(
+                "SELECT ks.stage, ks.fields_json FROM kg_statements ks "
+                "WHERE ks.pair_id = :pid", {"pid": p["pair_id"]}
             ):
-                stmt[r["stage"]] = json.loads(r["fields_json"])
-            cc = store.conn.execute(
-                "SELECT verdict, reason FROM crosschecks WHERE pair_key = ?", (key,)
-            ).fetchone()
+                stmt[r["stage"]] = (r["fields_json"]
+                                    if isinstance(r["fields_json"], dict)
+                                    else json.loads(r["fields_json"]))
+            cc = store.query_one(
+                "SELECT verdict, reason FROM kg_crosschecks WHERE pair_id = :pid",
+                {"pid": p["pair_id"]})
             pairs.append(
                 {
                     "pair_key": key,
@@ -123,12 +143,14 @@ def export(store: KgStore, out_path: str, only: str | None) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE)
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--out", default=DEFAULT_OUT)
     parser.add_argument("--only", choices=["pairs", "tags"])
     args = parser.parse_args()
 
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     data = export(store, args.out, args.only)
     if "counts" in data:
         print(json.dumps(data["counts"], ensure_ascii=False))

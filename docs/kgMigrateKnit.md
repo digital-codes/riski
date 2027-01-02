@@ -1,4 +1,15 @@
-# kgMigrateKnit — SQLite → PostgreSQL kg migration
+# kgMigrateKnit — SQLite → PostgreSQL kg migration (legacy backfill tool)
+
+> **Change kg-store-postgres-cutover (2027-01):** the kg stage
+> pipeline writes the `kg_*` layer of `riski_agentic` DIRECTLY — there
+> is no staging store and no migration phase inside the update chain
+> (`scripts/kgUpdateVerify.py` phases end after the authors/tune
+> stages; the former SQLite store-backup step is retired too — the kg
+> layer is covered by the run's PostgreSQL snapshot). `kgMigrate`
+> survives as the LEGACY BACKFILL tool that imports the retired
+> `results/kg_statements.sqlite` verbatim and is then archived with
+> the file itself. The pre-cutover sections below document the
+> historical continuous-import behavior.
 
 > **2026-12-02 update (kg-tuning-import):** the tag phase is an
 > explicit, verified import into the unified `tag_assignments` store —
@@ -15,8 +26,67 @@
 
 `src/kg/kgMigrate.py` moves the kg prototype store
 (`results/kg_statements.sqlite`) into `riski_agentic` as the typed
-`kg_*` layer. Changes: `kg-postgres-integration`, `kg-tuning-import`.
+`kg_*` layer. Changes: `kg-postgres-integration`, `kg-tuning-import`,
+`kg-store-postgres-cutover` (backfill role).
 
+## Cutover backfill runbook (`--import-sqlite`)
+
+The retired SQLite store is the source of truth for this run — import,
+never regenerate. Preconditions:
+
+1. **Idle chain**: no kg stage is running (`kgUpdateVerify` processes
+   are quiet) — the layers must be frozen during the import so the
+   resume ledger (`pairs.status`) reads consistently.
+2. **PostgreSQL pre-run snapshot**: take a fresh pg_dump first (the
+   regular update run does; for a manual run:
+   `python -m src.db.db_snapshot` — rollback point).
+3. Steps:
+
+```bash
+# 1) freeze + plan (NO pg writes): deterministically selects ~10
+#    statement-bearing pairs (stratified) into the golden manifest and
+#    prints the planned table counts + resolution class listing
+python -m src.kg.kgMigrate --import-sqlite
+
+# 2) review the manifest (evidence: results/g_backfill_golden_sample.json)
+less results/kg_backfill_golden_sample.json
+
+# 3) apply: verbatim import + gates (counts scoped to source keys —
+#    deficit fails, historical surplus reported; status distribution
+#    equality; golden field comparison with the pre-run pg freeze)
+python -m src.kg.kgMigrate --import-sqlite --apply
+```
+
+4. Acceptance: the run prints
+   `cutover gate ok: statuses={...} historical-surplus={...}` with the
+   per-status distribution matching the SQLite source and
+   `golden_problems: []` sampled pairs carried over field-identically
+   (fields_json compared canonically; pg JSONB normalizes key
+   order/whitespace; pg `session_date` compared at day precision;
+   historical pre-cutover rows on the sampled pairs reported as
+   retained evidence). Then run one
+   full `python scripts/kgUpdateVerify.py` — the kg phases write pg
+   directly, no migrate phase appears in the log, and the statements
+   stage resumes without re-billing extracted pairs.
+5. Archival: record the file digest AT ITS ARCHIVED STATE (the
+   pre-backfill md5 was never separately captured — the frozen golden
+   manifest is the recorded pre-state evidence, and the manifest-identity
+   check re-proves the file unchanged since its freeze):
+   ```bash
+   md5sum results/kg_statements.sqlite \
+       > results/kg_statements.sqlite.retired-<date>.md5
+   mv results/kg_statements.sqlite \
+      results/kg_statements.sqlite.retired-<date>
+   ```
+   (never delete; the manifest + gate JSON stay on `results/` as
+   migration evidence; see `docs/kg-sqlite-migration.md` §6 for the
+   hash-anchor procedure and §3 for the evidence-bearing freeze).
+
+> Full reference: **`docs/kg-sqlite-migration.md`** (why, fidelity
+> inventory per table, gate mechanics, verification evidence and
+> rollback — the one-time migration is documented there in one place).
+
+## Commands (legacy continuous import)
 ## Commands
 
 ```bash

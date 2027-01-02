@@ -427,6 +427,18 @@ class TestSnapshotRetentionPolicy:
         assert not tmp.exists()
         assert result.counters["snapshot_removed"] == tmp.name
 
+    def test_grounding_selected_keeps_dump(self):
+        """Single snapshot per run (2027-01-02): when the run selects
+        `grounding`, the retention window stays open past the sync — the
+        dump is the kg chain's rollback anchor."""
+        tmp = pathlib.Path(tempfile.mkdtemp(dir="/tmp/opencode"))/"dump.dump"
+        tmp.write_bytes(b"x")
+        ctx, result = self._ctx(snapshot=str(tmp))
+        ru._remove_snapshot_if_sync_ok(ctx, result,
+                                       keep_when_grounding=True)
+        assert tmp.exists()
+        assert "grounding" in result.counters["snapshot_retained_reason"]
+
     def test_missing_dump_records_reason(self):
         ctx, result = self._ctx(snapshot="/tmp/opencode/nope/dump.dump")
         ru._remove_snapshot_if_sync_ok(ctx, result)
@@ -493,6 +505,81 @@ class TestGroundingOutputStreaming:
         counters = ru._phase_grounding(SimpleNamespace(), SimpleNamespace())
         # the drained line was streamed immediately (echoed) AND kept
         assert "stage ok" in counters["output"]
+
+    def test_chain_invoked_with_snapshot_skip_and_env(self, monkeypatch, tmp_path):
+        """Single snapshot per run (2027-01-02): the in-run chain gets
+        `--snapshot skip` + the run's dump via RISKI_RUN_SNAPSHOT; after
+        a successful chain the run's dump is deleted (§27 extension)."""
+        import subprocess as sp
+        captured = {}
+
+        class _Proc:
+            def __init__(self, cmd, *a, **k):
+                captured["cmd"] = cmd
+                captured["env"] = k.get("env", {})
+                self._lines = ["[snapshot] run snapshot adopted\n", ""]
+                self.returncode = 0
+
+            def kill(self):
+                pass
+
+            def poll(self):
+                return 0 if not self._lines else None
+
+            @property
+            def stdout(self):
+                lines = self._lines
+
+                class _S:
+                    def readline(inner):
+                        return lines.pop(0) if lines else ""
+
+                return _S()
+
+        monkeypatch.setattr(sp, "Popen", _Proc)
+        monkeypatch.setattr(ru, "GROUNDING_TIMEOUT", 30)
+        dump = tmp_path / "run_pre.dmp"
+        dump.write_bytes(b"x")
+        ctx = SimpleNamespace(snapshot=str(dump))
+        counters = ru._phase_grounding(ctx, SimpleNamespace())
+        assert captured["cmd"][2:4] == ["--snapshot", "skip"]
+        assert captured["env"]["RISKI_RUN_SNAPSHOT"] == str(dump)
+        assert not dump.exists()  # deleted after the chain: one per run
+        assert counters.get(
+            "snapshot_removed_after_grounding") == dump.name
+
+    def test_chain_failure_keeps_run_snapshot(self, monkeypatch, tmp_path):
+        import subprocess as sp
+
+        class _Proc:
+            def __init__(self, *a, **k):
+                self._lines = ["boom\n", ""]
+                self.returncode = 3
+
+            def kill(self):
+                pass
+
+            def poll(self):
+                return 0 if not self._lines else None
+
+            @property
+            def stdout(self):
+                lines = self._lines
+
+                class _S:
+                    def readline(inner):
+                        return lines.pop(0) if lines else ""
+
+                return _S()
+
+        monkeypatch.setattr(sp, "Popen", _Proc)
+        monkeypatch.setattr(ru, "GROUNDING_TIMEOUT", 30)
+        dump = tmp_path / "run_pre.dmp"
+        dump.write_bytes(b"x")
+        with pytest.raises(RuntimeError):
+            ru._phase_grounding(SimpleNamespace(snapshot=str(dump)),
+                                SimpleNamespace())
+        assert dump.exists()  # recovery point retained on failure
 
 
 class TestGroundingChainReportLink:

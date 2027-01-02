@@ -3,7 +3,7 @@
 Stage 1 of the kg prototype (change `kg-statement-extraction`). Discovers
 request/response document pairs around "Gemeinderat" decisions from the
 OParl database structure **alone** (read-only, RO user) and writes them
-into a local SQLite store, including the **full input-document list per
+a pair — writes land in the PostgreSQL kg layer (`kg_pairs`/`kg_pair_documents`/`kg_file_meta` — change: kg-store-postgres-cutover; change: kg-store-postgres-cutover) including the **full input-document list per
 pair** (document id, file name, pair role) and per-pair chunk counts.
 
 ## Usage
@@ -16,7 +16,7 @@ python -m src.kg.kgIdentify --sample 20
 python -m src.kg.kgIdentify
 
 # discard earlier results for this stage and reprocess
-python -m src.kg.kgIdentify --store results/kg_statements.sqlite --force
+python -m src.kg.kgIdentify --force
 ```
 
 ## How it works
@@ -37,7 +37,7 @@ python -m src.kg.kgIdentify --store results/kg_statements.sqlite --force
   Änderungs-/Ergänzungsanträge), agenda-item files → role `response`.
   Chunk counts per file → `file_meta` (used by the statistics report).
 
-## Output (SQLite)
+## Output (PostgreSQL kg layer)
 
 | table | contents |
 |---|---|

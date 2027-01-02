@@ -55,7 +55,6 @@ from src.remote import get_prompt
 
 log = get_logger("riski.kg.crosscheck")
 
-DEFAULT_STORE = "results/kg_statements.sqlite"
 DEFAULT_REPORT = "results/kg_crosscheck_tuning.md"
 # Verdict model (PRIMARY, prod chain): the **greenpt metis** SystemOne
 # decision model — `SYSONE_URL` / `SYSONE_MDL` / `SYSONE_KEY` in
@@ -153,6 +152,14 @@ def source_text(conn: Any, doc_keys: list[str], cap: int = 9000) -> str:
 VERDICT_PROMPT = "kg-verdict-tiebreak"  # id in config/instruction_prompts.json
 
 
+def fields_dict(row_json: Any) -> dict:
+    """Statement fields from a store row: pg JSONB rows deserialize to
+    dicts directly; rows read from the legacy backfill carry strings."""
+    if isinstance(row_json, dict):
+        return row_json
+    return json.loads(row_json)
+
+
 def verdict_prompt(summary: str, source: str) -> str:
     """Fallback instruction text from the prompt registry (id:
     kg-verdict-tiebreak), formatted with the decision summary and the
@@ -190,20 +197,13 @@ def check_pair(
     falls back to request statements when the pair has none — both
     stages must be fact-compatible with their source documents.
     """
-    row = store.conn.execute(
-        "SELECT fields_json FROM statements WHERE pair_key = ? AND stage = 'response'",
-        (pair_key,),
-    ).fetchone()
-    stage = "response"
-    if row is None:
-        row = store.conn.execute(
-            "SELECT fields_json FROM statements WHERE pair_key = ? AND stage = 'request'",
-            (pair_key,),
-        ).fetchone()
-        stage = "request"
-    if row is None:
+    # statement preference: response first, request fallback (both rows
+    # come from the typed store; pg JSONB rows deserialize to dicts)
+    rows = store.statements_for_pair(pair_key, ["response", "request"])
+    if not rows:
         return {}
-    fields = json.loads(row[0])
+    stage = rows[0]["stage"]
+    fields = fields_dict(rows[0]["fields_json"])
     summary = render_response_text(fields)
     docs = store.documents_for_pair(pair_key)
     role = "response" if stage == "response" else "request"
@@ -262,7 +262,9 @@ def tuning_report_line(batch: Counter, total: int, passed: int, iteration: int) 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE)
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--endpoint", default="ollama")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--verdict-model", default=DEFAULT_VERDICT_MODEL,
@@ -278,18 +280,21 @@ def main() -> int:
 
     engine = get_engine(readonly=True)
     conn = engine.connect()
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     # the standffalone-tune diagnose path prefers the dedicated CCLLM_*
     # client; the inline cross-check keeps its Decision/LLM path
     remote = KgRemote.for_diagnose() or KgRemote(args.endpoint)
 
-    pairs = store.conn.execute(
+    pairs = store.query(
         """
-        SELECT DISTINCT p.pair_key FROM pairs p
-        JOIN statements s ON s.pair_key = p.pair_key AND s.stage IN ('response','request')
-        """ + ("" if args.force else
-               " WHERE p.pair_key NOT IN (SELECT pair_key FROM crosschecks)")
-    ).fetchall()
+        SELECT DISTINCT sp.paper_oparl || '|' || sp.meeting_oparl AS pair_key
+        FROM kg_pairs sp
+        JOIN kg_statements ks ON ks.pair_id = sp.pair_id
+             AND ks.stage IN ('response','request')
+        """
+        + ("" if args.force else
+           " WHERE sp.pair_id NOT IN (SELECT pair_id FROM kg_crosschecks)")
+    )
     if args.limit:
         pairs = pairs[: args.limit]
 

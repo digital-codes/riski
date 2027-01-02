@@ -91,11 +91,26 @@ The system SHALL render sample text from the extracted response statements and c
 - **THEN** the extraction prompt is adjusted and the sample re-extracted and re-checked, at most 3 iterations, with tried changes and residual rates recorded in the tuning report
 
 ### Requirement: SQLite prototype store
-The output SHALL be written to a local SQLite database (tables for pairs, documents, tags, authors, request statements, response statements and cross-check verdicts); the system SHALL be resumable (already-extracted pairs are skipped) and all extraction scripts SHALL be typed, documented Python with a usage doc per script.
+The extraction output SHALL be written into the typed kg layer of the
+main PostgreSQL database (`kg_pairs`, `kg_statements`, `kg_crosschecks`,
+grounding bags as `kg_groundings` records) retaining the per-stage rows
+for pairs, documents, tags, authors, request statements and response
+statements and the cross-check verdicts — not into a local SQLite file;
+the system SHALL be resumable (already-extracted pairs are skipped) and
+all extraction scripts SHALL be typed, documented Python with a usage
+doc per script.
 
 #### Scenario: Resume after interruption
 - **WHEN** extraction is interrupted mid-run and restarted with the same environment
 - **THEN** already completed pairs are skipped and previously written rows are not duplicated
+
+#### Scenario: Extraction writes the shared store
+- **WHEN** statement extraction records a request/response/grounding statement for a pair
+- **THEN** the row is queryable from the `kg_*` tables through the shared database layer immediately after the stage's write, with no intermediate publication step required to make it visible
+
+#### Scenario: Runs without the retired SQLite file
+- **WHEN** the extraction stage runs on a deployment where the archived SQLite store no longer exists
+- **THEN** the stage completes normally — the store resolves through the PostgreSQL database layer only
 
 ### Requirement: Ollama-only models with configurable endpoint
 Model endpoints SHALL be a named registry selectable per run (command line parameter `--endpoint`, default "ollama" as the offline fallback independent of `private.py` endpoint variables): the local ollama instance (http://localhost:11434/v1) plus remote OpenAI-compatible provider endpoints configured like the existing named cloud routes. The extraction language model SHALL be selected through the comparison run (per-model field-fill and cross-check verdicts recorded in the selection report); the production reference is the benchmark-winning baseline nemotron model (`NVIDIA-Nemotron-3-Super-120B-A12B`, DeepInfra) — the QLoRA tuned variants stay development-side in the tuning project, only the baseline integrates. Embeddings (bge-m3:latest) and the decision model (d3:2b) stay unchanged.
@@ -132,15 +147,22 @@ Every extracted statement row SHALL record the model and endpoint (provider) tha
 - **THEN** the stored provenance reflects the newest extraction run, so records from the two runs are distinguishable
 
 ### Requirement: Grounding-stage emission and backfill
-Statement extraction runs SHALL emit a validated grounding-stage fact bag per extracted pair (existing per-pair fold), and the stage SHALL provide a backfill mode that emits grounding-stage fact bags for pairs whose statements are already stored but lack a grounding row, using the same validated fold — so pairs extracted before grounding emission existed reach the gated grounding import without re-extraction.
+Statement extraction runs SHALL emit a validated grounding-stage fact
+bag per extracted pair (existing per-pair fold) and SHALL materialize
+the bag as the pair's `kg_groundings` record in place (registry
+vocabulary validation and pair-document anchoring semantics included),
+so no separate import step publishes grounding records; the stage SHALL
+provide a model-free backfill mode that emits grounding-stage fact bags
+for pairs whose statements are already stored but lack a grounding
+record, using the same validated fold without re-extraction.
 
 #### Scenario: New extraction run emits grounding facts
 - **WHEN** a pair completes the statement stage (request and/or response)
-- **THEN** a grounding-stage fact bag folded from the pair's statement fields is stored with the pair
+- **THEN** a grounding-stage fact bag folded from the pair's statement fields is stored with the pair and materialized as its `kg_groundings` record carrying model/provider provenance
 
 #### Scenario: Backfill emits grounding facts for statement pairs
-- **WHEN** the backfill mode runs over the staging store
-- **THEN** every pair with stored request/response statements and no grounding row receives a grounding-stage fact bag folded from the stored statements, and re-runs do not overwrite existing grounding rows
+- **WHEN** the backfill mode runs over the statement store
+- **THEN** every pair with stored request/response statements and no grounding record receives a grounding-stage fact bag folded from the stored statements, and re-runs do not overwrite existing grounding rows
 
 ### Requirement: Informative sources excluded from statement extraction
 Statement extraction SHALL NOT harvest facts from informative documents: pairs whose request paper is an informative template (request type `informationsvorlage` class) SHALL be skipped as extraction sources (their documents typically reach hundreds of pages and carry no authoritative decision facts). Informative documents stay listed in the pair record as add-on documents; already-extracted statement records remain stored (evidence rows are never deleted) and MUST be derivable as non-authoritative so grounding consumers skip them. A later re-classification of a pair away from the informative class makes its pair eligible for a normal (re-)extraction.

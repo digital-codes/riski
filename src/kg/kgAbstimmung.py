@@ -25,7 +25,8 @@ IS the result):
 All writes are upserts on (pair, doc) — **no rerun of kgIdentify is
 needed**: the stage only adds response documents to EXISTING pairs
 (the statement-extraction queue must be restarted afterwards to pick
-up the new response-bearing pairs).
+up the new response-bearing pairs). Writes land in the kg layer of
+the main PostgreSQL database (change: kg-store-postgres-cutover).
 
 Usage::
 
@@ -55,8 +56,6 @@ from src.kg.kgStatus import StatusTicker
 from src.kg.kgVocab import load_vocab, resolve_mapping
 
 log = get_logger("riski.kg.abstimmung")
-
-DEFAULT_STORE = "results/kg_statements.sqlite"
 
 TOP_NAME_RE = re.compile(r"(?i)top\s*-?_?\s*(\d+(?:\.\d+)?)")
 
@@ -168,14 +167,16 @@ def file_text(conn: Any, file_sid: int, cap: int = 2000) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--store", default=DEFAULT_STORE)
+    parser.add_argument("--store", default=None,
+                        help="deprecated: store is the PostgreSQL kg layer "
+                             "(path argument ignored)")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--report", default="results/kg_abstimmung_stats.json")
     args = parser.parse_args()
 
     engine = get_engine(readonly=True)
     conn = engine.connect()
-    store = KgStore(args.store)
+    store = KgStore()  # PostgreSQL kg layer (path argument inert)
     vocab = load_vocab()
     ticker = StatusTicker()
     ticker.section("abstimmung")
@@ -320,7 +321,7 @@ def main() -> int:
             else:
                 stats["not_attached"] += 1
 
-    store.commit()
+    store.record_stage_run("abstimmung", "ok", stats["pairs_scanned"])
     ticker.tick(f"done: {stats}", force=True)
     with open(args.report, "w", encoding="utf-8") as fh:
         json.dump(stats, fh, indent=2)
