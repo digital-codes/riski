@@ -207,6 +207,11 @@ remote:
   reasoning_effort: ""            # REMOTE_REASONING_EFFORT enum hint ("" = omit)
   llm_log_path: null              # REMOTE_LLM_LOG_PATH (null = repo log/llm_debug.log)
   prompts_config: null            # RISKI_PROMPTS_CONFIG (null = repo config/instruction_prompts.json)
+  ollama_preload: true            # RISKI_OLLAMA_PRELOAD: restart-time warmup of a locally
+                                  # served ollama embedding model (local URLs only)
+  ollama_preload_timeout: 120     # RISKI_OLLAMA_PRELOAD_TIMEOUT: load request timeout (s)
+  ollama_keep_alive: "-1"         # RISKI_OLLAMA_KEEP_ALIVE: lease set on load
+                                  # ("-1" = pin in memory; also "5m"/"24h" int-string forms)
 
 telemetry:
   timing: false                   # RISKI_TIMING: @timed stage timing logger

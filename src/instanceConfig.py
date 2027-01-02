@@ -260,6 +260,9 @@ ALIASES: Dict[str, Any] = {
     "RISKI_STORY_DI_MODEL": ("stories", "di_model"),
     "RISKI_IMPORT_WORKERS": ("update", "import_workers"),
     "RISKI_CHUNK_HARD": ("update", "chunk_hard"),
+    "RISKI_OLLAMA_PRELOAD": ("remote", "ollama_preload"),
+    "RISKI_OLLAMA_PRELOAD_TIMEOUT": ("remote", "ollama_preload_timeout"),
+    "RISKI_OLLAMA_KEEP_ALIVE": ("remote", "ollama_keep_alive"),
     "STATE_TOKEN_MAX_AGE": ("search", "state_token_max_age"),
 }
 

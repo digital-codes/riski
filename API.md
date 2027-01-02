@@ -21,9 +21,10 @@ After making code changes, restart with:
 
 The script will:
 1. Kill any existing uvicorn process for `src/search/apiServer.py:app` on port 11384
-2. Start a new instance in the background with `setsid`
-3. Log to `apiServer.log` in the repo root
-4. Check health at `/health`
+2. Preload the ollama embedding model when `EMB_URL` resolves to a **local** (localhost) ollama endpoint: skipped with one line for cloud/remote/non-ollama endpoints, an already-resident model is left untouched (`/api/ps`), only a non-resident model is loaded (`/api/embed`, `keep_alive` lease); every failure prints a warning and never blocks the start (`RISKI_OLLAMA_PRELOAD=0` to disable)
+3. Start a new instance in the background with `setsid`
+4. Log to `apiServer.log` in the repo root
+5. Check health at `/health`
 
 ### Manual restart
 

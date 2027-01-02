@@ -279,6 +279,55 @@ class TestEnvBeatsPrivate:
         assert cfg["DB_NAME"] == getattr(pr, "DB_NAME", "riski_agentic")
 
 
+class TestOllamaPreloadKnobs:
+    """change: restart-api-preload-ollama-embed — the restart-time ollama
+    embedding warmup knobs resolve through the standard anchoring chain
+    (ALIASES rows + shipped-template anchor), never a verbatim default."""
+
+    ANCHORS = {
+        "RISKI_OLLAMA_PRELOAD": ("remote", "ollama_preload"),
+        "RISKI_OLLAMA_PRELOAD_TIMEOUT": ("remote", "ollama_preload_timeout"),
+        "RISKI_OLLAMA_KEEP_ALIVE": ("remote", "ollama_keep_alive"),
+    }
+
+    def test_aliases_map_to_the_remote_keys(self):
+        for env_name, anchor in self.ANCHORS.items():
+            assert ic.config_key_for_env(env_name) == anchor
+
+    def test_template_is_the_defaults_source(self):
+        """The shipped template (== DEFAULTS) carries the three new keys."""
+        assert DEFAULTS["remote"]["ollama_preload"] is True
+        assert DEFAULTS["remote"]["ollama_preload_timeout"] == 120
+        assert DEFAULTS["remote"]["ollama_keep_alive"] == "-1"
+
+    def test_helpers_resolve_from_the_anchor(self):
+        assert ic.flag("remote", "ollama_preload",
+                       env="RISKI_OLLAMA_PRELOAD") is True
+        assert ic.setting("remote", "ollama_preload_timeout",
+                          env="RISKI_OLLAMA_PRELOAD_TIMEOUT") == 120
+        assert ic.setting("remote", "ollama_keep_alive",
+                          env="RISKI_OLLAMA_KEEP_ALIVE") == "-1"
+
+    def test_env_alias_beats_file_and_kills_the_switch(self, tmp_path,
+                                                       monkeypatch):
+        p = tmp_path / "instance.yaml"
+        p.write_text(yaml.safe_dump(
+            {"remote": {"ollama_preload": False,
+                        "ollama_preload_timeout": 30,
+                        "ollama_keep_alive": "5m"}}))
+        monkeypatch.setenv("RISKI_INSTANCE_CONFIG", str(p))
+        clear_cache()
+        assert ic.flag("remote", "ollama_preload",
+                       env="RISKI_OLLAMA_PRELOAD") is False  # file applies
+        assert ic.setting("remote", "ollama_preload_timeout",
+                          env="RISKI_OLLAMA_PRELOAD_TIMEOUT") == 30
+        assert ic.setting("remote", "ollama_keep_alive",
+                          env="RISKI_OLLAMA_KEEP_ALIVE") == "5m"
+        monkeypatch.setenv("RISKI_OLLAMA_PRELOAD", "1")
+        assert ic.flag("remote", "ollama_preload",
+                       env="RISKI_OLLAMA_PRELOAD") is True  # env wins
+
+
 class TestDefaultsSingleSource:
     """change defaults-single-source-instance-yaml: the shipped template
     is the ONLY defaults carrier; code keeps structural wiring only."""

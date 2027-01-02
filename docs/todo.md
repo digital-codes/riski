@@ -1303,3 +1303,68 @@
    evidence recall, 2026-12-07, `results/bm25_stories_report.md` on disc):
    top-10 identical on 40/41 topics, recall unchanged — AND-matching
    empties on the 5.7-term-average topic class; confirms the OFF gate.
+
+## 34. restart-api.sh preloads the local ollama embedding model — change
+##      `restart-api-preload-ollama-embed` — DONE in-repo 2027-01-02 (live
+##      evidence on this box)
+
+- **What**: the API restart flow (`scripts/restart-api.sh`) now leaves the
+  configured embedding model resident BEFORE uvicorn starts — but ONLY when
+  `EMB_URL` (via `src.remote`: private.py → env → shipped-template anchor)
+  resolves to a LOCAL (loopback) ollama endpoint. New helper
+  `src/remote/ollamaPreload.py` (`python3 -m src.remote.ollamaPreload`),
+  always-exit-0 with one decision line per path: knob off → disabled line;
+  non-local origin (cloud APIs, remote/shared ollama servers) → ONE skip
+  line and ZERO network I/O (a restart never pins a model on a server it
+  does not run on — owner rule settled in the propose phase); loopback
+  non-ollama service → skip line after the `/api/version` probe; model
+  resident (`/api/ps`, `:latest`-normalized match) → confirm line, no
+  load; `/api/ps` unavailable → idempotent-load fallback; cold model →
+  native `POST /api/embed` with the `keep_alive` lease (the endpoint
+  preloadModel.php's `/api/generate` would fail for an embedding-only
+  arch); unreachable/load-failure → warning line, API starts anyway
+  (`remote-llm-client` semantics preserved: no dummy vectors, caller owns
+  degradation).
+- **Knobs** (config-anchored, single source `config/instance.yaml.template`,
+  ALIASES rows in `src/instanceConfig.py`): `remote.ollama_preload` (default
+  true, `RISKI_OLLAMA_PRELOAD`), `remote.ollama_preload_timeout` (120 s,
+  `RISKI_OLLAMA_PRELOAD_TIMEOUT`), `remote.ollama_keep_alive` (`"-1"` = pin
+  in memory, `RISKI_OLLAMA_KEEP_ALIVE`).
+- **Live finding (ollama wire form)**: ollama REFUSES `keep_alive` as a
+  JSON string `"-1"` (Go duration parser: `missing unit in duration "-1"`,
+  HTTP 400) — the helper maps numeric knob strings to JSON numbers (the
+  preloadModel.php contract sends `-1` unquoted); duration strings
+  `"5m"`/`"24h"` pass verbatim. Caught on the first live run, fixed, and
+  covered by `TestKeepAliveWireForm`.
+- **Reference**: `/var/www/html/llama/platane/php/preloadModel.php` (same
+  ollama server, chat model granite4.1:3b, unconditional `/api/generate`
+  + `keep_alive: -1` + die-on-error) — our differences are deliberate:
+  embedding-native endpoint, conditional on non-residency, non-blocking.
+- **Evidence (2027-01-02, `.venv311`)**: cold case — `ollama stop
+  bge-m3:latest` (empty `ollama ps`) → `./scripts/restart-api.sh` printed
+  `loaded and pinned: bge-m3:latest (keep_alive=-1)` BEFORE the API start
+  line, `ollama ps` UNTIL **Forever** (vs the former ~5-minute countdown),
+  `/health` ok; resident case — repeat run printed `already resident:
+  bge-m3:latest (until …) — no load issued`. Unit:
+  `src/tests/test_unit_ollamaPreload.py` 26 hermetic tests (per-path
+  decisions, remote-origin ZERO-HTTP assertion, wire forms, exit-0 CLI);
+  instanceConfig sweep 35 passed (4 new alias/anchor tests); full unit
+  sweep 937 passed / 9 skipped / 1 failed — the failure is the PRE-EXISTING
+  calendar-dependent `test_unit_pgIntentRouter.py::TestLiveDb::
+  test_month_without_year_resolves_current_year` (todo §29 v5, fails
+  identically on pristine origin/main). Guards green (verbatim-env-default,
+  shipped-template parity, path-literal).
+- **Docs synced**: README Setup (new "Local ollama embedding + API-restart
+  warmup" bullet incl. knob aliases + `ollama pull` runbook), `API.md`
+  restart step list (warmup is step 2 of 5), helper module docstring
+  (decision catalog).
+- **Operator actions**: hosts serving the API with a local-ollama
+  `EMB_URL`: pull this revision (live `config/instance.yaml` needs NO edit —
+  the three keys ship in the template; add pins only for a non-default
+  lease/timeout), then the next `./scripts/restart-api.sh` pins the model.
+  If the load warns "model not found": `ollama pull bge-m3` on that host.
+  Cloud (deepinfra/ionos) or legacy `:8085` instances: behavior unchanged,
+  one skip line extra in the restart output.
+- **Rollback**: revert the commit — the script loses the warmup block and
+  the ALIASES rows/template keys die with it (knobs are only read by the
+  removed helper).
