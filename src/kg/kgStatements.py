@@ -483,13 +483,20 @@ def main() -> int:
 
     extractor = StatementExtractor(remote, args.model)
     # verdict route: the inline cross-check needs the SystemOne decision
-    # protocol; endpoints without a decision route (deepinfra) let the
-    # verdicts ride on the OLC cloud route (change: nemotron-import)
+    # protocol. The client is built from the config block that supplies
+    # the SYSONE_* pins — for the production chain that is the block
+    # named "olc" in kgRemote's CLOUD_CONFIG_ATTRS (owner clarification
+    # 2027-01-02: the log line naming "olc" was misleading — the ACTUAL
+    # verdicts ride greenpt metis via private.py's SYSONE_URL/SYSONE_MDL;
+    # the ollama.com chat route is NOT used for verdicts).
     crosscheck_remote = remote
     if args.endpoint == "deepinfra":
         crosscheck_remote = KgRemote("olc")
-        log.info("crosscheck verdicts ride on endpoint 'olc' "
-                 "(decision route not available on %s)", args.endpoint)
+        log.info(
+            "crosscheck verdicts: SystemOne decision model=%s @ %s "
+            "(private.py SYSONE_MDL/SYSONE_URL)",
+            getattr(crosscheck_remote, "_sysone_model", None),
+            getattr(crosscheck_remote, "_sysone_url", None))
     modification_links(store)
 
     ticker = StatusTicker()

@@ -57,11 +57,20 @@ log = get_logger("riski.kg.crosscheck")
 
 DEFAULT_STORE = "results/kg_statements.sqlite"
 DEFAULT_REPORT = "results/kg_crosscheck_tuning.md"
-# Verdict model: d3:2b via the ollama SystemOne endpoint
-# (POST /v1/systemone — the only route the d3-renderer model serves,
-# cf. https://ollama.com/library/d3;
-# noul score 0..1 per question). Language-model fallback via
-# --verdict-model when SystemOne is unreachable.
+# Verdict model (PRIMARY, prod chain): the **greenpt metis** SystemOne
+# decision model — `SYSONE_URL` / `SYSONE_MDL` / `SYSONE_KEY` in
+# `src/private.py`, mapped through `KgRemote`'s `olc` cloud block
+# (the block NAME "olc" is just the config key that carries those
+# pins; the ollama.com endpoint itself is NOT used by the verdicts —
+# owner note 2027-01-02, log wording fixed accordingly).
+# Verdict fallback (language model, CLI pin `DEFAULT_VERDICT_MODEL`):
+# d3:2b via a local ollama SystemOne route (POST /v1/systemone — the
+# only route the d3-renderer serves, cf. https://ollama.com/library/d3;
+# noul 0..1 per question) — only when the SystemOne route is
+# unreachable. NOTE: `kgStatements` passes its CLI default None
+# straight through, so the REAL fallback model is the client's chat
+# default (OLC_SUMMARY_MDL); pass `--crosscheck-verdict-model d3:2b`
+# for the named fallback.
 DEFAULT_VERDICT_MODEL = "d3:2b"
 NOUL_CONTRADICTION_THRESHOLD = 0.5
 
